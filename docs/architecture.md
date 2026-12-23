@@ -4,13 +4,13 @@ The agent decides what happens next, and everything around it only moves bytes.
 
 ```mermaid
 flowchart LR
-  subgraph tab[Browser tab]
-    page[page<br>JavaScript] <--> core[leech + clot<br>WebAssembly]
-    page <--> db[(IndexedDB)]
+  subgraph tab["Browser tab"]
+    page["page<br/>JavaScript"] <--> core["leech + clot<br/>WebAssembly"]
+    page <--> db[("IndexedDB")]
   end
-  page <-->|HTTPS| claude[Claude API]
-  page <-->|calls you approved| hand[hand<br>on your computer]
-  hand --> folder[(Your folder)]
+  page <-->|HTTPS| claude["Claude API"]
+  page <-->|calls you approved| hand["hand<br/>on your computer"]
+  hand --> folder[("Your folder")]
 ```
 
 | Folder | What it is |

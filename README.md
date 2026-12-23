@@ -117,8 +117,9 @@ Claude sees, because it would go on declining otherwise.
 ## Tests
 
 ```sh
+./build.sh
 blood test
-./build.sh && node test/browser.mjs
+node test/browser.mjs
 ```
 
-The second drives the built page in headless Chrome against a scripted stand-in for Claude.
+The last one drives the built page in headless Chrome against a scripted stand-in for Claude.
