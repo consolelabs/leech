@@ -6,6 +6,7 @@
   <a href="https://github.com/phucledien/leech/tags"><img src="https://img.shields.io/github/v/tag/phucledien/leech?style=flat-square&amp;labelColor=0a0a0a&amp;color=dc1f3a&amp;label=version" alt="Latest version"></a>
   <a href="https://blood-lang.org"><img src="https://img.shields.io/badge/Blood-0.0.19-dc1f3a?style=flat-square&amp;labelColor=0a0a0a" alt="Built with Blood 0.0.19"></a>
   <a href="docs/architecture.md"><img src="https://img.shields.io/badge/wasm-294%20KB-dc1f3a?style=flat-square&amp;labelColor=0a0a0a" alt="The WebAssembly is 294 KB"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-dc1f3a?style=flat-square&amp;labelColor=0a0a0a" alt="License: MIT"></a>
   <a href="#not-yet"><img src="https://img.shields.io/badge/status-early-6b6b6b?style=flat-square&amp;labelColor=0a0a0a" alt="Status: early"></a>
   <a href="https://github.com/phucledien/leech/commits/main"><img src="https://img.shields.io/github/last-commit/phucledien/leech?style=flat-square&amp;labelColor=0a0a0a&amp;color=dc1f3a" alt="Last commit"></a>
 </p>
@@ -123,3 +124,8 @@ node test/browser.mjs
 ```
 
 The last one drives the built page in headless Chrome against a scripted stand-in for Claude.
+
+## License
+
+[MIT](LICENSE). Parts of the benchmark come from nanocode and are under the
+[Apache License 2.0](bench/LICENSE-APACHE): see [its README](bench/README.md#license).

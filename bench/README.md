@@ -88,5 +88,8 @@ node bench/run.mjs --rivals ~/rivals
 
 It prints the full tables and writes every run to [results.json](results.json).
 
-`w.js`, the same text in `bench.blood`, and the files `rivals.patch` changes come from nanocode's benchmark, which
-is under the Apache License 2.0.
+## License
+
+`w.js`, the same text in `bench.blood`, and the files `rivals.patch` changes come from
+[nanocode's benchmark](https://github.com/nanocodexyz/nanocode-durability-bench), changed to fit this one. They are under the
+[Apache License 2.0](LICENSE-APACHE). Everything else here is [MIT](../LICENSE).
