@@ -1,0 +1,93 @@
+/// Tools as data. The core knows how to offer one and check a call to it, never what it does.
+namespace leech
+
+/// The `place` of a tool the host runs itself. Any other place is the name of a hand.
+pub const HERE: str = "Here"
+
+@derive(Eq, Show, std.Json)
+pub struct Tool {
+    pub name: str,
+    pub description: str,
+    /// A JSON Schema with `"type": "object"`, as JSON text. Claude takes no other kind.
+    @std.Json(raw: true) pub input_schema: str,
+    pub place: str = "Here",
+}
+
+/// The choices a chat is stuck with once it starts.
+pub struct Setup {
+    pub model: str = "claude-opus-5-6",
+    pub effort: str = "medium",
+    pub system: str = "You are a helpful agent.",
+    pub tools: Vec<Tool> = [],
+}
+
+/// What the model calls it. A hand's name goes in front, so two hands can both have a `shell`.
+fn Tool.full_name(t: Tool) -> str { if t.place == HERE { t.name.clone() } else { "${t.place}_${t.name}" } }
+
+/// Claude's own limit on tool names.
+priv fn good_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 128 { return false }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '-' || b == '_') { return false }
+    }
+    true
+}
+
+fn Setup.params(s: Setup) -> str fails { Error } {
+    let tools = ""
+    let names: Vec<str> = []
+    for t in s.tools {
+        let name = t.full_name()
+        let parsed = try std.json.Value.parse(t.input_schema)
+        let is_schema = if parsed is .Ok(v) { text_field(v, "type") == .Some("object") } else { false }
+        if !good_name(name) || !is_schema || t.place.is_empty() { fail .BadTool { name } }
+        for n in names { if n == name { fail .BadTool { name } } }
+        if !tools.is_empty() { tools.push(",") }
+        tools.push("{\"name\":${std.json.encode(name)},\"description\":${std.json.encode(t.description)},\"eager_input_streaming\":true,\"input_schema\":${t.input_schema}}")
+        names.push(name)
+    }
+    let out = "{\"model\":${std.json.encode(s.model)},\"max_tokens\":64000,\"stream\":true"
+    out.push(",\"thinking\":{\"type\":\"adaptive\",\"display\":\"summarized\"}")
+    out.push(",\"output_config\":{\"effort\":${std.json.encode(s.effort)}}")
+    out.push(",\"fallbacks\":\"default\",\"cache_control\":{\"type\":\"ephemeral\"}")
+    out.push(",\"system\":${std.json.encode(s.system)},\"tools\":[$tools]}")
+    out
+}
+
+/// What's wrong with a call's input, if the schema's `required` or a top-level `type` rules it out.
+/// Checked before a person is asked, so they aren't shown a call that can't work.
+priv fn wrong_input(schema: str, input: str) -> Option<str> {
+    let s = std.json.Value.parse(schema) ?? std.json.Value.Null
+    let v = std.json.Value.parse(input) ?? std.json.Value.Null
+    if !v.is_object() { return .Some("The input must be an object.") }
+    if s.get_view("required") is .Some(required) {
+        for i in 0..required.len() {
+            let name: Option<str> = if required.at_view(i) is .Some(r) { r.as_str() } else { .None }
+            if name is .Some(n) && v.get_view(n) is .None { return .Some("$n is required.") }
+        }
+    }
+    let .Some(properties) = s.get_view("properties") else { return .None }
+    if properties is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            let key = keys[i].clone()
+            let kind = if properties.get_view(key) is .Some(p) { text_field(p, "type") ?? "" } else { "" }
+            if v.get_view(key) is .Some(got) && !fits(got, kind) { return .Some("$key must be of type $kind.") }
+        }
+    }
+    .None
+}
+
+priv fn fits(v: std.json.Value, kind: str) -> bool {
+    match kind {
+        "string" => v.is_str(),
+        "number" => v.is_number(),
+        "integer" => v.as_i64() is .Some(_) || v.as_u64() is .Some(_),
+        "boolean" => v.is_bool(),
+        "array" => v.is_array(),
+        "object" => v.is_object(),
+        _ => true,
+    }
+}
+
+priv fn text_field(input: std.json.Value, key: str) -> Option<str> { input.get_view(key)?.as_str() }

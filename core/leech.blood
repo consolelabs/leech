@@ -1,0 +1,304 @@
+/// An agent whose whole state is a [[clot.Clot]] history. The host stores rows, calls the model and
+/// runs tools; everything else is decided here, so a restarted host carries on where it was.
+namespace leech
+
+/// What one tool call asks for, as saved in the history.
+@derive(Eq, Show, std.Json)
+pub struct Ask {
+    pub tool_use_id: str,
+    /// The name the model used.
+    pub name: str,
+    @std.Json(raw: true) pub input: str,
+    /// [[HERE]], or the hand to send it to.
+    pub place: str,
+    /// The name `place` knows it by.
+    pub tool: str = "",
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Answer { pub text: str, pub is_error: bool }
+
+@derive(Eq, Show, std.Json)
+priv enum Event {
+    /// Everything in a request except its messages. Claude rejects a conversation whose system
+    /// prompt or tools change halfway, so this is saved once and never rebuilt.
+    Setup { params: str, tools: Vec<Tool> = [] },
+    User { text: str },
+    /// The reply's content blocks, exactly as they came.
+    Reply { content: str, stop: str },
+    /// A reply that couldn't be used, and why. The model never sees it. If it was refused, the model
+    /// must not see the turn that led to it again either, or it goes on refusing.
+    Stopped { reason: str, refused: bool },
+}
+
+@derive(Eq, Show)
+pub enum Error {
+    History { error: clot.Error },
+    /// A saved row holds something this version doesn't understand.
+    BadEvent,
+    AlreadySetUp,
+    NotSetUp,
+    /// The agent is still working, so it can't take this yet.
+    Busy,
+    UnknownCall,
+    /// A tool's name is taken or not allowed, or its schema isn't for an object.
+    BadTool { name: str },
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Phase {
+    /// Waiting for a person to say something.
+    Idle,
+    /// Send [[Leech.request]] to the model.
+    Model,
+    /// Calls are open. See [[Leech.calls]].
+    Tools,
+}
+
+/// What an open call needs now.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Need {
+    /// The host runs it itself. After a restart it runs again, so it must be safe to repeat.
+    Here,
+    /// A person's yes or no.
+    Approval,
+    /// Approved and sent.
+    Result,
+    /// Sent before a restart. Ask the hand what became of it.
+    Check,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Open { pub call: u64, pub need: Need, pub ask: Ask }
+
+@derive(Eq, Show, std.Json)
+pub enum Shown {
+    User { text: str },
+    Text { text: str },
+    Thinking { text: str },
+    Tool { call: u64, name: str, input: str, place: str, answer: Option<Answer> },
+    Stopped { reason: str },
+}
+
+priv struct Call { id: u64, ask: Ask, answer: Option<Answer> }
+
+pub struct Leech {
+    priv history: clot.Clot,
+    priv seen: u64,
+    priv params: str,
+    priv tools: Vec<Tool>,
+    /// Finished messages as JSON, joined by commas. Only ever added to.
+    priv messages: str,
+    /// Where in `messages` the latest thing a person said begins.
+    priv turn: u64,
+    /// The calls of the latest reply, in the order the model made them.
+    priv calls: Vec<Call>,
+    priv phase: Phase,
+    priv shown: Vec<Shown>,
+}
+
+pub fn Leech.new() -> Leech {
+    Leech { history: clot.Clot.new(), seen: 0, params: "", tools: [], messages: "", turn: 0, calls: [], phase: .Idle, shown: [] }
+}
+
+pub fn Leech.phase(l: Leech) -> Phase { l.phase }
+pub fn Leech.is_set_up(l: Leech) -> bool { !l.params.is_empty() }
+pub fn Leech.shown(l: Leech) -> [Shown] { l.shown.view_of() }
+pub fn Leech.next_seq(l: Leech) -> u64 { l.history.next_seq() }
+
+/// The tools this chat started with. It keeps them for good.
+pub fn Leech.tools(l: Leech) -> [Tool] { l.tools.view_of() }
+
+/// Calls with no answer yet, in the order the model made them.
+pub fn Leech.calls(l: Leech) -> Vec<Open> {
+    let out: Vec<Open> = []
+    for c in l.history.calls() {
+        let need: Need = match c.state { .Asked => .Approval, .Running => .Result, .Interrupted => .Check }
+        for mine in l.calls {
+            if mine.id == c.id { out.push(Open { call: c.id, need: if mine.ask.place == HERE { .Here } else { need }, ask: mine.ask.clone() }) }
+        }
+    }
+    out
+}
+
+/// The body to send to `POST /v1/messages`.
+pub fn Leech.request(l: Leech) -> str fails { Error } {
+    if l.phase != .Model { fail .Busy }
+    let out = l.params[0..l.params.len() - 1].clone()
+    out.push(",\"messages\":[")
+    out.push(l.messages)
+    out.push("]}")
+    out
+}
+
+/// Replays a stored row. Call it for every row, oldest first, before anything else.
+pub fn Leech.load(mut l: Leech, seq: u64, bytes: [u8]) fails { Error } {
+    try { l.history.load(seq, bytes)? } catch { e => fail .History { error: e } }
+    l.catch_up()?
+}
+
+/// Call this once a row from one of the functions below is stored for good.
+pub fn Leech.saved(mut l: Leech, row: clot.Row) fails { Error } {
+    try { l.history.saved(row)? } catch { e => fail .History { error: e } }
+    l.catch_up()?
+}
+
+pub fn Leech.set_up(l: Leech, setup: Setup) -> clot.Row fails { Error } {
+    if l.is_set_up() { fail .AlreadySetUp }
+    let d = l.history.draft()
+    d.entry(event(.Setup { params: setup.params()?, tools: setup.tools.clone() }))
+    l.row(d)?
+}
+
+pub fn Leech.say(l: Leech, text: str) -> clot.Row fails { Error } {
+    if !l.is_set_up() { fail .NotSetUp }
+    if l.phase != .Idle { fail .Busy }
+    let d = l.history.draft()
+    d.entry(event(.User { text: text.clone() }))
+    l.row(d)?
+}
+
+/// Saves the model's reply and every call in it together. A call that can't work is answered in the
+/// same row, with what's wrong with it.
+pub fn Leech.reply(l: Leech, reply: Reply) -> clot.Row fails { Error } {
+    if l.phase != .Model { fail .Busy }
+    let d = l.history.draft()
+    match reply {
+        .Unusable { reason, refused } => d.entry(event(.Stopped { reason: reason.clone(), refused })),
+        .Whole { content, stop, uses } => {
+            d.entry(event(.Reply { content: content.clone(), stop: stop.clone() }))
+            for u in uses {
+                let ask = Ask { tool_use_id: u.id.clone(), name: u.name.clone(), input: u.input.clone(), place: HERE.clone() }
+                let wrong: Option<str> = .Some("There is no tool called ${u.name}.")
+                for t in l.tools {
+                    if t.full_name() == u.name {
+                        ask.place = t.place.clone()
+                        ask.tool = t.name.clone()
+                        wrong = wrong_input(t.input_schema, u.input)
+                    }
+                }
+                let call = d.ask(if ask.place == HERE { .Safe } else { .Once }, std.bytes.of_str(std.json.encode(ask)))
+                if wrong is .Some(text) { d.finish(call, std.bytes.of_str(std.json.encode(Answer { text: text.clone(), is_error: true }))) }
+            }
+        }
+    }
+    l.row(d)?
+}
+
+/// A person said yes. Send the call to the hand once this row is saved. Also use this when the hand
+/// says a call it was sent never arrived, or a person wants a lost call to run again.
+pub fn Leech.approve(l: Leech, call: u64) -> clot.Row fails { Error } {
+    let need = l.need(call)?
+    if need == .Result || need == .Here { fail .Busy }
+    let d = l.history.draft()
+    if need == .Check { d.retry(call) }
+    d.start(call)
+    l.row(d)?
+}
+
+/// Saves a call's result, a refusal, or that nobody knows what happened.
+pub fn Leech.finish(l: Leech, call: u64, answer: Answer) -> clot.Row fails { Error } {
+    let _ = l.need(call)?
+    let d = l.history.draft()
+    d.finish(call, std.bytes.of_str(std.json.encode(answer)))
+    l.row(d)?
+}
+
+priv fn Leech.need(l: Leech, call: u64) -> Need fails { Error } {
+    for open in l.calls() { if open.call == call { return open.need } }
+    fail .UnknownCall
+}
+
+priv fn Leech.row(l: Leech, d: clot.Draft) -> clot.Row fails { Error } {
+    try { l.history.row(d)? } catch { e => fail .History { error: e } }
+}
+
+priv fn event(e: Event) -> Vec<u8> { std.bytes.of_str(std.json.encode(e)) }
+
+/// Folds the history items not seen yet. Live rows and replayed ones both come through here.
+priv fn Leech.catch_up(mut l: Leech) fails { Error } {
+    let items = l.history.items()[l.seen..].to_vec()
+    for item in items {
+        l.seen = l.seen + 1
+        match item {
+            .Entry { body } => {
+                let e = std.json.decode_bytes<Event>(body) ?? fail .BadEvent
+                l.fold(e)
+            }
+            .Asked { call, body, .. } => {
+                let ask = std.json.decode_bytes<Ask>(body) ?? fail .BadEvent
+                l.shown.push(.Tool { call, name: ask.name.clone(), input: ask.input.clone(), place: ask.place.clone(), answer: .None })
+                l.calls.push(Call { id: call, ask, answer: .None })
+                l.phase = .Tools
+            }
+            .Started { .. } | .Retried { .. } => {}
+            .Finished { call, body } => {
+                let answer = std.json.decode_bytes<Answer>(body) ?? fail .BadEvent
+                l.answered(call, answer)
+            }
+        }
+    }
+    // Every call of a reply is asked in one row, so once all have answers the message is complete.
+    if l.phase == .Tools && !l.calls.is_empty() {
+        for c in l.calls { if c.answer is .None { return } }
+        l.push_results()
+    }
+}
+
+priv fn Leech.fold(mut l: Leech, e: Event) {
+    match e {
+        .Setup { params, tools } => { l.params = params.clone(); l.tools = tools.clone() }
+        .User { text } => {
+            l.turn = l.messages.len()
+            l.push_message("user", "[{\"type\":\"text\",\"text\":${std.json.encode(text)}}]")
+            l.shown.push(.User { text: text.clone() })
+            l.phase = .Model
+        }
+        .Reply { content, stop } => {
+            l.push_message("assistant", content)
+            for s in shown_of(content) { l.shown.push(s.clone()) }
+            if stop == "max_tokens" { l.shown.push(.Stopped { reason: "The reply hit its length limit." }) }
+            l.calls = []
+            l.phase = .Idle
+        }
+        .Stopped { reason, refused } => {
+            if refused { l.messages = l.messages[0..l.turn].clone() }
+            l.shown.push(.Stopped { reason: reason.clone() })
+            l.phase = .Idle
+        }
+    }
+}
+
+priv fn Leech.answered(mut l: Leech, call: u64, answer: Answer) {
+    for i in 0..l.calls.len() { if l.calls[i].id == call { l.calls[i].answer = .Some(answer.clone()) } }
+    for i in 0..l.shown.len() {
+        let next: Option<Shown> = if l.shown[i] is .Tool { call: c, name, input, place, .. } && c == call {
+            .Some(.Tool { call, name: name.clone(), input: input.clone(), place: place.clone(), answer: .Some(answer.clone()) })
+        } else { .None }
+        if next is .Some(s) { l.shown[i] = s.clone() }
+    }
+}
+
+/// Every result goes back in one message, in the order the model asked.
+priv fn Leech.push_results(mut l: Leech) {
+    let content = "["
+    for i in 0..l.calls.len() {
+        if i > 0 { content.push(",") }
+        let c = l.calls[i]
+        let .Some(answer) = c.answer else { continue }
+        content.push("{\"type\":\"tool_result\",\"tool_use_id\":${std.json.encode(c.ask.tool_use_id)},\"content\":${std.json.encode(answer.text)}")
+        if answer.is_error { content.push(",\"is_error\":true") }
+        content.push("}")
+    }
+    content.push("]")
+    l.push_message("user", content)
+    l.calls = []
+    l.phase = .Model
+}
+
+priv fn Leech.push_message(mut l: Leech, role: str, content: str) {
+    if !l.messages.is_empty() { l.messages.push(",") }
+    l.messages.push("{\"role\":\"$role\",\"content\":")
+    l.messages.push(content)
+    l.messages.push("}")
+}

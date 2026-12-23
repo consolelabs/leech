@@ -1,0 +1,55 @@
+diff --git a/nanocode-driver/src/main.rs b/nanocode-driver/src/main.rs
+index c98661c..ef2588a 100644
+--- a/nanocode-driver/src/main.rs
++++ b/nanocode-driver/src/main.rs
+@@ -41,7 +41,7 @@ use nanocode_tool_host::effects::EffectClass;
+ use serde_json::{Value, json};
+ 
+ mod workload_t;
+-mod workload_f;
++
+ 
+ type Res<T> = Result<T, String>;
+ 
+@@ -2142,7 +2142,7 @@ async fn crash_mode(args: &Args) -> Res<Value> {
+ async fn main_async() -> Res<()> {
+     let args = parse_args()?;
+     let value = if args.workload == "F" {
+-        workload_f::run(&args).await?
++        return Err("left out".into())
+     } else {
+         match args.mode.as_str() {
+         "run" | "fsync" => run_mode(&args).await?,
+diff --git a/pi-driver/drive.mjs b/pi-driver/drive.mjs
+index 762adf6..059f7fb 100644
+--- a/pi-driver/drive.mjs
++++ b/pi-driver/drive.mjs
+@@ -80,7 +80,7 @@ async function openStorage() {
+ 	if (spec.backend === "jsonl") return openNodeJsonlStorage(storePath, context, { fsync: arm === "pi-jsonl-strict" });
+ 	mkdirSync(work, { recursive: true });
+ 	const db = await openNodeSqliteDatabase(storePath);
+-	if (arm === "pi-sqlite-strict") await db.exec("PRAGMA synchronous = FULL");
++	if (arm === "pi-sqlite-strict") { await db.exec("PRAGMA synchronous = FULL"); await db.exec("PRAGMA fullfsync = ON"); await db.exec("PRAGMA checkpoint_fullfsync = ON"); }
+ 	return SqliteStorage.open(db);
+ }
+ async function openWith(w) {
+diff --git a/pi-driver/w.mjs b/pi-driver/w.mjs
+index 6b51d0c..ed51f66 100644
+--- a/pi-driver/w.mjs
++++ b/pi-driver/w.mjs
+@@ -220,13 +220,14 @@ export function parseArgs(argv = process.argv.slice(2)) {
+ }
+ export function procIo() {
+ 	const out = {};
++	if (!existsSync("/proc/self/io")) return out;
+ 	for (const line of readFileSync("/proc/self/io", "utf8").split("\n")) {
+ 		const [k, v] = line.split(": ");
+ 		if (k) out[k] = Number(v);
+ 	}
+ 	return out;
+ }
+-const statusKb = (name) => Number(readFileSync("/proc/self/status", "utf8").match(new RegExp(name + ":\\s+(\\d+) kB"))?.[1] ?? 0);
++const statusKb = (name) => !existsSync("/proc/self/status") ? NaN : Number(readFileSync("/proc/self/status", "utf8").match(new RegExp(name + ":\\s+(\\d+) kB"))?.[1] ?? 0);
+ export const hwmMb = () => statusKb("VmHWM") / 1024;
+ export const rssKb = () => statusKb("VmRSS");
+ // ms since this process started (performance.timeOrigin is the process start in Node and Bun).

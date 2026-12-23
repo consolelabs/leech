@@ -1,0 +1,86 @@
+/// Commands as folders. `<records>/<id>/` is made before a command starts and holds its input, its
+/// pid, its output and its exit status, so what happened to it survives both the page and this program.
+namespace leech.hand
+
+@derive(Eq, Show, std.Json)
+pub enum State {
+    /// This hand was never asked to run it.
+    Unknown,
+    Running,
+    Done { output: str, is_error: bool },
+    /// It was started, and it's gone without leaving an exit status.
+    Lost,
+}
+
+/// $1 record, $2 folder to run in. `set -m` gives the command a process group of its own, so stopping
+/// it stops everything it started.
+priv const START: str = r#"set -m
+( cd "$2" && sh "$1/command" >"$1/output" 2>&1 <"$1/input"; echo $? >"$1/exit.part"; mv "$1/exit.part" "$1/exit" ) >/dev/null 2>&1 </dev/null &
+echo $! >"$1/pid""#
+
+/// Prints running, done or lost. A pid can be reused after a reboot, so it has to still be ours.
+priv const LOOK: str = r#"alive() { pid=$(cat "$1/pid" 2>/dev/null) && ps -o command= -p "$pid" 2>/dev/null | grep -qF -- "$1"; }
+if [ -f "$1/exit" ]; then echo done; elif alive "$1"; then echo running; elif [ -f "$1/exit" ]; then echo done; else echo lost; fi"#
+
+priv const STOP: str = r#"pid=$(cat "$1/pid") && ps -o command= -p "$pid" | grep -qF -- "$1" || exit 0
+kill -TERM -- "-$pid"; sleep 0.3; kill -KILL -- "-$pid" 2>/dev/null
+[ -f "$1/exit" ] || echo "stopped by the user" >"$1/exit""#
+
+priv const HEAD: u64 = 10_000
+priv const TAIL: u64 = 20_000
+
+/// Long output keeps its start and its end. Bytes that aren't text become `�`.
+priv fn output(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer { std.sys.Fs.close_quiet(move fd) }
+    let size = std.sys.Fs.size(fd)?
+    if size <= HEAD + TAIL { return std.text.from_utf8_lossy(std.sys.Fs.read_exact_at(fd, 0, size)?.view_of()) }
+    let start = std.text.from_utf8_lossy(std.sys.Fs.read_exact_at(fd, 0, HEAD)?.view_of())
+    let end = std.text.from_utf8_lossy(std.sys.Fs.read_exact_at(fd, size - TAIL, TAIL)?.view_of())
+    "$start\n[${size - HEAD - TAIL} bytes left out]\n$end"
+}
+
+priv fn sh(script: str, args: [str]) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let c = std.sys.command("sh")
+    c.args = ["-c", script.clone(), "leech"]
+    for a in args { c.args.push(a.clone()) }
+    std.sys.Process.run_status(c)?.stdout
+}
+
+/// Ids become folder names, so they can't be allowed to climb out.
+pub fn good_id(id: str) -> bool {
+    if id.is_empty() || id.len() > 64 { return false }
+    for i in 0..id.len() {
+        let b = id.byte(i)
+        if !(b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '-') { return false }
+    }
+    true
+}
+
+pub fn look(records: str, id: str) -> State needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let dir = "$records/$id"
+    if !std.sys.Fs.exists(dir)? { return .Unknown }
+    let word = sh(LOOK, [dir.clone()])?
+    if word == "running\n" { return .Running }
+    if word != "done\n" { return .Lost }
+    let exit = std.text.from_utf8_lossy(std.sys.Fs.read("$dir/exit")?.view_of()).trim()
+    let said = output("$dir/output")?
+    if exit == "0" { return .Done { output: if said.is_empty() { "(no output)" } else { said }, is_error: false } }
+    .Done { output: "$said\n[exit $exit]", is_error: true }
+}
+
+/// Starts `command` in `folder` with `input` on stdin, unless this id was ever started before.
+pub fn start(records: str, folder: str, id: str, command: str, input: str) -> State needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let dir = "$records/$id"
+    if std.sys.Fs.exists(dir)? { return look(records, id)? }
+    std.sys.Fs.create_dir_mode(dir, 0o700)?
+    std.sys.Fs.write("$dir/command", std.bytes.of_str(command))?
+    std.sys.Fs.write("$dir/input", std.bytes.of_str(input))?
+    let _ = sh(START, [dir, folder.clone()])?
+    look(records, id)?
+}
+
+pub fn stop(records: str, id: str) -> State needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    if look(records, id)? == .Running { let _ = sh(STOP, ["$records/$id"])? }
+    look(records, id)?
+}

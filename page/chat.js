@@ -1,0 +1,70 @@
+// One chat in leech.wasm, and its rows in IndexedDB. Used by the page and by the benchmark.
+
+// Same numbers as in web/web.blood.
+export const OP = { load: 0, saved: 1, state: 2, setUp: 3, say: 4, request: 5, streamStart: 6, streamPush: 7, streamBroken: 8, reply: 9, approve: 10, finish: 11 }
+const utf8 = new TextEncoder(), text = new TextDecoder()
+
+// ---- leech.wasm
+
+const { instance } = await WebAssembly.instantiateStreaming(fetch('leech.wasm'))
+const wasm = instance.exports
+wasm.__wasm_call_ctors?.()
+
+function withBytes(size, use) {
+  const at = wasm.blood_alloc(size || 1, 16) >>> 0
+  try { return use(at) } finally { wasm.blood_free(at, size || 1) }
+}
+
+export class Leech {
+  chat = wasm.chat_open()
+  call(op, input = '', arg = 0) {
+    const bytes = typeof input === 'string' ? utf8.encode(input) : input
+    const length = withBytes(bytes.length, at => {
+      new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes)
+      return Number(wasm.chat_call(this.chat, op, BigInt(arg), at, bytes.length))
+    })
+    if (length === -2) throw new Error('leech crashed')
+    const out = length === -1 ? this.take(4096) : this.take(length)
+    if (length === -1) throw new Error(text.decode(out).replace(/\0+$/, ''))
+    return out
+  }
+  take(length) {
+    return withBytes(length, at => {
+      new Uint8Array(wasm.memory.buffer, at, length).fill(0)
+      wasm.chat_take(this.chat, at, length)
+      return new Uint8Array(wasm.memory.buffer, at, length).slice()
+    })
+  }
+  text(op, input, arg) { return text.decode(this.call(op, input, arg)) }
+  state() { return JSON.parse(this.text(OP.state)) }
+}
+
+// ---- storage
+
+const db = await new Promise((ok, fail) => {
+  const open = indexedDB.open('leech', 1)
+  open.onupgradeneeded = () => { open.result.createObjectStore('rows'); open.result.createObjectStore('chats') }
+  open.onsuccess = () => ok(open.result)
+  open.onerror = () => fail(open.error)
+})
+// Resolves only once the browser reports the write as done.
+export const write = (store, run) => new Promise((ok, fail) => {
+  const t = db.transaction(store, 'readwrite', { durability: 'strict' })
+  t.oncomplete = ok
+  t.onabort = () => fail(t.error)
+  run(t.objectStore(store))
+})
+export const read = (store, run) => new Promise((ok, fail) => {
+  const r = run(db.transaction(store).objectStore(store))
+  r.onsuccess = () => ok(r.result)
+  r.onerror = () => fail(r.error)
+})
+
+// The chat's saved rows, replayed.
+export async function reopen(chat) {
+  const leech = new Leech(), range = IDBKeyRange.bound([chat, 0], [chat, Infinity])
+  const [keys, rows] = await Promise.all([read('rows', s => s.getAllKeys(range)), read('rows', s => s.getAll(range))])
+  rows.forEach((row, i) => leech.call(OP.load, row, keys[i][1]))
+  return leech
+}
+export const store = (row, chat, seq) => write('rows', s => s.add(row, [chat, seq]))

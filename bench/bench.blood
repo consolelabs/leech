@@ -1,0 +1,164 @@
+/// Workload W of nanocode's durability benchmark, on the real agent. Each turn is a 200-byte prompt,
+/// one `read` call returning 1,200 bytes, and a 300-byte answer. Claude is a function in here.
+namespace leech.bench
+
+priv const WORDS: [str; 16] = ["ledger", "settlement", "payout", "invoice", "batch", "transfer", "account", "routing", "currency", "balance", "receipt", "merchant", "network", "fee", "window", "report"]
+
+/// Same bytes as `filler` in nanocode's drivers. run.mjs checks that.
+fn filler(seed: str, bytes: u64) -> str {
+    let out = seed.clone()
+    let at = seed.len() % 16
+    while out.len() < bytes {
+        out.push(" ")
+        out.push(WORDS[at])
+        at = (at * 31 + 7) % 16
+    }
+    out[0..bytes].clone()
+}
+
+fn prompt(turn: u64) -> str { filler("Turn $turn: please read the settlement notes for batch $turn and summarize", 200) }
+
+fn sse(block: str, delta: str, stop: str) -> str {
+    let out = ""
+    for e in [
+        r#"{"type":"message_start","message":{}}"#.clone(),
+        "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":$block}",
+        "{\"type\":\"content_block_delta\",\"index\":0,\"delta\":$delta}",
+        r#"{"type":"content_block_stop","index":0}"#.clone(),
+        "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"$stop\"},\"usage\":{\"output_tokens\":1}}",
+        r#"{"type":"message_stop"}"#.clone(),
+    ] { out.push("data: "); out.push(e); out.push("\n\n") }
+    out
+}
+
+fn asks(id: u64) -> str {
+    sse("{\"type\":\"tool_use\",\"id\":\"toolu_$id\",\"name\":\"read\",\"input\":{}}", r#"{"type":"input_json_delta","partial_json":"{\"path\":\"docs/settlement-notes.txt\"}"}"#, "tool_use")
+}
+
+fn answers() -> str {
+    let text = filler("Summary: the batch settled on time.", 300)
+    sse(r#"{"type":"text","text":""}"#, "{\"type\":\"text_delta\",\"text\":${std.json.encode(text)}}", "end_turn")
+}
+
+fn setup() -> leech.Setup {
+    leech.Setup { tools: [leech.Tool { name: "read", description: "Read a file.", input_schema: r#"{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}"# }] }
+}
+
+/// The agent, and the folder its rows go to. When `saving` is off, nothing is written there.
+linear struct Chat { leech: leech.Leech, log: clot.file.Log, saving: bool, replay_ns: u64, rows: u64, bytes: u64, request_ns: u64, request: str }
+
+fn Chat.keep(mut c: Chat, row: clot.Row) needs { std.sys.Fs } fails { std.sys.IoError, clot.Error, clot.file.Unusable, leech.Error } {
+    if c.saving { c.log.append(row)? }
+    c.rows = c.rows + 1
+    c.bytes = c.bytes + row.bytes.len()
+    c.leech.saved(row)?
+}
+
+fn Chat.ask(mut c: Chat) needs { std.sys.Clock } fails { leech.Error } {
+    let from = std.sys.Clock.now()
+    c.request = c.leech.request()?
+    c.request_ns = c.request_ns + (std.sys.Clock.now() - from)
+}
+
+fn read(wire: str) -> leech.Reply {
+    let s = leech.Stream.new()
+    s.push(std.bytes.of_str(wire))
+    s.reply()
+}
+
+/// False when Claude would have refused the request as longer than `window` tokens (0: no limit).
+fn Chat.turn(mut c: Chat, turn: u64, notes: str, window: u64) -> bool needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, clot.Error, clot.file.Unusable, leech.Error } {
+    c.keep(c.leech.say(prompt(turn))?)?
+    c.ask()?
+    if window > 0 && c.tokens() > window { return false }
+    c.keep(c.leech.reply(read(asks(turn)))?)?
+    for open in c.leech.calls() { c.keep(c.leech.finish(open.call, leech.Answer { text: notes.clone(), is_error: false })?)? }
+    c.ask()?
+    if window > 0 && c.tokens() > window { return false }
+    c.keep(c.leech.reply(read(answers()))?)?
+    true
+}
+
+/// nanocode's rule: a token is 4 bytes of request.
+fn Chat.tokens(c: Chat) -> u64 { (c.request.len() + 3) / 4 }
+
+fn open(dir: str, saving: bool) -> Chat needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, clot.Error, clot.file.Unusable, leech.Error } {
+    let l = leech.Leech.new()
+    let log = clot.file.Log.open(dir)?
+    errdefer log.close()
+    let from = std.sys.Clock.now()
+    for row in log.take_rows() { l.load(row.seq, row.bytes)? }
+    let replay_ns = std.sys.Clock.now() - from
+    Chat { leech: l, log, saving, replay_ns, rows: 0, bytes: 0, request_ns: 0, request: "" }
+}
+
+fn Chat.close(move c: Chat) needs { std.sys.Fs } {
+    let Chat { log, .. } = move c
+    log.close()
+}
+
+@derive(std.Json)
+struct Ran { turn_ns: Vec<u64>, request_ns: u64, rows: u64, row_bytes: u64, max_tokens: u64, overflow_turn: Option<u64> }
+
+@derive(std.Json)
+struct Reopened { load_ns: u64, replay_ns: u64, first_request_ns: u64 }
+
+@derive(cli.Command)
+struct Args {
+    @cli.Command(help: "run, or reopen what run left behind", default: "run")
+    mode: str,
+    @cli.Command(help: "Turns in the chat", default: "100")
+    turns: u64,
+    @cli.Command(help: "Folder for the rows. Without it nothing is stored", default: "")
+    store: str,
+    @cli.Command(help: "Stop where a request passes this many tokens. 0: no limit", default: "200000")
+    window: u64,
+    @cli.Command(help: "Write the last request to this file", default: "")
+    dump: str,
+}
+
+/// Returns the last request.
+fn run(a: Args) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, clot.Error, clot.file.Unusable, leech.Error } {
+    let notes = filler("Settlement notes v1.", 1200)
+    let c = open(if a.store.is_empty() { "/chat" } else { a.store.clone() }, !a.store.is_empty())?
+    defer c.close()
+    c.keep(c.leech.set_up(setup())?)?
+    let ran = Ran { turn_ns: [], request_ns: 0, rows: 0, row_bytes: 0, max_tokens: 0, overflow_turn: .None }
+    for turn in 0..a.turns {
+        let from = std.sys.Clock.now()
+        let fits = c.turn(turn, notes, a.window)?
+        if !fits { ran.overflow_turn = .Some(turn); break }
+        ran.turn_ns.push(std.sys.Clock.now() - from)
+        ran.max_tokens = c.tokens()
+    }
+    ran.request_ns = c.request_ns
+    ran.rows = c.rows
+    ran.row_bytes = c.bytes
+    std.sys.Stdio.write_out(std.bytes.of_str("${std.json.encode(ran)}\n"))?
+    c.request.clone()
+}
+
+/// Opens the chat and asks one more question, up to having the request to send.
+fn reopen(a: Args) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, clot.Error, clot.file.Unusable, leech.Error } {
+    let from = std.sys.Clock.now()
+    let c = open(a.store, true)?
+    defer c.close()
+    let load_ns = std.sys.Clock.now() - from
+    c.keep(c.leech.say(prompt(a.turns))?)?
+    c.ask()?
+    std.sys.Stdio.write_out(std.bytes.of_str("${std.json.encode(Reopened { load_ns, replay_ns: c.replay_ns, first_request_ns: std.sys.Clock.now() - from })}\n"))?
+    c.request.clone()
+}
+
+pub fn main() -> u8 needs { std.sys.Env } fails { std.sys.IoError, clot.Error, clot.file.Unusable, leech.Error } {
+    provide { std.sys.Host } {
+        let parsed = try cli.parse<Args>(std.os.args())
+        let a = match move parsed { .Ok(a) => a, .Err(u) => { return cli.report(u) } }
+        let request = ""
+        if a.mode == "reopen" { request = reopen(a)? }
+        else if a.store.is_empty() { provide { std.sys.MemFs } { request = run(a)? } }
+        else { request = run(a)? }
+        if !a.dump.is_empty() { std.sys.Fs.write(a.dump, std.bytes.of_str(request))? }
+    }
+    0
+}

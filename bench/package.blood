@@ -1,0 +1,8 @@
+/// `leech.bench`: runs a made-up chat of a given length and times it.
+Package {
+    name: "leech.bench"
+    version: "0.1.0"
+    entry: "leech.bench.main"
+    caps: [.Clock, .Env, .Fs, .Stdio]
+    deps: [Dep { name: "leech" }, Dep { name: "clot", source: .Git { url: "https://github.com/phucledien/clot", tag: "v0.1.0", path: "core" } }, Dep { name: "clot.file", source: .Git { url: "https://github.com/phucledien/clot", tag: "v0.1.0", path: "file" }, caps: [.Fs] }]
+}

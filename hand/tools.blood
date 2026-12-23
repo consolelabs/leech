@@ -1,0 +1,64 @@
+/// What this hand offers: `shell`, and a tool for every JSON file in the tools folder.
+namespace leech.hand
+
+@derive(Eq, Show, std.Json)
+pub struct Tool {
+    pub name: str,
+    pub description: str,
+    @std.Json(raw: true) pub input_schema: str,
+}
+
+/// `<name>.json`. The command runs in the hand's folder and reads the call's input as JSON on stdin.
+@derive(std.Json)
+struct ToolFile {
+    description: str,
+    @std.Json(raw: true) input_schema: str,
+    command: str,
+}
+
+pub struct Offer { pub tool: Tool, pub command: str }
+
+@derive(std.Json)
+struct ShellInput { command: str }
+
+priv const SHELL_INPUT: str = r#"{"type":"object","properties":{"command":{"type":"string"}},"required":["command"]}"#
+
+pub fn shell(name: str, folder: str) -> Offer {
+    Offer {
+        tool: Tool {
+            name: "shell",
+            description: "Run a shell command on the user's computer called $name, in the folder $folder, and get its output. The user approves each command first. Each command starts fresh, so cd and variables don't carry over.",
+            input_schema: SHELL_INPUT.clone(),
+        },
+        command: "",
+    }
+}
+
+/// Reads the tools folder. A file it can't use is an error, so a typo doesn't quietly lose a tool.
+pub fn read_tools(dir: str) -> Vec<Offer> needs { std.sys.Fs } fails { std.sys.IoError, BadTool } {
+    let names: Vec<str> = []
+    for entry in std.sys.Fs.list(dir)? { if entry.name.ends_with(".json") { names.push(entry.name.clone()) } }
+    names.sort()
+    let out: Vec<Offer> = []
+    for file in names {
+        let f = std.json.decode_bytes<ToolFile>(std.sys.Fs.read("$dir/$file")?.view_of()) ?? fail BadTool { file: file.clone() }
+        let name = file[0..file.len() - 5].clone()
+        if name == "shell" || !f.input_schema.starts_with("{") { fail BadTool { file: file.clone() } }
+        out.push(Offer { tool: Tool { name, description: f.description.clone(), input_schema: f.input_schema.clone() }, command: f.command.clone() })
+    }
+    out
+}
+
+@derive(Eq, Show)
+pub struct BadTool { pub file: str }
+
+/// The command to run for a call, or nothing if this hand can't.
+pub fn command_for(offers: [Offer], tool: str, input: str) -> Option<str> {
+    for o in offers {
+        if o.tool.name != tool { continue }
+        if tool != "shell" { return .Some(o.command.clone()) }
+        let parsed = try std.json.decode<ShellInput>(input)
+        if parsed is .Ok(i) { return .Some(i.command.clone()) }
+    }
+    .None
+}

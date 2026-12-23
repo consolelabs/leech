@@ -1,0 +1,6 @@
+namespace leech.hand
+
+test "ids can't leave the records folder" {
+    assert good_id("c0ffee-12")
+    for bad in ["", "../x", "a/b", ".", "A", "a b"] { assert !good_id(bad) }
+}

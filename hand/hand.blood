@@ -1,0 +1,160 @@
+namespace leech.hand
+
+pub struct Config {
+    /// What Claude and the page call this computer.
+    pub name: str,
+    pub folder: str,
+    pub records: str,
+    /// The built page, or empty for a hand that a page elsewhere uses.
+    pub page: str,
+    pub token: str,
+    pub port: u16,
+    /// Where the page that may use this hand comes from, besides here.
+    pub origin: str,
+    pub offers: Vec<Offer>,
+}
+
+pub service Setup default FixedSetup {
+    fn config() -> Config;
+}
+
+pub layer FixedSetup(config: Config): Setup { fn config() -> Config { config.clone() } }
+
+@derive(std.Json)
+struct Hello { name: str, folder: str, tools: Vec<Tool> }
+
+@derive(std.Json)
+struct Run { tool: str, @std.Json(raw: true) input: str }
+
+priv const INDEX: u32 = 0
+priv const SCRIPT: u32 = 1
+priv const WASM: u32 = 2
+priv const HELLO: u32 = 3
+priv const START_CALL: u32 = 4
+priv const LOOK_CALL: u32 = 5
+priv const STOP_CALL: u32 = 6
+priv const TAB_TOOLS: u32 = 7
+priv const CHAT: u32 = 8
+
+/// The page holds an API key and can approve commands, so nothing else may load into it, frame it or
+/// receive data from it. Other hands are on this computer too, or tunnelled to it.
+priv const POLICY: str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src 'self' https://api.anthropic.com http://127.0.0.1:*; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+
+pub layer Hand: http.App needs { Setup, std.sys.Fs, std.sys.Process } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/", INDEX)?
+        b.add(.Get, "/app.js", SCRIPT)?
+        b.add(.Get, "/chat.js", CHAT)?
+        b.add(.Get, "/tools.js", TAB_TOOLS)?
+        b.add(.Get, "/leech.wasm", WASM)?
+        b.add(.Get, "/hello", HELLO)?
+        b.add(.Post, "/calls/{id}", START_CALL)?
+        b.add(.Get, "/calls/{id}", LOOK_CALL)?
+        b.add(.Post, "/calls/{id}/stop", STOP_CALL)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let c = Setup.config()
+        let origin = req.header("origin") ?? ""
+        if !from_here(req, origin, c) { return http.Response.status(403) }
+        if req.method() == .Options { return for_page(http.Response.no_content(), origin) }
+        if http.unmatched_response(req) is .Some(r) { return for_page(move r, origin) }
+        for_page(try { answer(req, c)? } catch { e => http.Response.text(500, "$e\n") }, origin)
+    }
+}
+
+/// A website can point its own name at 127.0.0.1, or send requests here from another tab. Both show
+/// in these headers.
+priv fn from_here(req: http.Request, origin: str, c: Config) -> bool {
+    let host = "127.0.0.1:${c.port}"
+    if !origin.is_empty() && origin != "http://$host" && origin != c.origin { return false }
+    req.header("host") == .Some(host)
+}
+
+/// Lets a page served by another hand read the response. `from_here` has already checked it.
+priv fn for_page(move r: http.Response, origin: str) -> http.Response {
+    if origin.is_empty() { return r }
+    r.with_header("Access-Control-Allow-Origin", origin)
+        .with_header("Access-Control-Allow-Headers", "authorization, content-type")
+        .with_header("Access-Control-Allow-Methods", "GET, POST")
+        .with_header("Vary", "Origin")
+}
+
+priv fn page(dir: str, name: str, kind: str) -> http.Response needs { std.sys.Fs } fails { std.sys.IoError } {
+    if dir.is_empty() { return http.Response.status(404) }
+    http.Response.bytes(200, std.sys.Fs.read("$dir/$name")?)
+        .with_content_type(kind)
+        .with_header("Content-Security-Policy", POLICY)
+        .with_header("Cache-Control", "no-cache")
+        .with_header("X-Content-Type-Options", "nosniff")
+}
+
+priv fn answer(req: http.Request, c: Config) -> http.Response needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let route = req.route_id
+    if route == INDEX { return page(c.page, "index.html", "text/html; charset=utf-8")? }
+    if route == SCRIPT { return page(c.page, "app.js", "text/javascript; charset=utf-8")? }
+    if route == CHAT { return page(c.page, "chat.js", "text/javascript; charset=utf-8")? }
+    if route == TAB_TOOLS { return page(c.page, "tools.js", "text/javascript; charset=utf-8")? }
+    if route == WASM { return page(c.page, "leech.wasm", "application/wasm")? }
+
+    let given = req.bearer() ?? ""
+    if !std.crypto.ct_eq(std.bytes.of_str(given), std.bytes.of_str(c.token)) { return http.Response.status(401) }
+    if route == HELLO {
+        let tools: Vec<Tool> = []
+        for o in c.offers { tools.push(o.tool.clone()) }
+        return http.Response.json(200, Hello { name: c.name.clone(), folder: c.folder.clone(), tools })
+    }
+
+    let id = req.param(0) ?? ""
+    if !good_id(id) { return http.Response.status(400) }
+    if route == LOOK_CALL { return http.Response.json(200, look(c.records, id)?) }
+    if route == STOP_CALL { return http.Response.json(200, stop(c.records, id)?) }
+    let body = try std.json.decode_bytes<Run>(req.body_bytes())
+    let .Ok(run) = body else { return http.Response.status(400) }
+    let .Some(command) = command_for(c.offers.view_of(), run.tool, run.input) else { return http.Response.status(400) }
+    http.Response.json(200, start(c.records, c.folder, id, command, if run.tool == "shell" { "" } else { run.input.clone() })?)
+}
+
+/// Runs approved commands in FOLDER. With PAGE, the folder of the built page, it also serves the chat.
+@derive(cli.Command)
+struct Args {
+    @cli.Command(help: "What to call this computer: a-z, 0-9 and -", default: "laptop")
+    name: str,
+    @cli.Command(help: "Port to listen on", default: "8377")
+    port: u16,
+    @cli.Command(help: "Folder of JSON files, one for each extra tool", default: "")
+    tools: str,
+    @cli.Command(help: "Address of the page that may use this hand", default: "http://127.0.0.1:8377")
+    origin: str,
+    @cli.Command(positional: true, help: "FOLDER [PAGE]")
+    paths: Vec<str>,
+}
+
+pub fn main() -> u8 needs { std.sys.Env } fails { std.sys.IoError, std.os.Errno, http.RouteConflict } {
+    provide { std.sys.Host } {
+        let parsed = try cli.parse<Args>(std.os.args())
+        let a = match move parsed { .Ok(a) => a, .Err(u) => { return cli.report(u) } }
+        if a.paths.is_empty() || a.paths.len() > 2 || !good_id(a.name) || a.name.len() > 32 {
+            std.sys.Stdio.eprintln("usage: leech-hand [--name NAME] [--port PORT] [--tools DIR] [--origin URL] FOLDER [PAGE]")
+            return 2
+        }
+        let folder = std.sys.Fs.resolve(a.paths[0])?
+        let offers: Vec<Offer> = [shell(a.name, folder)]
+        if !a.tools.is_empty() {
+            let more = try { read_tools(a.tools)? } catch {
+                BadTool { file } => { std.sys.Stdio.eprintln("${a.tools}/$file isn't a tool this hand can use. See the README."); return 2 }
+                std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
+            }
+            for o in more { offers.push(o.clone()) }
+        }
+        let records = "$folder/.leech"
+        std.sys.Fs.make_dir_all(records)?
+        let token = std.enc.hex_str(std.sys.Random.bytes(16)?.view_of())
+        let page = if a.paths.len() == 2 { a.paths[1].clone() } else { "" }
+        std.sys.Stdio.eprintln("Approved commands run in $folder")
+        std.sys.Stdio.eprintln("${if page.is_empty() { "Add this hand to the page:" } else { "Open" }} http://127.0.0.1:${a.port}/#$token")
+        let config = Config { name: a.name.clone(), folder, records, page, token, port: a.port, origin: a.origin.clone(), offers }
+        provide { FixedSetup(config), Hand } { http.serve(a.port)? }
+    }
+    0
+}

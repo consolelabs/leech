@@ -1,0 +1,8 @@
+/// `leech.hand`: runs a chat's approved shell commands on this computer, and serves the page.
+Package {
+    name: "leech.hand"
+    version: "0.1.0"
+    entry: "leech.hand.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    deps: [Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }]
+}

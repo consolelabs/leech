@@ -1,0 +1,162 @@
+/// Puts a streamed reply back together. Feed it bytes as they arrive, split anywhere.
+namespace leech
+
+/// A finished reply.
+@derive(Eq, Show)
+pub enum Reply {
+    Whole { content: str, stop: str, uses: Vec<Use> },
+    /// Cut off, refused or broken, so nothing in it may run or be sent back.
+    Unusable { reason: str, refused: bool },
+}
+
+/// A tool call, as the model made it.
+@derive(Eq, Show)
+pub struct Use { pub id: str, pub name: str, pub input: str }
+
+priv struct Block {
+    start: std.json.Value,
+    kind: str,
+    /// Text, thinking, or a tool's input, depending on `kind`.
+    body: str,
+    signature: str,
+}
+
+pub struct Stream {
+    priv line: std.bytes.Bytes,
+    priv blocks: Vec<Block>,
+    priv stop: str,
+    priv ended: bool,
+    priv error: str,
+}
+
+pub fn Stream.new() -> Stream { Stream { line: std.bytes.Bytes.new(), blocks: [], stop: "", ended: false, error: "" } }
+
+/// Takes the next bytes and returns any new answer text, to show while the rest arrives.
+pub fn Stream.push(mut s: Stream, bytes: [u8]) -> str {
+    let fresh = ""
+    for b in bytes {
+        if b != '\n' { s.line.push_byte(b); continue }
+        let line = std.text.from_utf8_lossy(s.line.view_of())
+        s.line.clear()
+        if line.starts_with("data:") { s.event(line[5..].clone(), mut fresh) }
+    }
+    fresh
+}
+
+priv fn str_at(v: std.json.Value, key: str) -> str { text_field(v, key) ?? "" }
+
+priv fn Stream.event(mut s: Stream, data: str, mut fresh: str) {
+    let parsed = try std.json.Value.parse(data)
+    let .Ok(v) = parsed else { s.error = "The reply was garbled."; return }
+    let kind = str_at(v, "type")
+    if kind == "content_block_start" {
+        let .Some(start) = v.get_view("content_block") else { s.error = "The reply was garbled."; return }
+        let block = Block { start: start.to_owned(), kind: str_at(start, "type"), body: "", signature: str_at(start, "signature") }
+        if block.kind == "text" { block.body = str_at(start, "text") }
+        if block.kind == "thinking" { block.body = str_at(start, "thinking") }
+        fresh.push(if block.kind == "text" { block.body.clone() } else { "" })
+        s.blocks.push(block)
+    } else if kind == "content_block_delta" {
+        let index: Option<u64> = if v.get_view("index") is .Some(i) { i.as_u64() } else { .None }
+        let .Some(at) = index else { s.error = "The reply was garbled."; return }
+        let .Some(delta) = v.get_view("delta") else { s.error = "The reply was garbled."; return }
+        if at >= s.blocks.len() { s.error = "The reply was garbled."; return }
+        let what = str_at(delta, "type")
+        if what == "text_delta" {
+            let text = str_at(delta, "text")
+            s.blocks[at].body.push(text)
+            fresh.push(text)
+        } else if what == "thinking_delta" { s.blocks[at].body.push(str_at(delta, "thinking")) }
+        else if what == "input_json_delta" { s.blocks[at].body.push(str_at(delta, "partial_json")) }
+        else if what == "signature_delta" { s.blocks[at].signature = str_at(delta, "signature") }
+    } else if kind == "message_delta" {
+        if v.get_view("delta") is .Some(delta) { s.stop = str_at(delta, "stop_reason") }
+    } else if kind == "message_stop" {
+        s.ended = true
+    } else if kind == "error" {
+        s.error = if v.get_view("error") is .Some(e) { str_at(e, "message") } else { "The model reported an error." }
+    }
+}
+
+/// Why the stream failed in a way worth trying again, if it did: it broke off or reported an error.
+pub fn Stream.broken(s: Stream) -> Option<str> {
+    if !s.error.is_empty() { return .Some(s.error.clone()) }
+    if !s.ended { return .Some("The connection dropped before the reply was finished.") }
+    .None
+}
+
+/// The reply, once the stream ends. Check [[Stream.broken]] first.
+pub fn Stream.reply(s: Stream) -> Reply {
+    if s.broken() is .Some(reason) { return .Unusable { reason, refused: false } }
+    if s.stop == "refusal" { return .Unusable { reason: "Claude declined this. Try putting it another way.", refused: true } }
+    let uses: Vec<Use> = []
+    // When another model takes over mid-reply, only the text from before the switch still counts.
+    let switched: u64 = 0
+    for i in 0..s.blocks.len() { if s.blocks[i].kind == "fallback" { switched = i } }
+    let content = "["
+    let useful = false
+    for i in 0..s.blocks.len() {
+        let b = s.blocks[i]
+        if i < switched && b.kind != "text" && b.kind != "fallback" { continue }
+        if b.kind == "text" || b.kind == "tool_use" { useful = true }
+        if content.len() > 1 { content.push(",") }
+        if b.kind == "tool_use" {
+            // A tool with no arguments may stream no input at all.
+            let input = if b.body.is_empty() { "{}" } else { b.body.clone() }
+            let parsed = try std.json.Value.parse(input)
+            let ok = if parsed is .Ok(v) { v.is_object() } else { false }
+            if !ok { return .Unusable { reason: "A tool call was cut off.", refused: false } }
+            content.push(with_field(b.start, "input", input))
+            uses.push(Use { id: str_at(b.start, "id"), name: str_at(b.start, "name"), input })
+        } else if b.kind == "text" {
+            content.push(with_field(b.start, "text", std.json.encode(b.body)))
+        } else if b.kind == "thinking" {
+            let whole = with_field(b.start, "thinking", std.json.encode(b.body))
+            let v = std.json.Value.parse(whole) ?? b.start.clone()
+            content.push(with_field(v, "signature", std.json.encode(b.signature)))
+        } else {
+            content.push(b.start.encode())
+        }
+    }
+    content.push("]")
+    if !useful { return .Unusable { reason: "The reply was empty.", refused: false } }
+    if !uses.is_empty() && s.stop != "tool_use" { return .Unusable { reason: "The reply stopped early (${s.stop}).", refused: false } }
+    .Whole { content, stop: s.stop.clone(), uses }
+}
+
+/// `v` as JSON with `key` set to the JSON text `json`. Every other field stays as it was.
+priv fn with_field(v: std.json.Value, key: str, json: str) -> str {
+    let out = "{"
+    let found = false
+    if v is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if out.len() > 1 { out.push(",") }
+            out.push(std.json.encode(keys[i]))
+            out.push(":")
+            if keys[i] == key { out.push(json); found = true } else { out.push(values[i].encode()) }
+        }
+    }
+    if !found {
+        if out.len() > 1 { out.push(",") }
+        out.push(std.json.encode(key))
+        out.push(":")
+        out.push(json)
+    }
+    out.push("}")
+    out
+}
+
+/// The parts of a saved reply worth showing. Tool calls are shown from the history instead.
+priv fn shown_of(content: str) -> Vec<Shown> {
+    let out: Vec<Shown> = []
+    let parsed = try std.json.Value.parse(content)
+    let .Ok(v) = parsed else { return out }
+    for i in 0..v.len() {
+        let .Some(b) = v.at_view(i) else { continue }
+        let kind = str_at(b, "type")
+        let text = str_at(b, if kind == "thinking" { "thinking" } else { "text" })
+        if text.is_empty() { continue }
+        if kind == "text" { out.push(.Text { text }) } else if kind == "thinking" { out.push(.Thinking { text }) }
+    }
+    out
+}

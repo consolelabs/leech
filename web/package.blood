@@ -1,0 +1,9 @@
+/// `leech.web`: [[leech.Leech]] as WebAssembly exports, for the page.
+Package {
+    name: "leech.web"
+    version: "0.1.0"
+    entry: "leech.web.chat_open"
+    caps: []
+    deps: [Dep { name: "leech" }, Dep { name: "clot", source: .Git { url: "https://github.com/phucledien/clot", tag: "v0.1.0", path: "core" } }]
+    ffi: Ffi { symbols: ["chat_open", "chat_call", "chat_take"] }
+}

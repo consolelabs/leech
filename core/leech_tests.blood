@@ -1,0 +1,268 @@
+namespace leech
+
+fn sse(events: [str]) -> str {
+    let out = ""
+    for e in events { out.push("event: x\ndata: "); out.push(e); out.push("\n\n") }
+    out
+}
+
+fn text_block(i: u64, text: str) -> str {
+    "{\"type\":\"content_block_start\",\"index\":$i,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\ndata: {\"type\":\"content_block_delta\",\"index\":$i,\"delta\":{\"type\":\"text_delta\",\"text\":${std.json.encode(text)}}}\n\ndata: {\"type\":\"content_block_stop\",\"index\":$i}"
+}
+
+fn thinking_block(i: u64, text: str, signature: str) -> str {
+    "{\"type\":\"content_block_start\",\"index\":$i,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}}\n\ndata: {\"type\":\"content_block_delta\",\"index\":$i,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":${std.json.encode(text)}}}\n\ndata: {\"type\":\"content_block_delta\",\"index\":$i,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"$signature\"}}"
+}
+
+fn tool_block(i: u64, id: str, name: str, a: str, b: str) -> str {
+    "{\"type\":\"content_block_start\",\"index\":$i,\"content_block\":{\"type\":\"tool_use\",\"id\":\"$id\",\"name\":\"$name\",\"input\":{}}}\n\ndata: {\"type\":\"content_block_delta\",\"index\":$i,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":${std.json.encode(a)}}}\n\ndata: {\"type\":\"content_block_delta\",\"index\":$i,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":${std.json.encode(b)}}}"
+}
+
+const FALLBACK: str = r#"{"type":"content_block_start","index":2,"content_block":{"type":"fallback","from":{"model":"a"},"to":{"model":"b"}}}"#
+
+fn end(stop: str) -> str {
+    "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"$stop\"},\"usage\":{\"output_tokens\":9}}\n\ndata: {\"type\":\"message_stop\"}"
+}
+
+fn read(wire: str) -> Reply {
+    let s = Stream.new()
+    s.push(std.bytes.of_str(wire))
+    s.reply()
+}
+
+const OBJECT: str = r#"{"type":"object"}"#
+
+fn kit() -> Vec<Tool> {
+    let path = r#"{"type":"object","properties":{"path":{"type":"string"},"text":{"type":"string"}},"required":["path"]}"#
+    let command = r#"{"type":"object","properties":{"command":{"type":"string"},"wait":{"type":"integer"}},"required":["command"]}"#
+    [
+        Tool { name: "write_file", description: "w", input_schema: path.clone() },
+        Tool { name: "shell", description: "s", input_schema: command.clone(), place: "laptop" },
+        Tool { name: "shell", description: "s", input_schema: command.clone(), place: "server" },
+    ]
+}
+
+/// Thinks, writes a note here, and asks for a shell command.
+fn busy_reply() -> Reply {
+    read(sse([
+        "{\"type\":\"message_start\",\"message\":{}}", thinking_block(0, "", "sig=="), text_block(1, "On \"it\" ✓\n"),
+        tool_block(2, "toolu_1", "write_file", "{\"path\":\"a.txt\",\"te", "xt\":\"hi\"}"),
+        tool_block(3, "toolu_2", "laptop_shell", "{\"command\"", ": \"ls\"}"), end("tool_use"),
+    ]))
+}
+
+struct Saved { seq: u64, bytes: Vec<u8> }
+
+fn keep(mut l: Leech, mut rows: Vec<Saved>, row: clot.Row) fails { Error } {
+    rows.push(Saved { seq: row.seq, bytes: row.bytes.clone() })
+    l.saved(row)?
+}
+
+fn reopen(rows: Vec<Saved>, count: u64) -> Leech fails { Error } {
+    let l = Leech.new()
+    for i in 0..count { l.load(rows[i].seq, rows[i].bytes)? }
+    l
+}
+
+test "a reply survives being split at any byte" {
+    let wire = sse([thinking_block(0, "hm", "s1"), text_block(1, "héllo ✓"), end("end_turn")])
+    let whole = read(wire)
+    let bytes = std.bytes.of_str(wire)
+    for cut in 0..bytes.len() {
+        let s = Stream.new()
+        let shown = s.push(bytes[0..cut])
+        shown.push(s.push(bytes[cut..]))
+        assert s.reply() == whole
+        assert shown == "héllo ✓"
+    }
+    let .Whole { content, .. } = whole else { assert false; return }
+    assert content == r#"[{"type":"thinking","thinking":"hm","signature":"s1"},{"type":"text","text":"héllo ✓"}]"#
+}
+
+test "a reply that is cut off, refused or broken is never used" {
+    let call = tool_block(0, "t", "shell", "{\"command\":", "\"ls\"}")
+    assert Stream.new().broken() is .Some(_)
+    let cut = Stream.new()
+    cut.push(std.bytes.of_str(sse([call.clone()])))
+    assert cut.broken() is .Some(_)
+    assert read(sse([call.clone(), end("max_tokens")])) is .Unusable { .. }
+    assert read(sse([call.clone(), end("refusal")])) is .Unusable { .. }
+    assert read(sse([tool_block(0, "t", "shell", "{\"command\":", "\"l"), end("tool_use")])) is .Unusable { .. }
+    assert read(sse([thinking_block(0, "", "s"), end("max_tokens")])) is .Unusable { .. }
+    let failed = Stream.new()
+    failed.push(std.bytes.of_str(sse([r#"{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#])))
+    assert failed.broken() == .Some("Overloaded")
+}
+
+test "when another model takes over, calls from before the switch are dropped" {
+    let r = read(sse([
+        text_block(0, "a"), tool_block(1, "old", "shell", "{\"comm", ""), FALLBACK.clone(),
+        tool_block(3, "new", "shell", "{\"command\":", "\"ls\"}"), end("tool_use"),
+    ]))
+    let .Whole { content, uses, .. } = r else { assert false; return }
+    assert uses.len() == 1
+    assert uses[0].id == "new"
+    assert !content.contains("old")
+    assert content.contains("\"fallback\"")
+}
+
+test "a whole task, reopened after every saved row" {
+    let l = Leech.new()
+    let rows: Vec<Saved> = []
+    let requests: Vec<str> = []
+    assert (try l.say("hi")) is .Err(.NotSetUp)
+    keep(mut l, mut rows, l.set_up(Setup { tools: kit() })?)?
+    keep(mut l, mut rows, l.say("list my files")?)?
+    assert l.phase() == .Model
+    requests.push(l.request()?)
+    keep(mut l, mut rows, l.reply(busy_reply())?)?
+
+    // The host writes the note itself. The command waits for a person.
+    assert l.phase() == .Tools
+    assert l.calls().len() == 2
+    let note = l.calls()[0].clone()
+    assert note.need == .Here && note.ask.tool == "write_file"
+    assert (try l.approve(note.call)) is .Err(.Busy)
+    assert reopen(rows, rows.len())?.calls()[0].need == .Here
+    keep(mut l, mut rows, l.finish(note.call, Answer { text: "Saved a.txt.", is_error: false })?)?
+    let open = l.calls()[0].clone()
+    assert open.ask.place == "laptop" && open.ask.tool == "shell"
+    assert open.need == .Approval
+    assert open.ask.input == "{\"command\": \"ls\"}"
+    assert (try l.say("hello?")) is .Err(.Busy)
+    keep(mut l, mut rows, l.approve(open.call)?)?
+    assert l.calls()[0].need == .Result
+    assert (try l.approve(open.call)) is .Err(.Busy)
+
+    // Reopened here, nobody may assume the command ran, or that it didn't.
+    let after = reopen(rows, rows.len())?
+    assert after.calls()[0].need == .Check
+
+    keep(mut l, mut rows, l.finish(open.call, Answer { text: "a\nb", is_error: false })?)?
+    assert l.phase() == .Model
+    requests.push(l.request()?)
+    keep(mut l, mut rows, l.reply(read(sse([text_block(0, "Two files."), end("end_turn")])))?)?
+    assert l.phase() == .Idle
+
+    // Every request starts with the one before it, unchanged. Claude rejects it otherwise.
+    let first = requests[0].clone()
+    assert requests[1].starts_with(first[0..first.len() - 2])
+    assert requests[1].contains(r#"{"type":"thinking","thinking":"","signature":"sig=="}"#)
+    assert requests[1].ends_with(r#"{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"Saved a.txt."},{"type":"tool_result","tool_use_id":"toolu_2","content":"a\nb"}]}]}"#)
+    assert (try std.json.Value.parse(requests[1])) is .Ok(_)
+
+    // A crash after any row leads back to the same requests, byte for byte.
+    let seen: u64 = 0
+    for n in 0..rows.len() + 1 {
+        let again = reopen(rows, n)?
+        if again.phase() == .Model { assert again.request()? == requests[seen]; seen = seen + 1 }
+    }
+    assert seen == 2
+    let last = reopen(rows, rows.len())?
+    assert last.shown().len() == l.shown().len()
+    for i in 0..l.shown().len() { assert last.shown()[i] == l.shown()[i] }
+}
+
+test "a call that can't work is answered without asking anyone" {
+    let l = Leech.new()
+    let rows: Vec<Saved> = []
+    keep(mut l, mut rows, l.set_up(Setup { tools: kit() })?)?
+    keep(mut l, mut rows, l.say("go")?)?
+    keep(mut l, mut rows, l.reply(read(sse([
+        tool_block(0, "a", "laptop_shell", "{\"cmd\":", "1}"), tool_block(1, "b", "server_shell", "{\"command\":", "1}"),
+        tool_block(2, "c", "shell", "{\"command\":", "\"ls\"}"), tool_block(3, "d", "laptop_shell", "{\"command\":\"ls\",", "\"wait\":1.5}"),
+        end("tool_use"),
+    ])))?)?
+    assert l.calls().is_empty()
+    let r = l.request()?
+    assert r.contains(r#""tool_use_id":"a","content":"command is required.","is_error":true}"#)
+    assert r.contains(r#""tool_use_id":"b","content":"command must be of type string.","is_error":true}"#)
+    assert r.contains(r#""tool_use_id":"c","content":"There is no tool called shell.","is_error":true}"#)
+    assert r.contains(r#""tool_use_id":"d","content":"wait must be of type integer.","is_error":true}"#)
+}
+
+test "two hands can have the same tool, and each call goes to the right one" {
+    let l = Leech.new()
+    let rows: Vec<Saved> = []
+    keep(mut l, mut rows, l.set_up(Setup { tools: kit() })?)?
+    keep(mut l, mut rows, l.say("go")?)?
+    keep(mut l, mut rows, l.reply(read(sse([
+        tool_block(0, "a", "server_shell", "{\"command\":", "\"ls\"}"), tool_block(1, "b", "laptop_shell", "{\"command\":", "\"ls\"}"), end("tool_use"),
+    ])))?)?
+    assert l.calls()[0].ask.place == "server"
+    assert l.calls()[1].ask.place == "laptop"
+}
+
+test "tools that Claude would reject are refused before the chat starts" {
+    let l = Leech.new()
+    let ok = Tool { name: "a", description: "", input_schema: OBJECT.clone() }
+    let twice: Vec<Tool> = [ok.clone(), ok.clone()]
+    assert (try l.set_up(Setup { tools: twice })) is .Err(.BadTool { .. })
+    for bad in [
+        Tool { name: "a b", description: "", input_schema: OBJECT.clone() }, Tool { name: "", description: "", input_schema: OBJECT.clone() },
+        Tool { name: "a", description: "", input_schema: "[]" }, Tool { name: "a", description: "", input_schema: "{}" }, Tool { name: "a", description: "", input_schema: "{" },
+        Tool { name: "a", description: "", input_schema: OBJECT.clone(), place: "" },
+    ] {
+        assert (try l.set_up(Setup { tools: [bad.clone()] })) is .Err(.BadTool { .. })
+    }
+}
+
+test "chats saved before tools were pluggable still open" {
+    let h = clot.Clot.new()
+    let rows: Vec<Saved> = []
+    let d = h.draft()
+    d.entry(std.bytes.of_str(r#"{"Setup":{"params":"{\"model\":\"m\"}"}}"#))
+    d.entry(std.bytes.of_str(r#"{"User":{"text":"hi"}}"#))
+    d.entry(std.bytes.of_str(r#"{"Reply":{"content":"[]","stop":"tool_use"}}"#))
+    let note = d.ask(.Once, std.bytes.of_str(r#"{"tool_use_id":"a","name":"write_file","input":{"path":"n"},"place":"Here"}"#))
+    d.finish(note, std.bytes.of_str(r#"{"text":"Saved n.","is_error":false}"#))
+    d.ask(.Once, std.bytes.of_str(r#"{"tool_use_id":"b","name":"shell","input":{"command":"ls"},"place":"Hand"}"#))
+    let row = h.row(d)?
+    rows.push(Saved { seq: row.seq, bytes: row.bytes.clone() })
+    let l = reopen(rows, 1)?
+    assert l.calls()[0].ask.place == "Hand"
+    keep(mut l, mut rows, l.finish(l.calls()[0].call, Answer { text: "no", is_error: true })?)?
+    assert l.request()?.contains("Saved n.")
+}
+
+test "a lost command runs again only when told to, and an unusable reply can be followed up" {
+    let l = Leech.new()
+    let rows: Vec<Saved> = []
+    keep(mut l, mut rows, l.set_up(Setup { tools: kit() })?)?
+    keep(mut l, mut rows, l.say("go")?)?
+    keep(mut l, mut rows, l.reply(busy_reply())?)?
+    keep(mut l, mut rows, l.finish(l.calls()[0].call, Answer { text: "Saved.", is_error: false })?)?
+    let call = l.calls()[0].call
+    keep(mut l, mut rows, l.approve(call)?)?
+    let again = reopen(rows, rows.len())?
+    keep(mut again, mut rows, again.approve(call)?)?
+    assert again.calls()[0].need == .Result
+    keep(mut again, mut rows, again.finish(call, Answer { text: "no", is_error: true })?)?
+    assert (try again.finish(call, Answer { text: "no", is_error: true })) is .Err(.UnknownCall)
+    keep(mut again, mut rows, again.reply(.Unusable { reason: "declined", refused: false })?)?
+    assert again.phase() == .Idle
+    keep(mut again, mut rows, again.say("try something else")?)?
+    assert again.phase() == .Model
+    assert !again.request()?.contains("declined")
+}
+
+test "a refused turn leaves the history, and what came before stays" {
+    let l = Leech.new()
+    let rows: Vec<Saved> = []
+    keep(mut l, mut rows, l.set_up(Setup { tools: kit() })?)?
+    keep(mut l, mut rows, l.say("one")?)?
+    let before = l.request()?
+    keep(mut l, mut rows, l.reply(read(sse([text_block(0, "fine"), end("end_turn")])))?)?
+    keep(mut l, mut rows, l.say("two")?)?
+    keep(mut l, mut rows, l.reply(read(sse([tool_block(0, "t", "write_file", "{\"path\":\"a\",", "\"text\":\"b\"}"), end("tool_use")])))?)?
+    keep(mut l, mut rows, l.finish(l.calls()[0].call, Answer { text: "ok", is_error: false })?)?
+    keep(mut l, mut rows, l.reply(read(sse([text_block(0, "par"), end("refusal")])))?)?
+    assert l.phase() == .Idle
+    let again = reopen(rows, rows.len())?
+    keep(mut again, mut rows, again.say("three")?)?
+    let r = again.request()?
+    assert r.starts_with(before[0..before.len() - 2])
+    assert r.contains("fine") && r.contains("three")
+    assert !r.contains("\"two\"") && !r.contains("\"par\"") && !r.contains("tool_result")
+    assert (try std.json.Value.parse(r)) is .Ok(_)
+}
