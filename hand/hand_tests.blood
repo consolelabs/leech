@@ -79,9 +79,50 @@ test "file calls: once each, links and permissions kept, bad bytes left alone" {
         assert made is .Some(State.Done { is_error: false, .. })
         assert call(offers, records, folder, "h", "read_file", r#"{"path":"new/it's $HOME.txt"}"#)? == .Some(State.Done { output: "hi", is_error: false })
         assert !std.sys.Fs.exists("$folder/~")? && !std.sys.Fs.exists("$records/a/new")? && !std.sys.Fs.exists("$records/c/new")?
+        // A link may not lead out of the folder unseen, whether the file is there or not.
+        let away = sh("mktemp -d", [])?.trim()
+        defer { let _ = try std.sys.Fs.remove_tree(away) }
+        let _ = sh(r#"printf old >"$2/file" && ln -s "$2/file" "$1/notes" && ln -s "$2" "$1/dir""#, [folder.clone(), away.clone()])?
+        for (id, tool, input) in [
+            ("l", "edit_file", r#"{"path":"notes","old_text":"old","new_text":"new"}"#), ("m", "read_file", r#"{"path":"notes"}"#),
+            ("n", "edit_file", r#"{"path":"dir/a/b","old_text":"","new_text":"y"}"#),
+        ] {
+            let got = call(offers, records, folder, id, tool, input)?
+            assert got is .Some(State.Done { output, is_error: true }) && output.contains("outside the folder")
+        }
+        assert sh(r#"cd "$1" && cat file && ls"#, [away.clone()])? == "oldfile\n"
+        let real = std.sys.Fs.resolve(away)?
+        let named = call(offers, records, folder, "o", "edit_file", "{\"path\":\"$real/file\",\"old_text\":\"old\",\"new_text\":\"new\"}")?
+        assert named is .Some(State.Done { is_error: false, .. })
         // Cut off before it could say how it ended.
         std.sys.Fs.create_dir_mode("$records/i", 0o700)?
         assert call(offers, records, folder, "i", "edit_file", edit)? == .Some(.Lost)
         assert call(offers, records, folder, "j", "nothing", "{}")? is .None
+    }
+}
+
+test "clearing old requests never follows a link" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        let folder = sh("mktemp -d", [])?.trim()
+        defer { let _ = try std.sys.Fs.remove_tree(folder) }
+        let _ = sh(r#"cd "$1" && mkdir -p repo/.leech other && echo hi >other/file && ln -s ../.. repo/.leech/.asks"#, [folder.clone()])?
+        drop_asks("$folder/repo/.leech/.asks")?
+        assert sh(r#"cd "$1" && cat other/file && ls -A . repo/.leech"#, [folder.clone()])? == "hi\n.:\nother\nrepo\n\nrepo/.leech:\n"
+        let _ = sh(r#"mkdir -p "$1/asks/old""#, [folder.clone()])?
+        drop_asks("$folder/asks")?
+        assert !std.sys.Fs.exists("$folder/asks/old")?
+    }
+}
+
+test "stopping a command stops all of it" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        let folder = sh("mktemp -d", [])?.trim()
+        defer { let _ = try std.sys.Fs.remove_tree(folder) }
+        let records = "$folder/.leech"
+        std.sys.Fs.make_dir_all(records)?
+        assert start(records, folder, "a", "touch began; (sleep 1; touch child) & sleep 1; touch late", "")? == .Running
+        let _ = sh(r#"n=0; until [ -f "$1/began" ] || [ $n = 50 ]; do sleep 0.1; n=$((n+1)); done"#, [folder.clone()])?
+        assert stop(records, "a")? == State.Done { output: "\n[exit stopped by the user]", is_error: true }
+        assert sh(r#"sleep 1.5; ls "$1""#, [folder.clone()])? == "began\n"
     }
 }

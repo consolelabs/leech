@@ -201,6 +201,7 @@ pub fn main() -> u8 needs { std.sys.Env } fails { std.sys.IoError, std.os.Errno,
             for o in more { offers.push(o.clone()) }
         }
         let records = "$folder/.leech"
+        if is_link(records) { std.sys.Stdio.eprintln("$records is a link, so leech won't use it. Remove it first."); return 2 }
         std.sys.Fs.make_dir_all(records)?
         drop_asks("$records/.asks")?
         let token = std.enc.hex_str(std.sys.Random.bytes(16)?.view_of())

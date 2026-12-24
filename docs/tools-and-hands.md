@@ -13,7 +13,7 @@ A tool is something the model can ask for. A hand is a small program that runs t
 
 `edit_file` changes nothing unless the old text is in the file exactly once, so what you approve is what happens. The file is
 replaced in one step and keeps its permissions. Both file tools take UTF-8 text files of up to 10 MB, and can reach files outside
-the folder.
+the folder by their full path. A link that leads out of the folder is refused, since you approve the path you see.
 
 ## Add a tool
 

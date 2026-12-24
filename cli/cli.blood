@@ -71,6 +71,8 @@ linear struct Chat {
     history: u64,
     picker: Option<Picker>,
     button: u64,
+    /// An approved call that left no record here. It's asked about again.
+    unsure: Option<u64>,
     quitting: bool,
     ticks: u64,
     /// Where the cursor is in the part of the screen that gets redrawn, and how wide its lines are.
@@ -170,7 +172,7 @@ priv fn open(a: App, id: str) -> Chat needs { std.sys.Fs, std.sys.Process } fail
     let many = l.shown().len()
     Chat {
         id: id.clone(), leech: l, log, stream: leech.Stream.new(.Claude), ask: .None, from: 0, refusal: [], partial: "", tries: 0, wait: 0, problem: "", note: "",
-        printed: if many > 40 { many - 40 } else { 0 }, headed: false, draft: Draft { text: "", at: 0 }, history: 0, picker: .None, button: 0, quitting: false, ticks: 0, row: 0, drawn: [], last: "",
+        printed: if many > 40 { many - 40 } else { 0 }, headed: false, draft: Draft { text: "", at: 0 }, history: 0, picker: .None, button: 0, unsure: .None, quitting: false, ticks: 0, row: 0, drawn: [], last: "",
     }
 }
 
@@ -200,7 +202,7 @@ priv fn Chat.open_call(c: Chat) -> Option<leech.Open> {
     .None
 }
 
-priv fn Chat.waits_for_yes(c: Chat) -> bool { if c.open_call() is .Some(o) { o.need == .Approval } else { false } }
+priv fn Chat.waits_for_yes(c: Chat) -> bool { if c.open_call() is .Some(o) { o.need == .Approval || c.unsure == .Some(o.call) } else { false } }
 priv fn Chat.busy(c: Chat) -> bool { c.leech.phase() != .Idle && c.problem.is_empty() && !c.waits_for_yes() }
 
 priv fn Chat.record(c: Chat, call: u64) -> str { "${c.id}-$call" }
@@ -280,6 +282,7 @@ priv fn Chat.tool(mut c: Chat, a: App) needs { std.sys.Fs, std.sys.Process } fai
     let .Some(o) = c.open_call() else { return }
     if o.need == .Here { return c.finish(o.call, "This tool isn't available here.", true)? }
     if o.need == .Approval { if a.always { c.keep(c.leech.approve(o.call)?)? }; return }
+    if c.unsure == .Some(o.call) { return }
     let id = c.record(o.call)
     // Looking costs a few processes, so while a command runs, mostly just check whether it has ended.
     if c.ticks % 10 != 0 && std.sys.Fs.exists("${a.records}/$id")? && !std.sys.Fs.exists("${a.records}/$id/exit")? { return }
@@ -287,9 +290,10 @@ priv fn Chat.tool(mut c: Chat, a: App) needs { std.sys.Fs, std.sys.Process } fai
         .Running => {}
         .Done { output, is_error } => c.finish(o.call, output, is_error)?,
         .Lost => c.finish(o.call, "This was interrupted. It may have run, fully or in part.", true)?,
-        // Commands leave a record here before they start, so this one never did.
+        // Commands leave a record here before they start. One that was approved before leech was last
+        // opened has only the saved chat's word for that, and a chat can come with a cloned repository.
         .Unknown => {
-            if o.need == .Check { c.keep(c.leech.approve(o.call)?)? }
+            if o.need == .Check { c.unsure = .Some(o.call); return }
             if leech.hand.call(a.offers, a.records, a.folder, id, o.ask.tool, o.ask.input)? is .None { return c.finish(o.call, "The tool ${o.ask.tool} is no longer offered.", true)? }
         }
     }
@@ -373,6 +377,7 @@ priv fn Chat.decide(mut c: Chat, mut a: App, key: Key) needs { std.sys.Fs } fail
     }
     let .Some(n) = choice else { return }
     c.button = 0
+    c.unsure = .None
     if n == 2 { return c.finish(o.call, "The user chose not to run this.", true)? }
     if n == 1 { a.always = true }
     c.keep(c.leech.approve(o.call)?)?
@@ -698,6 +703,10 @@ priv fn Chat.live(c: Chat, a: App) -> (Vec<str>, u64, u64) needs { std.sys.Fs, s
     let model = join([cells(if c.leech.is_set_up() { c.leech.model() } else if a.choice.model.is_empty() { "no model" } else { a.choice.model.clone() }, ""), cells(p.name, DIM), cells(tilde(a.folder), DIM)])
     if c.waits_for_yes() && c.picker is .None {
         let (asks, does) = question(c)
+        if c.unsure is .Some(_) {
+            for l in block("  ", "  ", "This chat says you approved this before, but there's no record of it here. If it ran somewhere else, it would run twice.", RED, width) { out.push(l.clone()) }
+            out.push("")
+        }
         out.push(paint(join([cells("△ $asks", YELLOW)])))
         out.push("")
         let line: Vec<Cell> = [Cell { text: " ", width: 1, look: "" }]
@@ -874,6 +883,9 @@ pub fn main() -> u8 needs { std.sys.Env } fails { std.sys.IoError, std.os.Errno,
             for o in list { offers.push(o.clone()) }
         }
         let records = "$folder/.leech"
+        for path in [records.clone(), "$records/.chats"] {
+            if leech.hand.is_link(path) { std.sys.Stdio.eprintln("$path is a link, so leech won't use it. Remove it first."); return 2 }
+        }
         std.sys.Fs.make_dir_all("$records/.chats")?
         // Chats hold whatever was talked about, so they stay out of Git.
         if !std.sys.Fs.exists("$records/.gitignore")? { std.sys.Fs.write("$records/.gitignore", std.bytes.of_str("*\n"))? }

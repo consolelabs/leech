@@ -144,7 +144,7 @@ short chats faster too. These are the native numbers. In Chrome, opening takes a
 ## Safety
 
 - An approved command can do anything you can. The folder is where it starts, not a sandbox. The file tools can reach
-  files outside it too.
+  files outside it too, but only by a path that says so: a link that leads out of the folder is refused.
 - What a tool reads or prints goes to the company whose model you use.
 - In the browser, your key stays in the tab's session storage and goes only to the company it's for. The hand never gets
   it, except for OpenCode with `--relay`: then it passes the key on and doesn't save it.
