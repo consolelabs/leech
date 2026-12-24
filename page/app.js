@@ -239,13 +239,18 @@ function markdown(words) {
   return box
 }
 
+// Characters that reorder, hide or don't show in text are spelled out, so what's approved is what's seen.
+// The joiners and selectors inside an emoji stay.
+const spell = words => words.replace(/\p{Extended_Pictographic}[\u200d\ufe0f\u{1f3fb}-\u{1f3ff}\p{Extended_Pictographic}]*|(?![\n\t])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu,
+  c => /^\p{Extended_Pictographic}/u.test(c) ? c : '<U+' + c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0') + '>')
+
 // An edit reads best as before and after. One with anything else in it, or with characters that wouldn't
 // show, isn't drawn this way.
 function drawEdit(args) {
   const { path, old_text, new_text } = args, texts = [path, old_text, new_text]
   if (Object.keys(args).length !== 3 || !texts.every(t => typeof t === 'string') || /[\n\t]/.test(path) || /[\0-\x08\x0b-\x1f\x7f-\x9f]/.test(texts.join(''))) return
-  const box = el('div'), side = (mark, name, text) => el('pre', name, text.split('\n').map(l => mark + l.replaceAll('\t', '⇥ ')).join('\n'))
-  box.append(el('pre', 'path', old_text ? path : path + ' (new file)'))
+  const box = el('div'), side = (mark, name, text) => el('pre', name, spell(text).split('\n').map(l => mark + l.replaceAll('\t', '⇥ ')).join('\n'))
+  box.append(el('pre', 'path', spell(path) + (old_text ? '' : ' (new file)')))
   if (old_text) box.append(side('- ', 'before', old_text))
   if (new_text) box.append(side('+ ', 'after', new_text))
   return box
@@ -261,7 +266,7 @@ function drawTool({ call, name, input, place, answer }) {
   what.append(el('b', '', short), here ? ' in this tab' : ' on ' + place)
   title.append(what, el('em', '', asks ? 'waiting for you' : answer ? answer.is_error ? "didn't work" : 'done' : ''))
   // One text field reads best as it is. Anything else is shown whole, so nothing is approved unseen.
-  box.append(title, (!here && short === 'edit_file' && drawEdit(args)) || el('pre', short === 'shell' ? 'sh' : '', entries.length === 1 && typeof entries[0][1] === 'string' ? entries[0][1] : JSON.stringify(args, null, 2)))
+  box.append(title, (!here && short === 'edit_file' && drawEdit(args)) || el('pre', short === 'shell' ? 'sh' : '', spell(entries.length === 1 && typeof entries[0][1] === 'string' ? entries[0][1] : JSON.stringify(args, null, 2))))
   if (answer) { box.append(el('pre', answer.is_error ? 'out error' : 'out', answer.text)); return box }
   if (!open || here) return box
   const acts = el('div', 'acts')

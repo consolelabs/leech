@@ -1,6 +1,6 @@
 # Drives the real terminal version in a real terminal, against stand-ins for OpenAI and GLM.
 # Run ./build.sh first, then: python3 test/terminal.py
-import base64, hashlib, http.server, json, os, pty, re, select, signal, socket, socketserver, ssl, struct, subprocess, sys, tempfile, termios, threading, time, fcntl
+import base64, hashlib, http.server, json, os, pty, re, select, shutil, signal, socket, socketserver, ssl, struct, subprocess, sys, tempfile, termios, threading, time, fcntl
 from urllib.parse import parse_qsl, quote, urlsplit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -210,6 +210,22 @@ def main():
     t.shows('› what is here?').shows('survived').shows('It did.').idle()
     assert open(WORK + '/ran.txt').read() == 'one\ntwo\nthree\n'
 
+    # A chat that says a command was approved, without a record of it here, may have come with a cloned
+    # repository. It's asked about again.
+    script[:] = [calls('echo planted >> planted.txt; sleep 60'), says('Left it.')]
+    t.type('once more\r').shows('planted.txt').shows('Run this?').type('y')
+    until('it runs', lambda: os.path.exists(WORK + '/planted.txt'))
+    os.kill(t.pid, signal.SIGKILL); os.close(t.fd); os.waitpid(t.pid, 0)
+    records = [os.path.join(WORK, '.leech', n) for n in os.listdir(WORK + '/.leech') if not n.startswith('.')]
+    newest = max(records, key=os.path.getmtime)
+    os.killpg(int(open(newest + '/pid').read()), signal.SIGKILL); shutil.rmtree(newest); os.remove(WORK + '/planted.txt')
+    t = Terminal('-c', env={'ZAI_API_KEY': KEY}, cols=60)
+    t.shows('approved this before').shows('Run this?')
+    for _ in range(20): t.read()
+    assert not os.path.exists(WORK + '/planted.txt'), 'nothing runs on the word of a saved chat'
+    t.type('n').shows('chose not to run').shows('Left it.').idle()
+    assert not os.path.exists(WORK + '/planted.txt')
+
     # Another company, by a ChatGPT plan. The chat keeps its model, so this starts a new one.
     t.type('/login\r').shows('gpt-').shows('OpenAI')
     ask, code = logins
@@ -251,6 +267,10 @@ def main():
     t = Terminal(env={'NO_COLOR': '1', 'ZAI_API_KEY': KEY}); t.shows('Ask for something').type('\x04'); assert t.ends() == 0
     assert not re.search(rb'\x1b\[[0-9;]*m', t.raw)
     assert subprocess.run([HERE + '/../dist/leech'], cwd=WORK, stdin=subprocess.DEVNULL, capture_output=True).returncode == 2
+    # A repository can't bring links that lead leech elsewhere.
+    linked = os.path.join(DIR, 'linked'); os.makedirs(linked + '/repo'); os.symlink('..', linked + '/repo/.leech')
+    t = Terminal(linked + '/repo', cols=200); t.shows('is a link'); assert t.ends() == 2
+    assert os.listdir(linked) == ['repo']
     print('ok: a key, a ChatGPT plan, approvals, stopping, and a chat that outlived kill -9')
 
 if __name__ == '__main__':

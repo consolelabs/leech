@@ -28,12 +28,42 @@ priv fn full_path(folder: str, path: str) -> str fails { Refused } {
     if path.starts_with("/") { path.clone() } else { "$folder/$path" }
 }
 
+/// `path` without `.`, `..` and doubled slashes, going by its words alone.
+priv fn tidy(path: str) -> str {
+    let parts: Vec<str> = []
+    for p in path.split("/") {
+        if p == ".." { let _ = parts.pop() ?? "" } else if !p.is_empty() && p != "." { parts.push(p.clone()) }
+    }
+    "/${std.text.join(parts, "/")}"
+}
+
+/// A person approves the path they were shown. So a link may lead to another place in the folder, but not
+/// out of it: the model has to name that file itself.
+priv fn no_way_out(folder: str, path: str, full: str, real: str) needs { std.sys.Fs } fails { Refused } {
+    let home = std.sys.Fs.resolve(folder) ?? folder.clone()
+    if real == tidy(full) || home == "/" || real == home || real.starts_with("$home/") { return }
+    fail Refused { why: "$path leads through a link to $real, outside the folder. Nothing was done. Use that full path, so the user sees which file it is." }
+}
+
+/// Where a file that isn't there yet would really end up.
+priv fn future_path(full: str) -> str needs { std.sys.Fs } {
+    let parts = full.split("/")
+    let n = parts.len() - 1
+    while n > 1 {
+        let found = try std.sys.Fs.resolve(std.text.join(parts[0..n].to_vec(), "/"))
+        if found is .Ok(real) { return tidy("$real/${std.text.join(parts[n..].to_vec(), "/")}") }
+        n = n - 1
+    }
+    tidy(full)
+}
+
 /// The file behind a path, following links, and its text. Only real text: a stand-in for a bad byte would be
 /// written back by an edit.
 priv fn text_of(folder: str, path: str) -> (str, str) needs { std.sys.Fs } fails { Refused } {
     let full = full_path(folder, path)?
     let found = try std.sys.Fs.resolve(full)
     let .Ok(real) = found else { fail Refused { why: "There is no file at $path." } }
+    no_way_out(folder, path, full, real)?
     let looked = try std.sys.Fs.stat(real)
     let .Ok(stat) = looked else { fail Refused { why: "$path can't be opened." } }
     if stat.kind == .Dir { fail Refused { why: "$path is a folder." } }
@@ -105,6 +135,7 @@ priv fn edit_file(dir: str, folder: str, id: str, input: str) -> str needs { std
     if i.old_text.is_empty() {
         let target = full_path(folder, i.path)?
         if std.sys.Fs.exists(target)? { fail Refused { why: "${i.path} already exists, so nothing was changed. Put the text to replace in old_text." } }
+        no_way_out(folder, i.path, target, future_path(target))?
         std.sys.Fs.write("$dir/new", std.bytes.of_str(i.new_text))?
         if sh(CREATE, ["$dir/new", target])? != "ok\n" { fail Refused { why: "${i.path} couldn't be created." } }
         return "Created ${i.path}."

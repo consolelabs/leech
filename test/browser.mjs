@@ -47,6 +47,9 @@ const script = [
   // A new chat that changes a real file.
   { events: [start, ...tool(0, 'toolu_p', 'laptop_read_file', { path: 'real.txt' }), ...tool(1, 'toolu_q', 'laptop_edit_file', { path: 'real.txt', old_text: 'two\n', new_text: 'two ✓\n\t2.5\n' }), ...stop('tool_use')] },
   { events: [start, ...say(0, 'Changed it.'), ...stop('end_turn')] },
+  // A command that would look like another one.
+  { events: [start, ...tool(0, 'toolu_r', 'laptop_shell', { command: 'echo \u202ea\u200bb\u00ad\n👩‍💻 ❤️' }), ...stop('tool_use')] },
+  { events: [start, ...say(0, 'Fair enough.'), ...stop('end_turn')] },
 ]
 const claude = createServer(certificate('api.anthropic.com'), async (req, res) => {
   const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': req.headers['access-control-request-headers'] ?? '' }
@@ -314,6 +317,15 @@ try {
   await page.send('Emulation.clearDeviceMetricsOverride')
   assert.deepEqual(JSON.parse(seen[21].body).messages.at(-1).content.map(c => c.content), ['one\ntwo\nthree\n', 'Changed real.txt.'])
   assert.equal(readFileSync(join(folder, 'real.txt'), 'utf8'), 'one\ntwo ✓\n\t2.5\nthree\n')
+
+  // Characters that hide or reorder text are spelled out in what's approved. Emoji are left whole.
+  await click('New chat')
+  await until('new chat', () => page('document.querySelector("#log").children.length === 0 && document.body.innerText.includes("laptop")').catch(() => false))
+  await tell('Trick me')
+  await shows('waiting for you')
+  assert.equal(await page('document.querySelector(".wait .sh").textContent'), 'echo <U+202E>a<U+200B>b<U+00AD>\n👩‍💻 ❤️')
+  await click("Don't")
+  await shows('Fair enough.')
 
   // A hand that lies about itself or has a tool Claude would reject is left out, and says why.
   let hello
