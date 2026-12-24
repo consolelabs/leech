@@ -1,0 +1,153 @@
+/// Whom a chat can talk to, as data. The core never sends anything: hosts read the address and the
+/// headers from here. To add a company, add an entry, then build the page and the hand again.
+namespace leech
+
+/// How requests and replies are written.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Format {
+    /// Anthropic Messages, with the parts that only Anthropic's own API has.
+    Claude,
+    /// Anthropic Messages, as other companies offer it.
+    Messages,
+    /// OpenAI Responses.
+    Responses,
+    /// OpenAI Chat Completions, which most companies and local servers offer.
+    Chat,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Header { pub name: str, pub value: str }
+
+@derive(Eq, Show, std.Json)
+pub struct Way {
+    pub format: Format,
+    /// Where to POST a request.
+    pub url: str,
+    /// `{key}` stands for the API key and `{chat}` for the chat's id.
+    pub headers: Vec<Header> = [],
+    /// Which models go this way, by how their names start. The way with none takes the rest.
+    pub only: Vec<str> = [],
+    /// More fields for each request, as JSON with a comma in front.
+    pub extra: str = "",
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Provider {
+    /// Saved in chats, so it never changes.
+    pub id: str,
+    pub name: str,
+    pub ways: Vec<Way>,
+    /// Suggestions, best first. Any other name works too.
+    pub models: Vec<str> = [],
+    /// Where to get a key. Empty if it needs none.
+    pub keys: str = "",
+    /// The environment variable a key is usually kept in.
+    pub env: str = "",
+    /// Takes a ChatGPT plan too.
+    pub chatgpt: bool = false,
+    /// It turns browsers away, so the page has to go through a hand.
+    pub relay: bool = false,
+    /// Shorten its chats once they take up this many tokens, if that's sooner than the chat's own limit.
+    pub shorten_at: u64 = 0,
+}
+
+/// The address of a site that runs deploy/worker.js, such as `https://leech.example.workers.dev`. With
+/// one, the free model also works in the terminal and on pages from anywhere else. Whoever deployed it
+/// pays for it, so there's none to begin with. That site's own page needs nothing here.
+pub const FREE: str = ""
+
+priv fn bearer() -> Vec<Header> { [Header { name: "Authorization", value: "Bearer {key}" }] }
+
+/// What OpenCode asks of its clients, and its headers for Anthropic Messages.
+priv fn opencode() -> Vec<Header> {
+    [
+        Header { name: "Authorization", value: "Bearer {key}" }, Header { name: "x-api-key", value: "{key}" },
+        Header { name: "anthropic-version", value: "2023-06-01" }, Header { name: "x-opencode-session", value: "{chat}" },
+    ]
+}
+
+const CACHE: str = ",\"cache_control\":{\"type\":\"ephemeral\"}"
+const SHOW_THINKING: str = ",\"thinking\":{\"type\":\"adaptive\",\"display\":\"summarized\"}"
+
+pub fn providers() -> Vec<Provider> {
+    [
+        // The site decides on the model, and keeps requests small.
+        Provider {
+            id: "free", name: "Free model", models: ["gpt-6-luna"], shorten_at: 24000,
+            ways: [Way { format: .Responses, url: "$FREE/free/v1/responses" }],
+        },
+        Provider {
+            id: "claude", name: "Claude", keys: "https://platform.claude.com/settings/keys", env: "ANTHROPIC_API_KEY",
+            models: ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"],
+            ways: [Way { format: .Claude, url: "https://api.anthropic.com/v1/messages", headers: [
+                Header { name: "x-api-key", value: "{key}" }, Header { name: "anthropic-version", value: "2026-10-21" },
+                Header { name: "anthropic-beta", value: "server-side-fallback-2026-07-01,compact-2026-09-04" },
+                Header { name: "anthropic-dangerous-direct-browser-access", value: "true" },
+            ] }],
+        },
+        Provider {
+            id: "openai", name: "OpenAI", keys: "https://platform.openai.com/api-keys", env: "OPENAI_API_KEY", chatgpt: true,
+            models: ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"],
+            ways: [Way { format: .Responses, url: "https://api.openai.com/v1/responses", headers: bearer() }],
+        },
+        Provider {
+            id: "deepseek", name: "DeepSeek", keys: "https://platform.deepseek.com/api_keys", env: "DEEPSEEK_API_KEY",
+            models: ["deepseek-v4-pro", "deepseek-flash"],
+            ways: [Way { format: .Messages, url: "https://api.deepseek.com/anthropic/v1/messages", headers: bearer() }],
+        },
+        Provider {
+            id: "openrouter", name: "OpenRouter", keys: "https://openrouter.ai/settings/keys", env: "OPENROUTER_API_KEY",
+            models: ["anthropic/claude-opus-5.6", "openai/gpt-6.3-astra", "z-ai/glm-5.4", "moonshotai/kimi-k3.1-pro", "deepseek/deepseek-v4-pro"],
+            ways: [
+                Way { format: .Messages, url: "https://openrouter.ai/api/v1/messages", headers: bearer() },
+                Way { format: .Messages, url: "https://openrouter.ai/api/v1/messages", headers: bearer(), only: ["anthropic/"], extra: CACHE.clone() },
+            ],
+        },
+        Provider {
+            id: "glm", name: "GLM", keys: "https://z.ai/manage-apikey/apikey-list", env: "ZAI_API_KEY",
+            models: ["glm-5.4", "glm-5.3", "glm-5.3-flash"],
+            ways: [Way { format: .Chat, url: "https://api.z.ai/api/paas/v4/chat/completions", headers: bearer() }],
+        },
+        Provider {
+            id: "zen", name: "OpenCode Zen", keys: "https://opencode.ai/auth", env: "OPENCODE_API_KEY", relay: true,
+            models: ["claude-opus-5-6", "gpt-6.3-astra", "glm-5.3", "kimi-k3.1-pro", "deepseek-v4.1-flash"],
+            ways: opencode_ways("https://opencode.ai/inference", ["qwen3.5-plus", "qwen3.6-plus", "qwen3.8-flash"]),
+        },
+        Provider {
+            id: "go", name: "OpenCode Go", keys: "https://opencode.ai/auth", env: "OPENCODE_API_KEY", relay: true,
+            models: ["glm-5.4", "kimi-k3.1-pro", "qwen4-max", "minimax-m4", "deepseek-v4.1-flash"],
+            ways: opencode_ways("https://opencode.ai/inference/go", ["qwen", "minimax-"]),
+        },
+        Provider {
+            id: "ollama", name: "Ollama",
+            ways: [Way { format: .Chat, url: "http://127.0.0.1:11434/v1/chat/completions" }],
+        },
+    ]
+}
+
+priv fn opencode_ways(base: str, messages: Vec<str>) -> Vec<Way> {
+    [
+        Way { format: .Chat, url: "$base/openai/v1/chat/completions", headers: opencode() },
+        Way { format: .Responses, url: "$base/openai/v1/responses", headers: opencode(), only: ["gpt-"] },
+        Way { format: .Messages, url: "$base/anthropic/v1/messages", headers: opencode(), only: ["claude-"], extra: "$CACHE$SHOW_THINKING" },
+        Way { format: .Messages, url: "$base/anthropic/v1/messages", headers: opencode(), only: messages.clone() },
+    ]
+}
+
+pub fn provider(id: str) -> Option<Provider> {
+    for p in providers() { if p.id == id { return .Some(p.clone()) } }
+    .None
+}
+
+/// How to reach `model`.
+pub fn Provider.way(p: Provider, model: str) -> Way {
+    for w in p.ways { for start in w.only { if model.starts_with(start) { return w.clone() } } }
+    p.ways[0].clone()
+}
+
+/// The way's headers, with the key and the chat's id filled in.
+pub fn Way.headers_for(w: Way, key: str, chat: str) -> Vec<Header> {
+    let out: Vec<Header> = []
+    for h in w.headers { out.push(Header { name: h.name.clone(), value: h.value.replace("{key}", key).replace("{chat}", chat) }) }
+    out
+}

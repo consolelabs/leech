@@ -61,7 +61,7 @@ fn Chat.ask(mut c: Chat) needs { std.sys.Clock } fails { leech.Error } {
 }
 
 fn read(wire: str) -> leech.Reply {
-    let s = leech.Stream.new()
+    let s = leech.Stream.new(.Claude)
     s.push(std.bytes.of_str(wire))
     s.reply()
 }

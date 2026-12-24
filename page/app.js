@@ -1,7 +1,8 @@
-// Moves bytes for leech.wasm: rows to IndexedDB, requests to Claude, approved calls to the hands.
+// Moves bytes for leech.wasm: rows to IndexedDB, requests to a model, approved calls to the hands.
 // What happens next is always decided in there.
 
 import tabTools from './tools.js'
+import * as chatgpt from './chatgpt.js'
 import { Leech, OP, read, reopen, store, write } from './chat.js'
 
 const $ = id => document.getElementById(id)
@@ -9,7 +10,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms))
 
 // ---- hands: anything that answers the calls described in the README
 
-// By name: { url, token, folder, tools }. The links are kept for this tab only.
+// By name: { url, token, folder, tools, relay }. The links are kept for this tab only.
 let hands = new Map(), unreachable = []
 const links = () => JSON.parse(sessionStorage.hands ?? '[]')
 function addLink(link) {
@@ -19,12 +20,12 @@ function addLink(link) {
 
 const offer = (list, place) => list.map(({ name, description, input_schema }) => ({ name, description, input_schema, place }))
 
-// Takes only what it needs from a hand's answer, and refuses tools Claude would. A chat can't drop a
+// Takes only what it needs from a hand's answer, and refuses tools a model would. A chat can't drop a
 // bad tool once it has started.
-function checked({ name, folder, tools }) {
+function checked({ name, folder, tools, relay }) {
   if (!/^[a-z0-9-]{1,32}$/.test(name) || !Array.isArray(tools)) throw new Error("This isn't a hand, or its name isn't made of a-z, 0-9 and -.")
-  try { new Leech().call(OP.setUp, JSON.stringify(offer(tools, name))) } catch (e) { throw new Error(name + " has a tool Claude can't use. " + e.message) }
-  return { name, folder: String(folder ?? ''), tools }
+  try { new Leech().call(OP.setUp, JSON.stringify({ provider: 'claude', model: '', tools: offer(tools, name) })) } catch (e) { throw new Error(name + " has a tool models can't use. " + e.message) }
+  return { name, folder: String(folder ?? ''), tools, relay: relay === true }
 }
 
 async function connect() {
@@ -41,34 +42,43 @@ async function connect() {
   unreachable = missing
 }
 
-async function talk({ url, token }, path, method = 'GET', body) {
+async function send({ url, token }, path, method = 'GET', body) {
   const r = await fetch(url + path, { method, body, headers: { Authorization: 'Bearer ' + token } }).catch(() => { throw new Error('No answer from ' + url + '.') })
   if (!r.ok) throw Object.assign(new Error(r.status === 401 ? 'Open or add the link this hand printed last.' : 'The hand answered ' + r.status + '.'), { status: r.status })
-  return r.json()
+  return r
 }
+const talk = async (...args) => (await send(...args)).json()
 const hand = (name, ...rest) => {
   if (!hands.has(name)) throw new Error(name + " isn't connected.")
   return talk(hands.get(name), ...rest)
 }
 
-// ---- Claude
+// ---- the model
+
+const all = JSON.parse(new Leech().text(OP.providers))
+// Whoever deployed the site may pay for a model that needs no key. deploy/worker.js answers here if so.
+const free = all.find(p => p.id === 'free')
+const isFree = await fetch(free.ways[0].url.replace('/v1/responses', '')).then(async r => r.ok && (await r.json()).on === true).catch(() => false)
+const providers = isFree ? all : all.filter(p => p !== free)
+const provider = () => providers.find(p => p.id === (state.set_up ? state.provider : $('provider').value)) ?? { id: '', name: state.provider === 'free' ? free.name : state.provider, ways: [] }
+
+// A key, or a ChatGPT sign-in, kept for this tab only. One that needs no key is always ready.
+const onPlan = p => p.chatgpt && chatgpt.signedIn()
+const hasKey = p => !p.keys || onPlan(p) || !!sessionStorage['key:' + p.id]
+const keyFor = p => onPlan(p) ? chatgpt.token() : sessionStorage['key:' + p.id] ?? ''
+const forget = p => { if (onPlan(p)) chatgpt.signOut(); else delete sessionStorage['key:' + p.id] }
+const relay = () => [...hands.values()].find(h => h.relay)
+const ready = p => hasKey(p) && (!p.relay || !!relay())
 
 const RETRY = new Set([408, 429, 500, 502, 503, 504, 529])
 
 async function ask(body, show) {
-  const r = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST', body,
-    headers: {
-      'Content-Type': 'application/json',
-      'x-api-key': sessionStorage.key,
-      'anthropic-version': '2026-10-21',
-      'anthropic-beta': 'server-side-fallback-2026-07-01',
-      'anthropic-dangerous-direct-browser-access': 'true',
-    },
-  })
+  const p = provider(), way = JSON.parse(leech.text(OP.way, JSON.stringify({ key: await keyFor(p), chat })))
+  const r = p.relay ? await throughHand(way, body) : await fetch(way.url, { method: 'POST', body, headers: { 'Content-Type': 'application/json', ...Object.fromEntries(way.headers.map(h => [h.name, h.value])) } })
+    .catch(e => { throw new Error('No answer from ' + new URL(way.url, location).host + '. ' + e.message) })
   if (!r.ok) {
-    const why = await r.json().catch(() => null)
-    throw Object.assign(new Error(why?.error?.message ?? 'Claude answered ' + r.status), { status: r.status, wait: Number(r.headers.get('retry-after')) * 1000 })
+    const why = await r.json().catch(() => null), said = why?.error?.message ?? why?.message ?? why?.error
+    throw Object.assign(new Error(typeof said === 'string' ? said : p.name + ' answered ' + r.status + '.'), { status: r.status, wait: Number(r.headers.get('retry-after')) * 1000 })
   }
   leech.call(OP.streamStart)
   for (const reader = r.body.getReader(); ;) {
@@ -78,6 +88,31 @@ async function ask(body, show) {
   }
   const broken = leech.text(OP.streamBroken)
   if (broken) throw new Error(broken)
+}
+
+// The same request, sent by a hand, for companies that turn browsers away.
+async function throughHand({ url, headers }, body) {
+  const via = relay(), path = '/asks/' + crypto.randomUUID()
+  const drop = () => send(via, path + '/stop', 'POST').catch(() => {})
+  await send(via, path, 'POST', JSON.stringify({ url, headers, body: new TextDecoder().decode(body) }))
+  addEventListener('pagehide', drop)
+  let from = 0
+  const next = async () => {
+    for (;;) {
+      const r = await send(via, path + '/' + from), bytes = new Uint8Array(await r.arrayBuffer())
+      const done = r.headers.get('x-ask-done') === 'true', status = Number(r.headers.get('x-ask-status'))
+      from += bytes.length
+      if (done && !bytes.length) { removeEventListener('pagehide', drop); drop() }
+      if (done && !bytes.length && r.headers.get('x-ask-error')) throw new Error(r.headers.get('x-ask-error'))
+      if (status && (bytes.length || done)) return { bytes, done: done && !bytes.length, status, wait: r.headers.get('x-ask-wait') ?? '' }
+      await sleep(100)
+    }
+  }
+  let part = await next()
+  return new Response(new ReadableStream({
+    async pull(to) { if (part.done) return to.close(); to.enqueue(part.bytes); part = await next() },
+    cancel: drop,
+  }), { status: part.status, headers: { 'retry-after': part.wait } })
 }
 
 // ---- the chat
@@ -103,7 +138,7 @@ async function commitNow(op, input, arg) {
 }
 const finish = (call, words, is_error) => commit(OP.finish, JSON.stringify({ text: words, is_error }), call)
 
-async function askClaude() {
+async function askModel() {
   for (let tries = 0; ; tries++) {
     partial = ''
     render()
@@ -113,7 +148,9 @@ async function askClaude() {
       return await commit(OP.reply)
     } catch (e) {
       partial = ''
-      if (e.status === 401) { delete sessionStorage.key; problem = 'Claude rejected that API key.'; return }
+      if (e.status === 401) { const p = provider(); problem = p.name + (onPlan(p) ? ' ended your ChatGPT sign-in.' : ' rejected that API key.'); forget(p); return }
+      // A chat that can't be shortened goes on whole. An empty stream says there's no summary.
+      if (state.shortening && (e.status === 400 || e.status === 413)) { console.warn('Not shortened: ' + e.message); leech.call(OP.streamStart); return await commit(OP.reply) }
       if (e.name === 'ConstraintError' || (e.status && !RETRY.has(e.status)) || tries === 4) { problem = e.message; return }
       status('Trying again: ' + e.message)
       await sleep(e.wait || 1000 * 2 ** tries)
@@ -161,7 +198,7 @@ async function run() {
     const here = state.calls.find(c => c.need === 'Here')
     try {
       if (here && !problem) await runHere(here)
-      else if (state.phase === 'Model' && sessionStorage.key && !problem) await askClaude()
+      else if (state.phase === 'Model' && ready(provider()) && !problem) await askModel()
       else if (!again) await new Promise(r => { resume = r })
     } catch (e) { problem = e.message }
     render()
@@ -226,27 +263,60 @@ const draw = {
   Thinking: s => el('div', 'thinking', s.text),
   Tool: drawTool,
   Stopped: s => el('div', 'stopped', s.reason),
+  Shortened: () => el('div', 'stopped', 'This chat got long, so the model now works from a summary of the older messages.'),
+}
+
+function drawModel() {
+  const p = provider(), needsKey = !hasKey(p)
+  $('who').hidden = state.set_up
+  $('about').hidden = state.set_up || p !== free
+  $('with').textContent = state.set_up ? p.name + ' ' + state.model : ''
+  $('key').hidden = !needsKey
+  $('secret').placeholder = p.name + ' API key, kept in this tab only'
+  $('secret').ariaLabel = p.name + ' API key'
+  $('get').href = p.keys ?? ''
+  $('plan').hidden = !p.chatgpt || !chatgpt.possible
+  $('forget').hidden = needsKey || !p.keys
+  $('forget').textContent = onPlan(p) ? 'Sign out of ChatGPT' : 'Forget key'
+}
+
+// What the model box suggests. Any other name works too.
+async function suggest() {
+  const p = provider(), fill = names => $('models').replaceChildren(...names.map(n => new Option(n)))
+  fill(p.models)
+  $('model').value = p.id === last_used.provider ? last_used.model : p.models[0] ?? ''
+  const more = onPlan(p) ? await chatgpt.models().catch(() => [])
+    : p.models.length ? [] : await fetch(p.ways[0].url.replace('/chat/completions', '/models')).then(async r => ((await r.json()).data ?? []).map(m => m.id)).catch(() => [])
+  if (!more.length || provider() !== p) return
+  fill(more)
+  if (!more.includes($('model').value)) $('model').value = more[0]
 }
 
 function render() {
   const low = innerHeight + scrollY > document.body.scrollHeight - 80
-  $('log').replaceChildren(...state.shown.map(s => { const [kind, body] = Object.entries(s)[0]; return draw[kind](body) }))
+  $('log').replaceChildren(...state.shown.map(s => { const [kind, body] = typeof s === 'string' ? [s] : Object.entries(s)[0]; return draw[kind](body) }))
   if (partial) $('log').append(el('div', 'text', partial))
   if (problem) { $('log').append(el('div', 'error', problem)); if (state.phase !== 'Idle') $('log').append(button('Try again', () => { problem = '' })) }
   drawHands()
-  $('key').hidden = !!sessionStorage.key
+  drawModel()
+  const p = provider()
   // Chats from before tools were pluggable saved no list of them, so their calls have nowhere to go.
   const old = state.set_up && !state.tools.length && tabTools.length > 0
   $('say').querySelector('button').disabled = state.phase !== 'Idle' || old
-  status(old ? 'This chat was made by an older leech. You can read it, but start a new one to go on.' : problem ? '' : state.phase === 'Model' ? (sessionStorage.key ? 'Claude is working' : 'Waiting for an API key') : '')
+  status(old ? 'This chat was made by an older leech. You can read it, but start a new one to go on.' : problem ? '' : state.phase === 'Model' ? !hasKey(p) ? 'Waiting for an API key' : !ready(p) ? relayHelp(p) : state.shortening ? 'Shortening the chat' : 'Working' : !ready(p) && hasKey(p) ? relayHelp(p) : '')
   if (low) scrollTo(0, document.body.scrollHeight)
 }
+
+const relayHelp = p => p.name + " can't be reached from a browser. Start a hand with --relay on this computer, and add it here."
 
 function go(id) { sessionStorage.chat = id; location.reload() }
 
 $('fresh').onclick = () => go(crypto.randomUUID())
 $('chats').onchange = e => go(e.target.value)
-$('key').onsubmit = e => { e.preventDefault(); const key = $('secret').value.trim(); if (key) { sessionStorage.key = key; $('secret').value = ''; problem = ''; render(); wake() } }
+$('key').onsubmit = e => { e.preventDefault(); const key = $('secret').value.trim(); if (key) { sessionStorage['key:' + provider().id] = key; $('secret').value = ''; problem = ''; render(); wake() } }
+$('plan').onclick = () => chatgpt.signIn().catch(e => { problem = e.message; render() })
+$('forget').onclick = () => { forget(provider()); render() }
+$('provider').onchange = () => { problem = ''; suggest(); render() }
 $('more').onclick = () => { $('add').hidden = !$('add').hidden; $('link').focus() }
 $('add').onsubmit = e => {
   e.preventDefault()
@@ -259,7 +329,8 @@ $('link').oninput = () => $('link').setCustomValidity('')
 $('text').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('say').requestSubmit() } }
 $('say').onsubmit = async e => {
   e.preventDefault()
-  const words = $('text').value.trim()
+  const words = $('text').value.trim(), model = $('model').value.trim()
+  if (words && state && !state.set_up && !model) { $('model').focus(); return }
   if (!words || !state || $('say').querySelector('button').disabled) return
   $('text').value = ''
   problem = ''
@@ -267,7 +338,8 @@ $('say').onsubmit = async e => {
     if (!state.set_up) {
       await write('chats', s => s.put({ title: words.slice(0, 60), at: Date.now() }, chat))
       const all = [...offer(tabTools, 'Here'), ...[...hands.values()].flatMap(h => offer(h.tools, h.name))]
-      await commit(OP.setUp, JSON.stringify(all))
+      await commit(OP.setUp, JSON.stringify({ provider: provider().id, model, tools: all }))
+      localStorage.used = JSON.stringify({ provider: state.provider, model: state.model })
     }
     await commit(OP.say, words)
   } catch (error) { $('text').value = words; problem = error.message; render() }
@@ -290,6 +362,11 @@ try { leech = await reopen(chat) } catch (e) {
   throw e
 }
 state = leech.state()
+
+const last_used = JSON.parse(localStorage.used ?? '{}')
+for (const p of providers) $('provider').append(new Option(p.name, p.id, false, p.id === last_used.provider))
+await chatgpt.finish().then(() => { if (chatgpt.signedIn() && !state.set_up) $('provider').value = 'openai' }, e => { problem = e.message })
+if (!state.set_up) suggest()
 
 async function reconnect() {
   await connect()

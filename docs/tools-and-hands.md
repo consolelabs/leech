@@ -1,6 +1,6 @@
 # Tools and hands
 
-A tool is something Claude can ask for. A hand is a small program that runs tools on a computer.
+A tool is something the model can ask for. A hand is a small program that runs tools on a computer.
 
 ## Add a tool
 
@@ -31,6 +31,8 @@ answer. This is `tools/issues.json`:
 }
 ```
 
+The terminal version takes the same folder: `./dist/leech --tools that/folder`.
+
 ## Add a hand
 
 A second folder needs its own name and port:
@@ -39,9 +41,10 @@ A second folder needs its own name and port:
 ./dist/leech-hand --name notes --port 8378 ~/notes
 ```
 
-If the page isn't on port 8377, also pass its address with `--origin`.
+If the page isn't on port 8377, also pass its address with `--origin`. For a page on the web, see
+[Connect your computer to the site](deploy.md#connect-your-computer-to-the-site).
 
-Click **Add hand** in the page and paste the link it prints. Claude sees each hand's tools with its name
+Click **Add hand** in the page and paste the link it prints. The model sees each hand's tools with its name
 in front, such as `laptop_shell` and `notes_shell`.
 
 A hand on another machine should work the same way through an SSH tunnel, though this hasn't been tried yet.
@@ -50,6 +53,12 @@ Build `leech-hand` for that machine and use the same port on both ends:
 ```sh
 ssh -L 8379:127.0.0.1:8379 server ./leech-hand --name server --port 8379 /srv
 ```
+
+### Reach companies that turn browsers away
+
+OpenCode only answers programs, not web pages. Started with `--relay`, a hand sends the page's requests there with `curl`.
+The key passes through the hand, but isn't saved and doesn't show up in the list of running programs. It goes nowhere else:
+a hand only relays to companies marked `relay` in `core/providers.blood`.
 
 ### Write your own
 

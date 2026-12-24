@@ -11,24 +11,27 @@
   body { font: 16px/1.5 system-ui, sans-serif; max-width: 46rem; margin: 0 auto; padding: 1rem; min-height: 100vh; display: flex; flex-direction: column; background: light-dark(#fff, #171514); color: light-dark(#1d1a18, #ece8e4) }
   header { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; padding-bottom: .75rem; border-bottom: 1px solid var(--line) }
   h1 { font-size: 1rem; margin: 0; color: var(--blood) }
-  #hands { color: var(--soft); font-size: .875rem; flex: 1; overflow-wrap: anywhere }
+  #with { font-size: .875rem }
+  #hands { color: var(--soft); font-size: .875rem; flex: 1 1 14rem; overflow-wrap: anywhere }
   main { flex: 1; padding: 1rem 0 }
   main > * { margin: 0 0 1rem; white-space: pre-wrap; overflow-wrap: anywhere }
   .user { font-weight: 600 }
-  .thinking, .stopped, #status { color: var(--soft); font-size: .875rem }
+  .thinking, .stopped, #status, #about { color: var(--soft); font-size: .875rem }
   .tool { border: 1px solid var(--line); border-radius: 6px; padding: .5rem .75rem; font-size: .875rem }
   pre { margin: .25rem 0; font: .8125rem/1.45 ui-monospace, monospace; white-space: pre-wrap; max-height: 16rem; overflow: auto }
   .error { color: var(--blood) }
-  form { display: flex; gap: .5rem }
+  form, .row { display: flex; gap: .5rem }
   input, textarea, select, button { font: inherit; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: .375rem .625rem }
   select { max-width: 12rem } option { color: #1d1a18 }
-  textarea { flex: 1; resize: vertical } #key input, #add input { flex: 1 } #add { padding-top: .75rem }
+  textarea { flex: 1; resize: vertical } #key input, #add input, #model { flex: 1; min-width: 8rem } #key, #who { flex-wrap: wrap; padding-bottom: .5rem } #get { color: var(--soft); align-self: center; font-size: .875rem } #add { padding-top: .75rem }
   button { cursor: pointer } button:disabled { opacity: .5; cursor: default }
   :focus-visible { outline: 2px solid var(--blood); outline-offset: 1px }
 </style>
 <header>
   <h1>leech</h1>
+  <div id="with"></div>
   <div id="hands"></div>
+  <button id="forget" hidden></button>
   <button id="more">Add hand</button>
   <select id="chats" aria-label="Chat"></select>
   <button id="fresh">New chat</button>
@@ -39,9 +42,17 @@
 </form>
 <main id="log"></main>
 <p id="status" role="status"></p>
+<div id="who" class="row" hidden>
+  <select id="provider" aria-label="Company"></select>
+  <input id="model" list="models" autocomplete="off" spellcheck="false" aria-label="Model" placeholder="Model">
+  <datalist id="models"></datalist>
+</div>
+<p id="about" hidden>Free, up to a daily limit. What you send goes through this site to OpenAI.</p>
 <form id="key" hidden>
-  <input id="secret" type="password" autocomplete="off" aria-label="Anthropic API key" placeholder="Anthropic API key, kept in this tab only">
+  <input id="secret" type="password" autocomplete="off">
   <button>Use key</button>
+  <button id="plan" type="button">Continue with ChatGPT</button>
+  <a id="get" target="_blank" rel="noreferrer">Get a key</a>
 </form>
 <form id="say">
   <textarea id="text" rows="2" aria-label="Message" placeholder="Ask for something"></textarea>

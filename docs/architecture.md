@@ -8,7 +8,7 @@ flowchart LR
     page["page<br/>JavaScript"] <--> core["leech + clot<br/>WebAssembly"]
     page <--> db[("IndexedDB")]
   end
-  page <-->|HTTPS| claude["Claude API"]
+  page <-->|HTTPS| claude["the model's company"]
   page <-->|calls you approved| hand["hand<br/>on your computer"]
   hand --> folder[("Your folder")]
 ```
@@ -17,8 +17,10 @@ flowchart LR
 | --- | --- |
 | [`core`](../core) | The agent. It does no I/O: it says what to do next and the host does it. |
 | [`web`](../web) | `core` as WebAssembly. |
-| [`page`](../page) | The chat page. Moves bytes between `core`, IndexedDB, Claude and the hands. |
-| [`hand`](../hand) | Runs commands and serves the page. |
+| [`page`](../page) | The chat page. Moves bytes between `core`, IndexedDB, the model and the hands. |
+| [`hand`](../hand) | Runs commands, serves the page, and sends requests for companies that turn browsers away. |
+| [`cli`](../cli) | The terminal version: `core` with rows in files, requests sent by `curl`, and the hand's code to run commands. |
+| [`deploy`](../deploy) | The Cloudflare site with the free model. |
 | [`bench`](../bench) | The benchmark. |
 
 ## One turn
@@ -29,7 +31,7 @@ sequenceDiagram
   participant P as page
   participant A as agent
   participant D as IndexedDB
-  participant C as Claude
+  participant C as model
   participant H as hand
   You->>P: a message
   P->>A: say
@@ -59,7 +61,7 @@ they skip save 3.
 | Phase | What the host does |
 | --- | --- |
 | `Idle` | Waits for a message |
-| `Model` | Sends `request()` to Claude and feeds the bytes to a `Stream` |
+| `Model` | Sends `request()` the `way()` it says and feeds the bytes to a `Stream`. This is sometimes a request to shorten the chat, which works the same way. |
 | `Tools` | Goes through `calls()` |
 
 In `Tools`, each open call says what it needs:
@@ -71,10 +73,52 @@ In `Tools`, each open call says what it needs:
 | `Result` | It's running on a hand. Wait for it. |
 | `Check` | It was running when the page closed. Ask the hand what became of it. |
 
+## Models from different companies
+
+[`core/providers.blood`](../core/providers.blood) lists the companies as data: an address, headers, suggested models, and one
+of four formats. The chat's first row saves which company, model and format it uses, so a later change to the list doesn't
+change old chats.
+
+| Format | Used by |
+| --- | --- |
+| `Claude` | Claude, with its own summaries and fallbacks |
+| `Messages` | DeepSeek, OpenRouter, and Claude on OpenCode |
+| `Responses` | OpenAI, a ChatGPT plan, and the free model |
+| `Chat` | GLM, Ollama, and most others |
+
+[`wire.blood`](../core/wire.blood) writes requests, and `stream.blood` and `stream_openai.blood` read replies. A reply goes
+back to its company exactly as it came, thinking included.
+
+## Shortening a long chat
+
+Every reply says how many tokens the chat takes up. Once that passes `shorten_at`, the next `request()` asks for a
+summary instead of a reply. For Claude that is its
+[compaction on demand](https://platform.claude.com/docs/en/build-with-claude/compaction-on-demand). Others are asked in
+words.
+
+```mermaid
+flowchart LR
+  subgraph before["Before"]
+    a["older messages"] --> b["latest reply"] --> c["what came after"]
+  end
+  subgraph after["After"]
+    s["summary"] --> b2["latest reply"] --> c2["what came after"]
+  end
+  before --> after
+```
+
+- **It covers exactly the messages the model last replied to.** They're known to fit, no call is left without its
+  result, and Claude still accepts the thinking in the reply that follows.
+- **The summary is a row of its own.** A refresh before it's saved asks again. After that it's never asked for twice.
+- **No row is removed.** The page still shows the whole chat. It doesn't show the summary, which can repeat things
+  the model was told to keep private.
+- **No summary, no harm.** The chat goes on whole and asks again once it has grown by a third of `shorten_at`.
+- **If the model refuses a turn that a summary covers**, the messages from before that turn come back in full.
+
 ## Rules it keeps
 
 - **A chat keeps the tools it started with.** Claude rejects a chat whose tools or earlier messages change halfway,
-  so the list is saved in the first row.
+  so the list is saved in the first row. Swapping older messages for Claude's own summary is the one change it allows.
 - **A reply is used whole or not at all.** If it's cut off or broken, the same request is sent again.
 - **Hands remember call IDs on disk.** The same call sent twice runs once.
 
@@ -83,7 +127,9 @@ In `Tools`, each open call says what it needs:
 Write a host for `core`:
 
 1. Load every stored row with `load`.
-2. Look at `phase` and do what the table above says.
+2. Look at `phase` and do what the table above says. `way()` has the address, and
+   `headers_for(key, chat)` the headers.
 3. Pass what came back to `reply`, `approve` or `finish`. Store the row you get, then call `saved`.
 
-[bench/bench.blood](../bench/bench.blood) is a small one that stores rows in a folder with `clot.file`.
+[bench/bench.blood](../bench/bench.blood) is a small one that stores rows in a folder with `clot.file`, and
+[cli/cli.blood](../cli/cli.blood) is a whole one.

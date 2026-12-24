@@ -10,7 +10,7 @@ struct Chat {
     out: Vec<u8>,
 }
 
-/// Same numbers as `OP` in page/app.js.
+/// Same numbers as `OP` in page/chat.js.
 priv const LOAD: u32 = 0
 priv const SAVED: u32 = 1
 priv const STATE: u32 = 2
@@ -23,13 +23,21 @@ priv const STREAM_BROKEN: u32 = 8
 priv const REPLY: u32 = 9
 priv const APPROVE: u32 = 10
 priv const FINISH: u32 = 11
+priv const PROVIDERS: u32 = 12
+priv const WAY: u32 = 13
 
 @derive(std.Json)
-struct State { phase: leech.Phase, set_up: bool, next_seq: u64, tools: Vec<leech.Tool>, calls: Vec<leech.Open>, shown: Vec<leech.Shown> }
+struct Choice { provider: str, model: str, tools: Vec<leech.Tool> }
+
+@derive(std.Json)
+struct Sender { key: str, chat: str }
+
+@derive(std.Json)
+struct State { phase: leech.Phase, set_up: bool, provider: str, model: str, shortening: bool, next_seq: u64, tools: Vec<leech.Tool>, calls: Vec<leech.Open>, shown: Vec<leech.Shown> }
 
 @export("chat_open")
 pub fn chat_open() -> u64 {
-    std.hot.box_new<Chat>(Chat { leech: leech.Leech.new(), stream: leech.Stream.new(), row: .None, out: [] })
+    std.hot.box_new<Chat>(Chat { leech: leech.Leech.new(), stream: leech.Stream.new(.Claude), row: .None, out: [] })
 }
 
 /// The output's length, or -1 with an error message as the output.
@@ -63,16 +71,16 @@ fn Chat.run(mut c: Chat, op: u32, arg: u64, input: [u8]) fails { leech.Error } {
     else if op == STATE {
         let l = c.leech.clone()
         c.out = std.bytes.of_str(std.json.encode(State {
-            phase: l.phase(), set_up: l.is_set_up(), next_seq: l.next_seq(), tools: l.tools().to_vec(), calls: l.calls(), shown: l.shown().to_vec(),
+            phase: l.phase(), set_up: l.is_set_up(), provider: l.provider(), model: l.model(), shortening: l.shortening(), next_seq: l.next_seq(), tools: l.tools().to_vec(), calls: l.calls(), shown: l.shown().to_vec(),
         }))
     }
     else if op == SET_UP {
-        let tools = std.json.decode_bytes<Vec<leech.Tool>>(input) ?? fail .BadTool { name: "(unreadable list)" }
-        c.keep(c.leech.set_up(leech.Setup { tools })?)
+        let choice = std.json.decode_bytes<Choice>(input) ?? fail .BadTool { name: "(unreadable list)" }
+        c.keep(c.leech.set_up(leech.Setup { provider: choice.provider.clone(), model: choice.model.clone(), tools: choice.tools.clone() })?)
     }
     else if op == SAY { c.keep(c.leech.say(text(input))?) }
     else if op == REQUEST { c.out = std.bytes.of_str(c.leech.request()?) }
-    else if op == STREAM_START { c.stream = leech.Stream.new() }
+    else if op == STREAM_START { c.stream = leech.Stream.new(c.leech.format()) }
     else if op == STREAM_PUSH { c.out = std.bytes.of_str(c.stream.push(input)) }
     else if op == STREAM_BROKEN { c.out = std.bytes.of_str(c.stream.broken() ?? "") }
     else if op == REPLY { c.keep(c.leech.reply(c.stream.reply())?) }
@@ -80,6 +88,13 @@ fn Chat.run(mut c: Chat, op: u32, arg: u64, input: [u8]) fails { leech.Error } {
     else if op == FINISH {
         let answer = std.json.decode_bytes<leech.Answer>(input) ?? leech.Answer { text: "The result was unreadable.", is_error: true }
         c.keep(c.leech.finish(arg, answer)?)
+    }
+    else if op == PROVIDERS { c.out = std.bytes.of_str(std.json.encode(leech.providers())) }
+    else if op == WAY {
+        let .Some(way) = c.leech.way() else { fail .UnknownProvider }
+        let from = std.json.decode_bytes<Sender>(input) ?? Sender { key: "", chat: "" }
+        way.headers = way.headers_for(from.key, from.chat)
+        c.out = std.bytes.of_str(std.json.encode(way))
     }
 }
 

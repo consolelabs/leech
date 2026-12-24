@@ -1,0 +1,156 @@
+/// What a person types: bytes into keys, and keys into the text being written.
+namespace leech.cli
+
+@derive(Eq, Show)
+enum Key {
+    Text { text: str },
+    Enter, NewLine, Escape,
+    Left, Right, Up, Down, Home, End, WordLeft, WordRight,
+    Back, Delete, CutWord, CutLeft, CutRight,
+    /// Ctrl-C and Ctrl-D.
+    Stop, Eof,
+    Other,
+}
+
+struct Keys { priv bytes: Vec<u8> }
+
+fn Keys.new() -> Keys { Keys { bytes: [] } }
+fn Keys.push(mut k: Keys, bytes: [u8]) { for b in bytes { k.bytes.push(b) } }
+
+/// The next key. Bytes that could still become a longer one wait, unless nothing more came (`idle`).
+fn Keys.next(mut k: Keys, idle: bool) -> Option<Key> {
+    if k.bytes.is_empty() { return .None }
+    let b = k.bytes[0]
+    if b == 27 { return k.escape(idle) }
+    if b < 32 || b == 127 {
+        k.drop(1)
+        return .Some(match b {
+            13 => .Enter, 10 => .NewLine, 127 | 8 => .Back, 1 => .Home, 5 => .End, 2 => .Left, 6 => .Right, 16 => .Up, 14 => .Down,
+            21 => .CutLeft, 11 => .CutRight, 23 => .CutWord, 3 => .Stop, 4 => .Eof, 9 => .Text { text: "  " }, _ => .Other,
+        })
+    }
+    let end: u64 = 0
+    while end < k.bytes.len() && k.bytes[end] >= 32 && k.bytes[end] != 127 { end = end + 1 }
+    // A character whose last bytes haven't come yet.
+    let whole = end
+    if end == k.bytes.len() && !idle {
+        let back: u64 = 1
+        while back <= 3 && back <= end {
+            let c = k.bytes[end - back]
+            if c >= 0xC0 { let need: u64 = if c >= 0xF0 { 4 } else if c >= 0xE0 { 3 } else { 2 }; if need > back { whole = end - back }; break }
+            if c < 0x80 { break }
+            back = back + 1
+        }
+    }
+    if whole == 0 { return .None }
+    let text = std.text.from_utf8_lossy(k.bytes[0..whole])
+    k.drop(whole)
+    .Some(.Text { text })
+}
+
+priv fn Keys.drop(mut k: Keys, n: u64) { k.bytes = k.bytes[std.num.min(n, k.bytes.len())..].to_vec() }
+
+fn Keys.escape(mut k: Keys, idle: bool) -> Option<Key> {
+    let n = k.bytes.len()
+    if n == 1 { if !idle { return .None }; k.drop(1); return .Some(.Escape) }
+    let second = k.bytes[1]
+    if second != '[' && second != 'O' {
+        if second == 27 { k.drop(1); return .Some(.Escape) }
+        k.drop(2)
+        return .Some(match second { 'b' => .WordLeft, 'f' => .WordRight, 13 | 10 => .NewLine, 127 | 8 => .CutWord, _ => .Other })
+    }
+    let end: u64 = 2
+    while end < n && !(k.bytes[end] >= 0x40 && k.bytes[end] <= 0x7E) { end = end + 1 }
+    if end >= n { if idle { k.drop(n); return .Some(.Other) }; return .None }
+    let code = std.text.from_utf8_lossy(k.bytes[2..end + 1])
+    if code == "200~" {
+        // A paste, as one piece, so the new lines in it don't send anything.
+        let all = std.text.from_utf8_lossy(k.bytes[end + 1..])
+        let .Some(stop) = seek(all, "\u{1b}[201~") else { return .None }
+        let left = std.bytes.of_str(all[stop + 6..all.len()])
+        k.bytes = left
+        return .Some(.Text { text: all[0..stop].clone().replace("\r\n", "\n").replace("\r", "\n") })
+    }
+    k.drop(end + 1)
+    .Some(if code == "A" { .Up } else if code == "B" { .Down } else if code == "C" { .Right } else if code == "D" { .Left }
+        else if code == "H" || code == "1~" { .Home } else if code == "F" || code == "4~" { .End } else if code == "3~" { .Delete }
+        else if code == "1;5D" || code == "1;3D" { .WordLeft } else if code == "1;5C" || code == "1;3C" { .WordRight }
+        else if code == "13;2u" || code == "27;2;13~" { .NewLine } else { .Other })
+}
+
+/// The text being written, and where in it the cursor is.
+struct Draft { text: str, at: u64 }
+
+fn Draft.set(mut d: Draft, text: str) { d.text = text.clone(); d.at = text.len() }
+fn Draft.insert(mut d: Draft, text: str) {
+    d.text = "${d.text[0..d.at]}$text${d.text[d.at..d.text.len()]}"
+    d.at = d.at + text.len()
+}
+
+priv fn Draft.before(d: Draft) -> u64 {
+    let at: u64 = 0
+    let last: u64 = 0
+    while at < d.at { last = at; at = std.text.cluster_at(d.text, at).end }
+    last
+}
+priv fn Draft.after(d: Draft) -> u64 { if d.at < d.text.len() { std.text.cluster_at(d.text, d.at).end } else { d.at } }
+fn Draft.line_start(d: Draft) -> u64 { let i = d.at; while i > 0 && d.text.byte(i - 1) != 10 { i = i - 1 }; i }
+fn Draft.line_end(d: Draft) -> u64 { let i = d.at; while i < d.text.len() && d.text.byte(i) != 10 { i = i + 1 }; i }
+priv fn Draft.word_left(d: Draft) -> u64 {
+    let i = d.at
+    while i > 0 && d.text.byte(i - 1) <= 32 { i = i - 1 }
+    while i > 0 && d.text.byte(i - 1) > 32 { i = i - 1 }
+    i
+}
+priv fn Draft.word_right(d: Draft) -> u64 {
+    let i = d.at
+    while i < d.text.len() && d.text.byte(i) <= 32 { i = i + 1 }
+    while i < d.text.len() && d.text.byte(i) > 32 { i = i + 1 }
+    i
+}
+priv fn Draft.cut(mut d: Draft, from: u64, to: u64) { d.text = "${d.text[0..from]}${d.text[to..d.text.len()]}"; d.at = from }
+
+/// Does what `key` says. False if it isn't about editing.
+fn Draft.edit(mut d: Draft, key: Key) -> bool {
+    match key {
+        .Text { text } => d.insert(text),
+        .NewLine => d.insert("\n"),
+        .Left => { d.at = d.before() }
+        .Right => { d.at = d.after() }
+        .Home => { d.at = d.line_start() }
+        .End => { d.at = d.line_end() }
+        .WordLeft => { d.at = d.word_left() }
+        .WordRight => { d.at = d.word_right() }
+        .Back => { let from = d.before(); let to = d.at; d.cut(from, to) }
+        .Delete => { let from = d.at; let to = d.after(); d.cut(from, to) }
+        .CutWord => { let from = d.word_left(); let to = d.at; d.cut(from, to) }
+        .CutLeft => { let from = d.line_start(); let to = d.at; d.cut(from, to) }
+        .CutRight => { let from = d.at; let to = d.line_end(); d.cut(from, to) }
+        _ => { return false }
+    }
+    true
+}
+
+/// The text in rows of `width` columns, and the cursor's row and column.
+fn Draft.rows(d: Draft, width: u64, secret: bool) -> (Vec<str>, u64, u64) {
+    let rows: Vec<str> = [""]
+    let row: u64 = 0
+    let col: u64 = 0
+    let used: u64 = 0
+    let at: u64 = 0
+    loop {
+        if at == d.at { row = rows.len() - 1; col = used }
+        if at >= d.text.len() { break }
+        let c = std.text.cluster_at(d.text, at)
+        let part = d.text[at..c.end].clone()
+        at = c.end
+        if part == "\n" { rows.push(""); used = 0; continue }
+        let shown = if secret { "•" } else { paint(cells(part, "")) }
+        let wide = if secret { 1 } else { columns(shown) }
+        if used + wide > width { rows.push(""); used = 0; if at == d.at && wide == 0 { row = rows.len() - 1; col = 0 } }
+        let last = rows.len() - 1
+        rows[last].push(shown)
+        used = used + wide
+    }
+    (rows, row, col)
+}

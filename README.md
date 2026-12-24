@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/phucledien/leech/tags"><img src="https://img.shields.io/github/v/tag/phucledien/leech?style=flat-square&amp;labelColor=0a0a0a&amp;color=dc1f3a&amp;label=version" alt="Latest version"></a>
   <a href="https://blood-lang.org"><img src="https://img.shields.io/badge/Blood-0.0.19-dc1f3a?style=flat-square&amp;labelColor=0a0a0a" alt="Built with Blood 0.0.19"></a>
-  <a href="docs/architecture.md"><img src="https://img.shields.io/badge/wasm-294%20KB-dc1f3a?style=flat-square&amp;labelColor=0a0a0a" alt="The WebAssembly is 294 KB"></a>
+  <a href="docs/architecture.md"><img src="https://img.shields.io/badge/wasm-443%20KB-dc1f3a?style=flat-square&amp;labelColor=0a0a0a" alt="The WebAssembly is 443 KB"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-dc1f3a?style=flat-square&amp;labelColor=0a0a0a" alt="License: MIT"></a>
   <a href="#not-yet"><img src="https://img.shields.io/badge/status-early-6b6b6b?style=flat-square&amp;labelColor=0a0a0a" alt="Status: early"></a>
   <a href="https://github.com/phucledien/leech/commits/main"><img src="https://img.shields.io/github/last-commit/phucledien/leech?style=flat-square&amp;labelColor=0a0a0a&amp;color=dc1f3a" alt="Last commit"></a>
@@ -17,6 +17,7 @@
   <a href="#speed">Speed</a> ·
   <a href="docs/architecture.md">Architecture</a> ·
   <a href="docs/tools-and-hands.md">Add tools</a> ·
+  <a href="docs/deploy.md">Deploy</a> ·
   <a href="docs/design-system.md">Design system</a>
 </p>
 
@@ -24,7 +25,7 @@ Refresh the page while `leech` is working and it picks up where it left off. It'
 [Blood](https://blood-lang.org) on top of [clot](https://github.com/phucledien/clot).
 
 The agent's logic runs in the tab as WebAssembly. Commands run on your computer through a small program called the
-hand, and only after you approve each one.
+hand, and only after you approve each one. There's a terminal version too.
 
 | 1. It asks first | 2. Refreshed while the command runs | 3. It picks up the result |
 | --- | --- | --- |
@@ -33,20 +34,51 @@ hand, and only after you approve each one.
 <sub>From the browser test, where a script stands in for Claude.</sub>
 
 > [!NOTE]
-> Early. So far it has only been tested against that stand-in, not the real Claude API.
+> Early. It has been tested against stand-ins for each company, and for real only with a small model in Ollama.
 
 ## Try it
 
-You need `blood`, `wasm-ld` (set `BLOOD_WASM_LD` to its path if it isn't found) and an Anthropic API key from the
-[Claude Console](https://platform.claude.com).
+You need `blood`, `wasm-ld` (set `BLOOD_WASM_LD` to its path if it isn't found), `curl`, and one of the
+[models below](#models).
 
 ```sh
 git clone https://github.com/phucledien/leech && cd leech
 ./build.sh
+```
+
+**In the browser:** run this, open the link it prints, and pick a model.
+
+```sh
 ./dist/leech-hand ~/some/folder dist
 ```
 
-Open the link it prints and paste your key into the page.
+**In the terminal:** run this, and type `/help` to see what it can do.
+
+```sh
+./dist/leech ~/some/folder
+```
+
+To go on with the last chat in that folder, add `-c`. The browser and the terminal keep separate chats. If leech ever
+crashes and your terminal stops showing what you type, run `stty sane`.
+
+**On the web:** put the page on Cloudflare, Vercel or another host with the [deploy guide](docs/deploy.md).
+
+## Models
+
+| Company | What you need | Notes |
+| --- | --- | --- |
+| Claude | API key | Anthropic doesn't let other apps use a Claude plan |
+| OpenAI | API key or ChatGPT plan | The plan works in the terminal and on a page from a hand |
+| DeepSeek, OpenRouter, GLM | API key | |
+| OpenCode Zen and Go | API key | In the browser, start the hand with `--relay` |
+| Ollama | Nothing | Runs on your computer. Pick a model that can use tools |
+| Free model | Nothing | `gpt-6-luna`, once [someone deploys it](docs/deploy.md#add-a-free-model) and pays for it |
+
+You can type any model name, not only the suggested ones. A chat keeps the model it started with. To add a company that
+speaks one of the same formats, add an entry to [`core/providers.blood`](core/providers.blood).
+
+The terminal also reads keys from the environment: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`,
+`OPENROUTER_API_KEY`, `ZAI_API_KEY` and `OPENCODE_API_KEY`.
 
 ## Features
 
@@ -56,26 +88,30 @@ Open the link it prints and paste your key into the page.
 - [x] Add tools with a JSON file, or in the page with a little JavaScript
 - [x] Several hands in one chat, each in its own folder
 - [x] Write a hand in any language: it's four HTTP requests
-- [x] Your API key stays in the tab, and the hand never gets it
-- [x] The agent does no I/O, so it can run somewhere other than a browser
+- [x] Shortens long chats: the model works from a summary, and you still see everything
+- [x] Claude, OpenAI, DeepSeek, OpenRouter, GLM, OpenCode and Ollama
+- [x] Your ChatGPT plan instead of an API key
+- [x] A terminal version, with chats that survive being killed
+- [x] A site of your own, with a free model for visitors if you like
 - [x] Light and dark
 
 ### Not yet
 
-- [ ] Shortening long chats. One chat can get too long for Claude to accept
 - [ ] Hands on other machines without a tunnel. With an SSH tunnel should work, but hasn't been tried
-- [ ] Models from other companies
+- [ ] Moving a chat between the browser and the terminal
+- [ ] Switching models inside a chat
 
 ## When it's interrupted
 
 | Interrupted while | Afterwards |
 | --- | --- |
-| Claude is writing | The same request is sent again. You pay for both. |
+| The model is writing | The same request is sent again. You pay for both. |
+| The model is shortening the chat | The same. Once the summary is saved, it isn't paid for again. |
 | A command waits for your yes | It still waits. |
 | A command runs | It keeps running, and the page picks up the result. |
 | The hand restarts during a command | The same, once you open the new link it prints. |
-| The hand never comes back | You can give up on the command. Claude is told that it may have run. |
-| The computer restarts during a command | Claude is told that it may have run, fully or in part. |
+| The hand never comes back | You can give up on the command. The model is told that it may have run. |
+| The computer restarts during a command | The model is told that it may have run, fully or in part. |
 
 A command never runs twice on its own. If the hand has no record of a command you approved, the page asks you
 again.
@@ -93,10 +129,15 @@ short chats faster too. These are the native numbers. In Chrome, opening takes a
 ## Safety
 
 - An approved command can do anything you can. The folder is where it starts, not a sandbox.
-- Your key stays in the tab's session storage and goes only to `api.anthropic.com`. The hand never gets it.
+- In the browser, your key stays in the tab's session storage and goes only to the company it's for. The hand never gets
+  it, except for OpenCode with `--relay`: then it passes the key on and doesn't save it.
+- In the terminal, a key you type is kept in memory until you close it. A ChatGPT sign-in is saved in `~/.leech`, readable
+  only by you.
+- **Always** in the terminal stops it from asking until you close it.
 - The hand listens only on this computer. It needs the token in its link, and refuses other websites.
-- A hand's tool descriptions are read by Claude, so only add hands you trust.
-- Chats are stored unencrypted in the browser. Commands and their output are in `.leech` in your folder.
+- A hand's tool descriptions are read by the model, so only add hands you trust.
+- Chats are stored unencrypted, in the browser or in `.leech` in your folder. Commands and their output are in `.leech` too.
+- Chats on the free model pass through the site that offers it.
 
 ## Documentation
 
@@ -104,26 +145,33 @@ short chats faster too. These are the native numbers. In Chrome, opening takes a
 | --- | --- |
 | [Architecture](docs/architecture.md) | How the parts fit, and how to run the agent somewhere else |
 | [Tools and hands](docs/tools-and-hands.md) | Add a tool, add a hand, or write your own |
+| [Deploy](docs/deploy.md) | Cloudflare, Vercel, Netlify, and the free model |
 | [Design system](docs/design-system.md) | Colors, type, components and wording |
 | [Benchmark](bench/README.md) | Method and results |
 | [clot](https://github.com/phucledien/clot) | The history underneath |
 
 ## Settings
 
-The defaults are in `Setup` in `core/tools.blood`. The model is `claude-opus-5-6`, which needs 30-day data
+The defaults are in `Setup` in `core/tools.blood`. Claude's first suggestion is `claude-opus-5-6`, which needs 30-day data
 retention; without that, use `claude-opus-5-5`. If Claude's safety filters decline a request, Anthropic
 retries it on another model (`fallbacks`). If that declines too, your last message is dropped from what
 Claude sees, because it would go on declining otherwise.
+
+When a chat passes 150,000 tokens (`shorten_at`), or 24,000 on the free model, the model is asked for a summary before
+its next reply. That is one more request to pay for. The summary replaces everything up to the model's latest reply, which
+stays word for word along with what came after it. If the model can't write one, the chat goes on whole and asks again
+once it has grown by another third.
 
 ## Tests
 
 ```sh
 ./build.sh
 blood test
-node test/browser.mjs
+node test/browser.mjs    # the page in headless Chrome, with a stand-in for Claude
+node test/providers.mjs  # the same, with stand-ins for the other companies
+node test/free.mjs       # the site and its free model, in Cloudflare's local server
+python3 test/terminal.py # the terminal version, in a real terminal
 ```
-
-The last one drives the built page in headless Chrome against a scripted stand-in for Claude.
 
 ## License
 

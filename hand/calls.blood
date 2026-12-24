@@ -40,11 +40,23 @@ priv fn output(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } 
     "$start\n[${size - HEAD - TAIL} bytes left out]\n$end"
 }
 
-priv fn sh(script: str, args: [str]) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+pub fn sh(script: str, args: [str]) -> str needs { std.sys.Process } fails { std.sys.IoError } {
     let c = std.sys.command("sh")
     c.args = ["-c", script.clone(), "leech"]
     for a in args { c.args.push(a.clone()) }
     std.sys.Process.run_status(c)?.stdout
+}
+
+/// The same, with `input` on stdin.
+pub fn sh_with(script: str, args: [str], input: str) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let c = std.sys.command("sh")
+    c.args = ["-c", script.clone(), "leech"]
+    for a in args { c.args.push(a.clone()) }
+    let child = std.sys.spawn_stdin(c)?
+    let written = try child.write_all(std.bytes.of_str(input))
+    let out = std.sys.PipeChild.close(move child)?
+    if written is .Err(e) { fail e }
+    out.stdout
 }
 
 /// Ids become folder names, so they can't be allowed to climb out.

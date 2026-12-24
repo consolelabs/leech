@@ -1,0 +1,17 @@
+{
+  // docs/deploy.md goes with this. Run ./build.sh first, then `npx wrangler deploy` in this folder.
+  "name": "leech",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "../dist/site" },
+  "durable_objects": { "bindings": [{ "name": "METER", "class_name": "Meter" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Meter"] }],
+  "vars": {
+    // What the free model may cost you, and what one person may use of that. It's off until you set
+    // the secret OPENAI_API_KEY.
+    "DOLLARS_A_DAY": "1",
+    "DOLLARS_EACH": "0.10",
+    // Other sites whose pages may use it, with a space between them.
+    "ORIGINS": ""
+  }
+}

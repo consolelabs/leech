@@ -1,0 +1,121 @@
+/// Requests to a model, sent with `curl` as folders: `<asks>/<id>/` holds the reply as it arrives.
+/// Blood's own TLS is new and nobody has audited it yet, so it doesn't get to carry anyone's key.
+namespace leech.hand
+
+@derive(std.Json)
+pub struct Ask {
+    pub url: str,
+    pub headers: Vec<leech.Header>,
+    /// Without one it's a GET.
+    pub body: str,
+    pub kind: str = "application/json",
+}
+
+/// What arrived since the last look.
+@derive(Eq, Show)
+pub struct Heard {
+    /// The HTTP status, or 0 while there is none.
+    pub status: u64,
+    pub bytes: Vec<u8>,
+    /// Nothing more will come after these bytes.
+    pub done: bool,
+    /// Why there will be no answer, or no more of it.
+    pub error: str,
+    /// How many seconds the company said to wait before trying again, if it did.
+    pub wait: str,
+}
+
+/// $1 folder. The key comes on stdin and goes on through a pipe, so it's never in a file or in the
+/// list of running programs.
+priv const SEND: str = r#"set -m
+conf=$(cat)
+( printf '%s\n' "$conf" | curl -q -sS --no-buffer --config - --suppress-connect-headers --dump-header "$1/head" --output "$1/reply" 2>"$1/error"
+echo $? >"$1/exit.part"; rm -f "$1/body"; mv "$1/exit.part" "$1/exit" ) >/dev/null 2>&1 </dev/null &
+echo $! >"$1/pid""#
+
+priv fn clean(text: str) -> bool {
+    for i in 0..text.len() { if text.byte(i) < 32 || text.byte(i) == 127 { return false } }
+    true
+}
+
+priv fn setting(name: str, value: str) -> str { "$name = \"${value.replace("\\", "\\\\").replace("\"", "\\\"")}\"\n" }
+
+/// Is this somewhere the relay goes? Only to companies that turn browsers away.
+pub fn relayed(url: str) -> bool {
+    for p in leech.providers() { if p.relay { for w in p.ways { if w.url == url { return true } } } }
+    false
+}
+
+/// Starts sending. False if the headers can't be sent.
+pub fn send(asks: str, id: str, ask: Ask) -> bool needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    // speed-time gives up on a connection that has been silent for ten minutes.
+    let conf = "${setting("url", ask.url)}connect-timeout = 20\nspeed-limit = 1\nspeed-time = 600\n${setting("user-agent", "leech/0.1")}"
+    for h in ask.headers {
+        if !clean(h.name) || !clean(h.value) || !clean(ask.url) { return false }
+        conf.push(setting("header", "${h.name}: ${h.value}"))
+    }
+    let dir = "$asks/$id"
+    if !clean(ask.kind) || !clean(dir) { return false }
+    if !ask.body.is_empty() { conf.push(setting("header", "Content-Type: ${ask.kind}")); conf.push(setting("data-binary", "@$dir/body")) }
+    std.sys.Fs.make_dir_all(asks)?
+    std.sys.Fs.create_dir_mode(dir, 0o700)?
+    std.sys.Fs.write("$dir/body", std.bytes.of_str(ask.body))?
+    let _ = sh_with(SEND, [dir], conf)?
+    true
+}
+
+/// The reply from byte `from` on. None if there's no such request.
+pub fn hear(asks: str, id: str, from: u64) -> Option<Heard> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = "$asks/$id"
+    if !std.sys.Fs.exists(dir)? { return .None }
+    // This order matters: once there's an exit status, the reply is whole.
+    let exit = if std.sys.Fs.exists("$dir/exit")? { std.text.from_utf8_lossy(std.sys.Fs.read("$dir/exit")?.view_of()).trim() } else { "" }
+    let heard = Heard { status: 0, bytes: [], done: !exit.is_empty(), error: "", wait: "" }
+    if std.sys.Fs.exists("$dir/head")? {
+        let head = std.text.from_utf8_lossy(std.sys.Fs.read("$dir/head")?.view_of())
+        if head.ends_with("\r\n\r\n") { read_head(head, mut heard) }
+    }
+    if heard.status != 0 && std.sys.Fs.exists("$dir/reply")? {
+        let fd = std.sys.Fs.open("$dir/reply", .Read)?
+        defer { std.sys.Fs.close_quiet(move fd) }
+        let size = std.sys.Fs.size(fd)?
+        if size > from {
+            let len = std.num.min(size - from, 1_000_000)
+            heard.bytes = std.sys.Fs.read_exact_at(fd, from, len)?
+            if from + len < size { heard.done = false }
+        }
+    }
+    if heard.done && exit != "0" {
+        let said = std.text.from_utf8_lossy(std.sys.Fs.read("$dir/error")?.view_of()).trim()
+        heard.error = if said.is_empty() { "The request was stopped." } else { said }
+    }
+    .Some(heard)
+}
+
+/// Of the last answer, since informational ones can come before it.
+priv fn read_head(head: str, mut heard: Heard) {
+    for line in head.split("\r\n") {
+        if line.starts_with("HTTP/") {
+            let parts = line.split(" ")
+            heard.status = if parts.len() > 1 { parts[1].parse_u64() ?? 0 } else { 0 }
+            if heard.status < 200 { heard.status = 0 }
+            heard.wait = ""
+        }
+        let name = line.split(":")[0].clone()
+        if name.eq_ignore_ascii_case("retry-after") { heard.wait = line[std.num.min(name.len() + 1, line.len())..line.len()].trim() }
+    }
+}
+
+/// Ends a request, if it's still going, and forgets it.
+pub fn drop_ask(asks: str, id: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let dir = "$asks/$id"
+    if !std.sys.Fs.exists(dir)? { return }
+    if !std.sys.Fs.exists("$dir/exit")? { let _ = sh(STOP, [dir.clone()])? }
+    std.sys.Fs.remove_tree(dir)?
+}
+
+/// Forgets requests nobody came back for.
+pub fn drop_asks(asks: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(asks)? { return }
+    for entry in std.sys.Fs.list(asks)? { if good_id(entry.name) { drop_ask(asks, entry.name)? } }
+}

@@ -1,0 +1,142 @@
+/// Reads OpenAI's two formats: Chat Completions and Responses.
+namespace leech
+
+/// A reply so far, in either format.
+priv struct OpenReply {
+    /// Responses sends each item whole once it's finished. These are kept in their final order.
+    items: Vec<Item> = [],
+    text: str = "",
+    /// The rest is for Chat. Companies disagree on what to call the reasoning, so its name is kept.
+    reasoning: str = "",
+    reasoning_field: str = "",
+    calls: Vec<Use> = [],
+}
+
+priv struct Item { at: u64, json: str }
+
+priv const REASONING: [str; 2] = ["reasoning_content", "reasoning"]
+
+priv fn error_in(v: std.json.Value) -> str {
+    let said = if v.get_view("error") is .Some(e) { e.as_str() ?? str_at(e, "message") } else { str_at(v, "message") }
+    if said.is_empty() { "The model reported an error." } else { said }
+}
+
+fn Stream.chat_event(mut s: Stream, v: std.json.Value, mut fresh: str) {
+    if v.get_view("error") is .Some(e) && !e.is_null() { s.error = error_in(v); return }
+    if v.get_view("usage") is .Some(u) && u.is_object() {
+        s.input = count_at(u, "prompt_tokens")
+        s.output = count_at(u, "completion_tokens")
+    }
+    let .Some(choices) = v.get_view("choices") else { return }
+    let .Some(choice) = choices.at_view(0) else { return }
+    if choice.get_view("delta") is .Some(delta) {
+        let text = str_at(delta, "content")
+        s.open.text.push(text)
+        fresh.push(text)
+        for field in REASONING {
+            let more = str_at(delta, field)
+            if more.is_empty() || !s.open.reasoning_field.is_empty() && s.open.reasoning_field != field { continue }
+            s.open.reasoning_field = field.clone()
+            s.open.reasoning.push(more)
+        }
+        if delta.get_view("tool_calls") is .Some(calls) { for i in 0..calls.len() { if calls.at_view(i) is .Some(c) { s.chat_call(c) } } }
+    }
+    let stop = str_at(choice, "finish_reason")
+    if stop.is_empty() { return }
+    s.ended = true
+    s.stop = match stop {
+        "stop" | "tool_calls" | "function_call" => if s.open.calls.is_empty() { "end_turn" } else { "tool_use" },
+        "length" => "max_tokens",
+        "content_filter" | "sensitive" => "refusal",
+        _ => stop.clone(),
+    }
+    // Their own trouble rather than the chat's, so it's worth another try.
+    if stop == "insufficient_system_resource" || stop == "network_error" || stop == "error" { s.error = "The model stopped early ($stop)." }
+}
+
+/// Part of a tool call. Some servers send whole calls with no index.
+priv fn Stream.chat_call(mut s: Stream, c: std.json.Value) {
+    let id = str_at(c, "id")
+    let given: Option<u64> = if c.get_view("index") is .Some(i) { i.as_u64() } else { .None }
+    let count = s.open.calls.len()
+    let at = given ?? (if id.is_empty() && count > 0 { count - 1 } else { count })
+    if at > count { s.error = "The reply was garbled."; return }
+    if at == count { s.open.calls.push(Use { id: if id.is_empty() { "call_$at" } else { id }, name: "", input: "" }) }
+    let .Some(f) = c.get_view("function") else { return }
+    if s.open.calls[at].name.is_empty() { s.open.calls[at].name = str_at(f, "name") }
+    s.open.calls[at].input.push(str_at(f, "arguments"))
+}
+
+fn Stream.responses_event(mut s: Stream, kind: str, v: std.json.Value, mut fresh: str) {
+    if kind == "response.output_text.delta" || kind == "response.refusal.delta" { fresh.push(str_at(v, "delta")); return }
+    if kind == "response.output_item.done" {
+        let .Some(item) = v.get_view("item") else { s.error = "The reply was garbled."; return }
+        let new = Item { at: count_at(v, "output_index"), json: item.encode() }
+        let items: Vec<Item> = []
+        for i in s.open.items { if i.at < new.at { items.push(i.clone()) } }
+        items.push(new.clone())
+        for i in s.open.items { if i.at > new.at { items.push(i.clone()) } }
+        s.open.items = items
+        return
+    }
+    if kind == "error" { s.error = error_in(v); return }
+    if kind != "response.completed" && kind != "response.incomplete" && kind != "response.failed" { return }
+    let .Some(r) = v.get_view("response") else { s.error = "The reply was garbled."; return }
+    if kind == "response.failed" { s.error = error_in(r); return }
+    if r.get_view("usage") is .Some(u) {
+        s.input = count_at(u, "input_tokens")
+        s.output = count_at(u, "output_tokens")
+    }
+    s.ended = true
+    if kind == "response.completed" { s.stop = "end_turn"; return }
+    let why = if r.get_view("incomplete_details") is .Some(d) { str_at(d, "reason") } else { "" }
+    s.stop = if why == "content_filter" { "refusal" } else if why == "max_output_tokens" { "max_tokens" } else { why }
+}
+
+fn Stream.chat_reply(s: Stream) -> Reply {
+    let o = s.open
+    let content = "{\"role\":\"assistant\",\"content\":${if o.text.is_empty() { "null" } else { std.json.encode(o.text) }}"
+    if !o.reasoning.is_empty() { content.push(",${std.json.encode(o.reasoning_field)}:${std.json.encode(o.reasoning)}") }
+    let uses: Vec<Use> = []
+    let calls = ""
+    for c in o.calls {
+        let u = Use { id: c.id.clone(), name: c.name.clone(), input: if c.input.trim().is_empty() { "{}" } else { c.input.clone() } }
+        if !calls.is_empty() { calls.push(",") }
+        calls.push("{\"id\":${std.json.encode(u.id)},\"type\":\"function\",\"function\":{\"name\":${std.json.encode(u.name)},\"arguments\":${std.json.encode(u.input)}}}")
+        uses.push(u)
+    }
+    if !calls.is_empty() { content.push(",\"tool_calls\":[$calls]") }
+    content.push("}")
+    s.finished(content, uses, !o.text.is_empty())
+}
+
+fn Stream.responses_reply(s: Stream) -> Reply {
+    let content = "["
+    let uses: Vec<Use> = []
+    let said = false
+    for i in s.open.items {
+        if content.len() > 1 { content.push(",") }
+        content.push(i.json)
+        let parsed = try std.json.Value.parse(i.json)
+        let .Ok(v) = parsed else { continue }
+        let kind = str_at(v, "type")
+        if kind == "message" { said = true }
+        if kind != "function_call" { continue }
+        let input = str_at(v, "arguments")
+        uses.push(Use { id: str_at(v, "call_id"), name: str_at(v, "name"), input: if input.trim().is_empty() { "{}" } else { input } })
+    }
+    content.push("]")
+    s.finished(content, uses, said)
+}
+
+/// The same rules as for Anthropic's format: a reply is used whole or not at all.
+priv fn Stream.finished(s: Stream, content: str, uses: Vec<Use>, said: bool) -> Reply {
+    if !said && uses.is_empty() { return .Unusable { reason: "The reply was empty.", refused: false } }
+    if !uses.is_empty() && s.stop != "end_turn" && s.stop != "tool_use" { return .Unusable { reason: "The reply stopped early (${s.stop}).", refused: false } }
+    for u in uses {
+        let parsed = try std.json.Value.parse(u.input)
+        let ok = if parsed is .Ok(v) { v.is_object() } else { false }
+        if !ok { return .Unusable { reason: "A tool call was cut off.", refused: false } }
+    }
+    .Whole { content: content.clone(), stop: if uses.is_empty() { s.stop.clone() } else { "tool_use" }, uses: uses.clone(), used: s.input + s.output }
+}

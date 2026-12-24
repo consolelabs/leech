@@ -48,10 +48,28 @@ Your own messages are bold (600). That is all that sets them apart.
 | Message | Plain text. Yours is bold. | |
 | Tool card | Bordered box: name and place, input, then output | Waiting, running, done |
 | Button | Bordered, no fill | Disabled at 50% opacity, 2 px red focus ring |
+| Note | Soft text in the chat, such as why a reply stopped or that the chat was shortened | |
 | Status line | Soft text under the chat, read out by screen readers | |
 | Error | Red text, with **Try again** if the chat is stuck | |
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="../.github/assets/asks-dark.png"><img src="../.github/assets/asks-light.png" alt="A message, a finished tool card, and a tool card with Run and Don’t run buttons" width="560"></picture>
+
+## Terminal
+
+The terminal version follows [OpenCode](https://opencode.ai)'s small mode: finished messages scroll away like any other
+output, and only the prompt at the bottom is redrawn. It uses the terminal's own background and text color.
+
+| Part | How it looks |
+| --- | --- |
+| Your message | Bold, after `›` |
+| Thinking | Dim italic |
+| Command | After `$`, in full. Its output is dim, and cut to 10 lines on screen |
+| Prompt | Red bar `┃`. Yellow while **Always** is on |
+| Question | Yellow `△`, with the choice in reverse colors |
+| Status line | Dim: what's going on, the model, the company, the folder |
+
+`NO_COLOR` turns off all styles. Control codes in a reply or in a command's output are removed, and characters that hide or
+reorder text are shown by their code, so what you approve is what you see.
 
 ## Words
 

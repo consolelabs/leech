@@ -4,3 +4,27 @@ test "ids can't leave the records folder" {
     assert good_id("c0ffee-12")
     for bad in ["", "../x", "a/b", ".", "A", "a b"] { assert !good_id(bad) }
 }
+
+test "the relay goes only to companies that turn browsers away" {
+    assert relayed("https://opencode.ai/inference/go/openai/v1/chat/completions")
+    for no in ["https://api.openai.com/v1/responses", "https://opencode.ai/", "http://127.0.0.1/", ""] { assert !relayed(no) }
+}
+
+test "nothing in a request can add to curl's settings" {
+    assert setting("header", r#"a: "b" \n"#) == "header = \"a: \\\"b\\\" \\\\n\"\n"
+    assert clean("Bearer é") && !clean("a\nurl = x") && !clean("a\rb")
+}
+
+test "the page may talk to every company it can reach, and to nobody else" {
+    let p = policy()
+    for yes in ["https://api.anthropic.com ", "https://api.openai.com ", "https://auth.openai.com ", "https://api.z.ai;", "'self' "] { assert p.contains(yes) }
+    assert !p.contains("opencode") && !p.contains("11434")
+}
+
+test "the status and the wait come from the last answer" {
+    let h = Heard { status: 0, bytes: [], done: false, error: "", wait: "" }
+    read_head("HTTP/1.1 103 Early Hints\r\n\r\n", mut h)
+    assert h.status == 0
+    read_head("HTTP/1.1 103 Early Hints\r\n\r\nHTTP/2 429\r\nRetry-After: 7\r\n\r\n", mut h)
+    assert h.status == 429 && h.wait == "7"
+}

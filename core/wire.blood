@@ -1,0 +1,145 @@
+/// How a chat is written down for each [[Format]]. Messages are kept as the text that is sent, so a
+/// reply goes back exactly as it came.
+namespace leech
+
+/// Everything in a request before the messages, as a JSON object. Chat and Responses put the
+/// instructions in the message list, which [[head]] opens again.
+priv fn params_for(format: Format, s: Setup, extra: str, model: str) -> str {
+    let tools = ""
+    for t in s.tools {
+        let name = std.json.encode(t.full_name())
+        let about = std.json.encode(t.description)
+        if !tools.is_empty() { tools.push(",") }
+        tools.push(match format {
+            .Claude => "{\"name\":$name,\"description\":$about,\"eager_input_streaming\":true,\"input_schema\":${t.input_schema}}",
+            .Messages => "{\"name\":$name,\"description\":$about,\"input_schema\":${t.input_schema}}",
+            .Responses => "{\"type\":\"function\",\"name\":$name,\"description\":$about,\"strict\":false,\"parameters\":${t.input_schema}}",
+            .Chat => "{\"type\":\"function\",\"function\":{\"name\":$name,\"description\":$about,\"parameters\":${t.input_schema}}}",
+        })
+    }
+    let system = std.json.encode(s.system)
+    let effort = std.json.encode(s.effort)
+    let out = "{\"model\":${std.json.encode(model)},\"stream\":true$extra"
+    match format {
+        .Claude => {
+            out.push(",\"max_tokens\":64000,\"thinking\":{\"type\":\"adaptive\",\"display\":\"summarized\"}")
+            out.push(",\"output_config\":{\"effort\":$effort},\"fallbacks\":\"default\"$CACHE")
+            out.push(",\"system\":$system,\"tools\":[$tools]}")
+        }
+        .Messages => {
+            out.push(",\"max_tokens\":32000,\"system\":$system")
+            if !tools.is_empty() { out.push(",\"tools\":[$tools]") }
+            out.push("}")
+        }
+        .Responses => {
+            // A ChatGPT plan takes tools only like this, and only with these settings. A key takes both.
+            out.push(",\"store\":false,\"include\":[\"reasoning.encrypted_content\"],\"reasoning\":{\"effort\":$effort,\"summary\":\"auto\"},\"input\":[")
+            if !tools.is_empty() { out.push("{\"type\":\"additional_tools\",\"role\":\"developer\",\"tools\":[$tools]},") }
+            out.push("{\"type\":\"message\",\"role\":\"developer\",\"content\":$system}]}")
+        }
+        .Chat => {
+            out.push(",\"stream_options\":{\"include_usage\":true}")
+            if !tools.is_empty() { out.push(",\"tools\":[$tools]") }
+            out.push(",\"messages\":[{\"role\":\"system\",\"content\":$system}]}")
+        }
+    }
+    out
+}
+
+/// The start of a request, up to its first message.
+priv fn head(format: Format, params: str) -> str {
+    match format {
+        .Claude | .Messages => "${params[0..params.len() - 1]},\"messages\":[",
+        .Responses | .Chat => "${params[0..params.len() - 2]},",
+    }
+}
+
+priv fn user_message(format: Format, text: str) -> str {
+    let words = std.json.encode(text)
+    match format {
+        .Claude | .Messages => "{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":$words}]}",
+        .Responses => "{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":$words}]}",
+        .Chat => "{\"role\":\"user\",\"content\":$words}",
+    }
+}
+
+/// A reply's content as it goes into the list of messages.
+priv fn reply_message(format: Format, content: str) -> str {
+    match format {
+        .Claude | .Messages => "{\"role\":\"assistant\",\"content\":$content}",
+        .Responses => content[1..content.len() - 1].clone(),
+        .Chat => content.clone(),
+    }
+}
+
+/// Every result of one reply, in the order the model asked.
+priv fn results_message(format: Format, calls: [Call]) -> str {
+    let out = ""
+    for c in calls {
+        let .Some(a) = c.answer else { continue }
+        if !out.is_empty() { out.push(",") }
+        let id = std.json.encode(c.ask.tool_use_id)
+        // Only Anthropic's format can mark a result as an error.
+        let text = std.json.encode(if a.is_error && format is .Chat | .Responses { "Error: ${a.text}" } else { a.text.clone() })
+        out.push(match format {
+            .Claude | .Messages => "{\"type\":\"tool_result\",\"tool_use_id\":$id,\"content\":$text${if a.is_error { ",\"is_error\":true" } else { "" }}}",
+            .Responses => "{\"type\":\"function_call_output\",\"call_id\":$id,\"output\":$text}",
+            .Chat => "{\"role\":\"tool\",\"tool_call_id\":$id,\"content\":$text}",
+        })
+    }
+    if format is .Claude | .Messages { "{\"role\":\"user\",\"content\":[$out]}" } else { out }
+}
+
+priv const SUMMARIZE: str = "Summarize this chat so far, so that you can go on from the summary alone. Include what the user asked for, word for word where it matters, what was done and found, exact names, paths and values, and what is left to do. Reply with the summary only, and don't use any tools."
+
+/// `messages` with a request for a summary at the end. Claude has its own way, see [[Leech.request]].
+priv fn asking_summary(format: Format, messages: str) -> str {
+    if format is .Messages {
+        // The last message is always the user's, and two of theirs in a row aren't allowed everywhere.
+        return "${messages[0..messages.len() - 2]},{\"type\":\"text\",\"text\":${std.json.encode(SUMMARIZE)}}]}"
+    }
+    "$messages,${user_message(format, SUMMARIZE)}"
+}
+
+/// The message that takes the place of what a summary covers.
+priv fn summary_message(format: Format, block: str) -> str {
+    if format is .Claude { return "{\"role\":\"assistant\",\"content\":[$block]}" }
+    user_message(format, "This is your summary of the chat so far:\n\n$block")
+}
+
+/// The parts of a saved reply worth showing. Tool calls are shown from the history instead.
+priv fn shown_of(format: Format, content: str) -> Vec<Shown> {
+    let out: Vec<Shown> = []
+    let parsed = try std.json.Value.parse(content)
+    let .Ok(v) = parsed else { return out }
+    if format is .Chat {
+        for field in REASONING { show_thinking(v, field, mut out) }
+        show_text(v, "content", mut out)
+        return out
+    }
+    for i in 0..v.len() {
+        let .Some(b) = v.at_view(i) else { continue }
+        let kind = str_at(b, "type")
+        if kind == "text" { show_text(b, "text", mut out) }
+        else if kind == "thinking" { show_thinking(b, "thinking", mut out) }
+        else if kind == "message" || kind == "reasoning" {
+            let .Some(parts) = b.get_view(if kind == "message" { "content" } else { "summary" }) else { continue }
+            for n in 0..parts.len() {
+                let .Some(part) = parts.at_view(n) else { continue }
+                if kind == "reasoning" { show_thinking(part, "text", mut out) }
+                else { show_text(part, "text", mut out); show_text(part, "refusal", mut out) }
+            }
+        }
+    }
+    out
+}
+
+priv fn show_text(v: std.json.Value, key: str, mut out: Vec<Shown>) {
+    let text = str_at(v, key)
+    if !text.is_empty() { out.push(.Text { text }) }
+}
+
+priv fn show_thinking(v: std.json.Value, key: str, mut out: Vec<Shown>) {
+    let text = str_at(v, key)
+    if !text.is_empty() { out.push(.Thinking { text }) }
+}

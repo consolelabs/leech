@@ -59,8 +59,9 @@ Rebuilding the chat from its rows, without reading the file or flushing (middle 
 
 ## Where the comparison stops
 
-leech can't shorten a chat. By the workload's rule (4 bytes to a token) it passes 200,000 tokens at turn 394,
-so 1,000 and 6,400 turns were run with no limit. The others shorten their chats there, so they were left out.
+leech couldn't shorten a chat when these were measured. It can now, but it goes by the token counts Claude reports,
+and the stand-in here reports none, so it still doesn't in this benchmark. By the workload's rule (4 bytes to a token)
+the chat passes 200,000 tokens at turn 394, so 1,000 and 6,400 turns were run with no limit. The others shorten their chats there, so they were left out.
 A 6,400-turn chat would be 3.3 million tokens, more than any Claude model takes.
 
 Also different from nanocode's own results:

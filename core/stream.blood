@@ -1,10 +1,15 @@
-/// Puts a streamed reply back together. Feed it bytes as they arrive, split anywhere.
+/// Puts a streamed reply back together. Feed it bytes as they arrive, split anywhere. This file reads
+/// Anthropic's format, and stream_openai.blood reads OpenAI's two.
 namespace leech
 
 /// A finished reply.
 @derive(Eq, Show)
 pub enum Reply {
-    Whole { content: str, stop: str, uses: Vec<Use> },
+    /// `content` is in the chat's [[Format]]. `stop` is `end_turn`, `tool_use` or `max_tokens`, or the
+    /// company's own word. `used` is how many tokens the chat takes up with this reply in it.
+    Whole { content: str, stop: str, uses: Vec<Use>, used: u64 },
+    /// Claude's answer to a request to shorten the chat: one block, exactly as it came.
+    Summary { block: str },
     /// Cut off, refused or broken, so nothing in it may run or be sent back.
     Unusable { reason: str, refused: bool },
 }
@@ -22,14 +27,19 @@ priv struct Block {
 }
 
 pub struct Stream {
+    priv format: Format,
     priv line: std.bytes.Bytes,
     priv blocks: Vec<Block>,
+    /// What the OpenAI formats fill in instead of `blocks`.
+    priv open: OpenReply,
     priv stop: str,
+    priv input: u64,
+    priv output: u64,
     priv ended: bool,
     priv error: str,
 }
 
-pub fn Stream.new() -> Stream { Stream { line: std.bytes.Bytes.new(), blocks: [], stop: "", ended: false, error: "" } }
+pub fn Stream.new(format: Format) -> Stream { Stream { format, line: std.bytes.Bytes.new(), blocks: [], open: OpenReply {}, stop: "", input: 0, output: 0, ended: false, error: "" } }
 
 /// Takes the next bytes and returns any new answer text, to show while the rest arrives.
 pub fn Stream.push(mut s: Stream, bytes: [u8]) -> str {
@@ -46,10 +56,15 @@ pub fn Stream.push(mut s: Stream, bytes: [u8]) -> str {
 priv fn str_at(v: std.json.Value, key: str) -> str { text_field(v, key) ?? "" }
 
 priv fn Stream.event(mut s: Stream, data: str, mut fresh: str) {
+    if data.trim() == "[DONE]" { return }
     let parsed = try std.json.Value.parse(data)
     let .Ok(v) = parsed else { s.error = "The reply was garbled."; return }
+    if s.format is .Chat { s.chat_event(v, mut fresh); return }
     let kind = str_at(v, "type")
-    if kind == "content_block_start" {
+    if s.format is .Responses { s.responses_event(kind, v, mut fresh); return }
+    if kind == "message_start" {
+        if v.get_view("message") is .Some(m) && m.get_view("usage") is .Some(u) { s.count(u) }
+    } else if kind == "content_block_start" {
         let .Some(start) = v.get_view("content_block") else { s.error = "The reply was garbled."; return }
         let block = Block { start: start.to_owned(), kind: str_at(start, "type"), body: "", signature: str_at(start, "signature") }
         if block.kind == "text" { block.body = str_at(start, "text") }
@@ -71,12 +86,23 @@ priv fn Stream.event(mut s: Stream, data: str, mut fresh: str) {
         else if what == "signature_delta" { s.blocks[at].signature = str_at(delta, "signature") }
     } else if kind == "message_delta" {
         if v.get_view("delta") is .Some(delta) { s.stop = str_at(delta, "stop_reason") }
+        if v.get_view("usage") is .Some(u) { s.count(u) }
     } else if kind == "message_stop" {
         s.ended = true
     } else if kind == "error" {
         s.error = if v.get_view("error") is .Some(e) { str_at(e, "message") } else { "The model reported an error." }
     }
 }
+
+/// The counts so far. Later ones replace earlier ones.
+priv fn Stream.count(mut s: Stream, usage: std.json.Value) {
+    let input = count_at(usage, "input_tokens") + count_at(usage, "cache_read_input_tokens") + count_at(usage, "cache_creation_input_tokens")
+    let output = count_at(usage, "output_tokens")
+    if input > 0 { s.input = input }
+    if output > 0 { s.output = output }
+}
+
+priv fn count_at(v: std.json.Value, key: str) -> u64 { if v.get_view(key) is .Some(n) { n.as_u64() ?? 0 } else { 0 } }
 
 /// Why the stream failed in a way worth trying again, if it did: it broke off or reported an error.
 pub fn Stream.broken(s: Stream) -> Option<str> {
@@ -88,7 +114,12 @@ pub fn Stream.broken(s: Stream) -> Option<str> {
 /// The reply, once the stream ends. Check [[Stream.broken]] first.
 pub fn Stream.reply(s: Stream) -> Reply {
     if s.broken() is .Some(reason) { return .Unusable { reason, refused: false } }
-    if s.stop == "refusal" { return .Unusable { reason: "Claude declined this. Try putting it another way.", refused: true } }
+    if s.stop == "refusal" { return .Unusable { reason: "The model declined this. Try putting it another way.", refused: true } }
+    if s.format is .Chat { return s.chat_reply() }
+    if s.format is .Responses { return s.responses_reply() }
+    if s.stop == "compaction" {
+        for b in s.blocks { if b.kind == "compaction" && !str_at(b.start, "content").is_empty() { return .Summary { block: b.start.encode() } } }
+    }
     let uses: Vec<Use> = []
     // When another model takes over mid-reply, only the text from before the switch still counts.
     let switched: u64 = 0
@@ -121,7 +152,7 @@ pub fn Stream.reply(s: Stream) -> Reply {
     content.push("]")
     if !useful { return .Unusable { reason: "The reply was empty.", refused: false } }
     if !uses.is_empty() && s.stop != "tool_use" { return .Unusable { reason: "The reply stopped early (${s.stop}).", refused: false } }
-    .Whole { content, stop: s.stop.clone(), uses }
+    .Whole { content, stop: s.stop.clone(), uses, used: s.input + s.output }
 }
 
 /// `v` as JSON with `key` set to the JSON text `json`. Every other field stays as it was.
@@ -143,20 +174,5 @@ priv fn with_field(v: std.json.Value, key: str, json: str) -> str {
         out.push(json)
     }
     out.push("}")
-    out
-}
-
-/// The parts of a saved reply worth showing. Tool calls are shown from the history instead.
-priv fn shown_of(content: str) -> Vec<Shown> {
-    let out: Vec<Shown> = []
-    let parsed = try std.json.Value.parse(content)
-    let .Ok(v) = parsed else { return out }
-    for i in 0..v.len() {
-        let .Some(b) = v.at_view(i) else { continue }
-        let kind = str_at(b, "type")
-        let text = str_at(b, if kind == "thinking" { "thinking" } else { "text" })
-        if text.is_empty() { continue }
-        if kind == "text" { out.push(.Text { text }) } else if kind == "thinking" { out.push(.Thinking { text }) }
-    }
     out
 }

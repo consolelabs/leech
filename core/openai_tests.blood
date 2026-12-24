@@ -1,0 +1,165 @@
+namespace leech
+
+fn heard(format: Format, events: [str]) -> Stream {
+    let s = Stream.new(format)
+    for e in events { s.push(std.bytes.of_str("data: $e\n\n")) }
+    s
+}
+
+fn started(provider: str, model: str, tools: Vec<Tool>, shorten_at: u64, mut rows: Vec<Saved>) -> Leech fails { Error } {
+    let l = Leech.new()
+    keep(mut l, mut rows, l.set_up(Setup { provider: provider.clone(), model: model.clone(), system: "Be \"kind\".", tools: tools.clone(), shorten_at })?)?
+    keep(mut l, mut rows, l.say("list my files")?)?
+    l
+}
+
+const CHAT_CALL: [str; 6] = [
+    r#"{"choices":[{"index":0,"delta":{"role":"assistant","content":"","reasoning_content":"I should"}}]}"#,
+    r#"{"choices":[{"index":0,"delta":{"content":null,"reasoning_content":" look."}}]}"#,
+    r#"{"choices":[{"index":0,"delta":{"content":"On \"it\" ✓"}}]}"#,
+    r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_a","type":"function","function":{"name":"laptop_shell","arguments":"{\"comm"}}]}}]}"#,
+    r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"and\":\"ls\"}"}},{"index":1,"id":"call_b","function":{"name":"write_file","arguments":""}}]},"finish_reason":"tool_calls"}]}"#,
+    r#"{"choices":[],"usage":{"prompt_tokens":90,"completion_tokens":11}}"#,
+]
+
+test "a chat with a company that speaks Chat Completions" {
+    let rows: Vec<Saved> = []
+    let l = started("glm", "", kit(), 100, mut rows)?
+    let first = l.request()?
+    assert first.starts_with(r#"{"model":"glm-5.4","stream":true,"stream_options":{"include_usage":true},"tools":[{"type":"function","function":{"name":"write_file","#)
+    assert first.ends_with(r#""messages":[{"role":"system","content":"Be \"kind\"."},{"role":"user","content":"list my files"}]}"#)
+    assert (try std.json.Value.parse(first)) is .Ok(_)
+
+    keep(mut l, mut rows, l.reply(heard(.Chat, CHAT_CALL).reply())?)?
+    // The second call has no path, so it's answered already. The first waits for a person.
+    assert l.calls().len() == 1
+    let call = l.calls()[0].call
+    keep(mut l, mut rows, l.approve(call)?)?
+    keep(mut l, mut rows, l.finish(call, Answer { text: "a\nb", is_error: false })?)?
+    assert l.shown()[1] == .Thinking { text: "I should look." }
+    assert l.shown()[2] == .Text { text: "On \"it\" ✓" }
+
+    // 101 tokens is over the limit, so this asks for a summary, in the company's own format.
+    assert l.shortening()
+    let ask = l.request()?
+    assert ask.starts_with(first[0..first.len() - 2])
+    assert !ask.contains("call_a") && ask.contains("Summarize this chat")
+    assert (try std.json.Value.parse(ask)) is .Ok(_)
+    let whole = reopen(rows, rows.len())?
+    let more: Vec<Saved> = []
+    keep(mut whole, mut more, whole.reply(.Unusable { reason: "", refused: false })?)?
+    let second = whole.request()?
+    assert second.starts_with(first[0..first.len() - 2])
+    assert second.ends_with(r#",{"role":"assistant","content":"On \"it\" ✓","reasoning_content":"I should look.","tool_calls":[{"id":"call_a","type":"function","function":{"name":"laptop_shell","arguments":"{\"command\":\"ls\"}"}},{"id":"call_b","type":"function","function":{"name":"write_file","arguments":"{}"}}]},{"role":"tool","tool_call_id":"call_a","content":"a\nb"},{"role":"tool","tool_call_id":"call_b","content":"Error: path is required."}]}"#)
+
+    let said = heard(.Chat, [r#"{"choices":[{"delta":{"content":"They want a list."},"finish_reason":"stop"}]}"#, "[DONE]"])
+    keep(mut l, mut rows, l.reply(said.reply())?)?
+    assert !l.shortening()
+    let after = l.request()?
+    assert after.contains(r#"{"role":"user","content":"This is your summary of the chat so far:\n\nThey want a list."},{"role":"assistant","content":"On "#)
+    assert !after.contains("list my files")
+    assert reopen(rows, rows.len())?.request()? == after
+}
+
+test "Chat Completions from servers that bend the rules" {
+    // No index, no id, and "stop" after a call.
+    let r = heard(.Chat, [r#"{"choices":[{"delta":{"tool_calls":[{"function":{"name":"a","arguments":"{}"}}]},"finish_reason":"stop"}]}"#]).reply()
+    let .Whole { uses, stop, .. } = r else { assert false; return }
+    assert stop == "tool_use" && uses[0].id == "call_0" && uses[0].name == "a"
+    // Two whole calls with ids and no index.
+    let two = heard(.Chat, [r#"{"choices":[{"delta":{"tool_calls":[{"id":"x","function":{"name":"a","arguments":"{}"}},{"id":"y","function":{"name":"b","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}"#]).reply()
+    let .Whole { uses: both, .. } = two else { assert false; return }
+    assert both.len() == 2 && both[1].id == "y"
+
+    let half = r#"{"choices":[{"delta":{"content":"par"}}]}"#
+    assert heard(.Chat, [half.clone()]).broken() is .Some(_)
+    assert heard(.Chat, [half.clone(), r#"{"error":{"message":"Overloaded"}}"#]).broken() == .Some("Overloaded")
+    assert heard(.Chat, [half.clone(), r#"{"choices":[{"delta":{},"finish_reason":"insufficient_system_resource"}]}"#]).broken() is .Some(_)
+    assert heard(.Chat, [half.clone(), r#"{"choices":[{"delta":{},"finish_reason":"content_filter"}]}"#]).reply() is .Unusable { refused: true, .. }
+    assert heard(.Chat, [r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"x","function":{"name":"a","arguments":"{\"b"}}]},"finish_reason":"length"}]}"#]).reply() is .Unusable { .. }
+}
+
+test "a chat with OpenAI, whose reasoning and calls go back untouched" {
+    let rows: Vec<Saved> = []
+    let l = started("openai", "", kit(), 1000, mut rows)?
+    let first = l.request()?
+    assert first.starts_with(r#"{"model":"gpt-6.3-astra","stream":true,"store":false,"#)
+    assert first.contains(r#""input":[{"type":"additional_tools","role":"developer","tools":[{"type":"function","name":"write_file","#)
+    assert first.ends_with(r#"{"type":"message","role":"developer","content":"Be \"kind\"."},{"type":"message","role":"user","content":[{"type":"input_text","text":"list my files"}]}]}"#)
+    // A ChatGPT plan rejects these.
+    for no in ["max_output_tokens", "temperature", "metadata", "previous_response_id"] { assert !first.contains(no) }
+    assert (try std.json.Value.parse(first)) is .Ok(_)
+
+    let thought = r#"{"id":"rs_1","type":"reasoning","summary":[{"type":"summary_text","text":"Looking."}],"encrypted_content":"gAAA=="}"#
+    let said = r#"{"id":"msg_1","type":"message","status":"completed","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"On it.","annotations":[]}]}"#
+    let call = r#"{"id":"fc_1","type":"function_call","status":"completed","call_id":"call_1","name":"laptop_shell","arguments":"{\"command\":\"ls\"}"}"#
+    let s = heard(.Responses, [
+        r#"{"type":"response.created","response":{"status":"in_progress"}}"#, "{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":$thought}",
+        r#"{"type":"response.output_text.delta","output_index":1,"delta":"On it."}"#,
+        "{\"type\":\"response.output_item.done\",\"output_index\":2,\"item\":$call}", "{\"type\":\"response.output_item.done\",\"output_index\":1,\"item\":$said}",
+        r#"{"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":50,"output_tokens":7}}}"#,
+    ])
+    assert s.broken() is .None
+    let r = s.reply()
+    assert r is .Whole { used: 57, .. }
+    keep(mut l, mut rows, l.reply(r)?)?
+    assert l.shown()[1] == .Thinking { text: "Looking." } && l.shown()[2] == .Text { text: "On it." }
+    let open = l.calls()[0].clone()
+    assert open.ask.place == "laptop" && open.ask.input == r#"{"command":"ls"}"#
+    keep(mut l, mut rows, l.finish(open.call, Answer { text: "no", is_error: true })?)?
+    assert l.request()? == "${first[0..first.len() - 2]},$thought,$said,$call,{\"type\":\"function_call_output\",\"call_id\":\"call_1\",\"output\":\"Error: no\"}]}"
+    assert reopen(rows, rows.len())?.request()? == l.request()?
+}
+
+test "OpenAI replies that can't be used" {
+    let call = r#"{"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","call_id":"c","name":"a","arguments":"{}"}}"#
+    assert heard(.Responses, [call.clone()]).broken() is .Some(_)
+    assert heard(.Responses, [r#"{"type":"response.failed","response":{"error":{"message":"Slow down"}}}"#]).broken() == .Some("Slow down")
+    assert heard(.Responses, [r#"{"type":"error","message":"No"}"#]).broken() == .Some("No")
+    assert heard(.Responses, [call.clone(), r#"{"type":"response.incomplete","response":{"incomplete_details":{"reason":"max_output_tokens"}}}"#]).reply() is .Unusable { refused: false, .. }
+    assert heard(.Responses, [r#"{"type":"response.incomplete","response":{"incomplete_details":{"reason":"content_filter"}}}"#]).reply() is .Unusable { refused: true, .. }
+}
+
+test "Anthropic's format from another company has nothing only Claude knows" {
+    let rows: Vec<Saved> = []
+    let l = started("deepseek", "", kit(), 50, mut rows)?
+    let first = l.request()?
+    assert first.starts_with(r#"{"model":"deepseek-v4-pro","stream":true,"max_tokens":32000,"system":"#)
+    for no in ["fallbacks", "output_config", "eager_input_streaming", "cache_control", "thinking"] { assert !first.contains(no) }
+    keep(mut l, mut rows, l.reply(sized([text_block(0, "fine")], "end_turn", 60))?)?
+    keep(mut l, mut rows, l.say("two")?)?
+    assert l.shortening()
+    // One user message, not two in a row.
+    let ask = l.request()?
+    assert ask.starts_with(first[0..first.len() - 4]) && ask.contains(r#"{"type":"text","text":"list my files"},{"type":"text","text":"Summarize"#)
+    assert !ask.contains("compaction") && (try std.json.Value.parse(ask)) is .Ok(_)
+    // A summary that ran out of room is no summary.
+    let cut = reopen(rows, rows.len())?
+    let more: Vec<Saved> = []
+    keep(mut cut, mut more, cut.reply(sized([text_block(0, "They")], "max_tokens", 70))?)?
+    assert sent(cut)?.contains("list my files")
+    keep(mut l, mut rows, l.reply(sized([thinking_block(0, "hm", "s"), text_block(1, "They said hi.")], "end_turn", 70))?)?
+    assert sent(l)? == r#"[{"role":"user","content":[{"type":"text","text":"This is your summary of the chat so far:\n\nThey said hi."}]},{"role":"assistant","content":[{"type":"text","text":"fine"}]},{"role":"user","content":[{"type":"text","text":"two"}]}]}"#
+}
+
+test "every provider has a way to be reached, and every tool list fits" {
+    let ids: Vec<str> = []
+    for p in providers() {
+        for other in ids { assert other != p.id }
+        ids.push(p.id.clone())
+        assert !p.ways.is_empty() && p.ways[0].only.is_empty()
+        for w in p.ways { assert w.url.starts_with("https://") || p.keys.is_empty() && (w.url.starts_with("http://127.0.0.1:") || w.url == "/free/v1/responses") }
+        for model in ["", "other"] {
+            if model.is_empty() && p.models.is_empty() { continue }
+            let some: Vec<Saved> = []
+            assert (try std.json.Value.parse(started(p.id, model, kit(), 9, mut some)?.request()?)) is .Ok(_)
+            let none: Vec<Saved> = []
+            assert (try std.json.Value.parse(started(p.id, model, [], 9, mut none)?.request()?)) is .Ok(_)
+        }
+    }
+    assert (try Leech.new().set_up(Setup { provider: "nobody" })) is .Err(.UnknownProvider)
+    let zen = provider("zen") ?? fail Error.UnknownProvider
+    assert zen.way("gpt-6.3-astra").format == .Responses && zen.way("claude-opus-5-6").format == .Messages && zen.way("glm-5.3").format == .Chat
+    let h = zen.way("glm-5.3").headers_for("k", "c1")
+    assert h[0].value == "Bearer k" && h[3].value == "c1"
+}

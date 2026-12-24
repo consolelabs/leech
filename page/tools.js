@@ -1,6 +1,6 @@
 // Tools that run in this tab, without asking. Add yours to the list.
 //
-// run(input, past) returns the answer as text, or a promise of it. Throw to report an error to Claude.
+// run(input, past) returns the answer as text, or a promise of it. Throw to report an error to the model.
 // - input has already been checked against input_schema's "required" and top-level types.
 // - past is every earlier answered call in this chat: { name, input, answer: { text, is_error } }.
 //

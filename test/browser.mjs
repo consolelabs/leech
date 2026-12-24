@@ -1,33 +1,22 @@
 // Drives the real page and hand in headless Chrome, against a scripted stand-in for Claude.
 // Run ./build.sh first, then: node test/browser.mjs
 import { spawn, execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer as plain } from 'node:http'
 import { createServer } from 'node:https'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
+import { certificate, click, close, dir, folder, here, launch, openTab, page, refresh, shot, shows, sleep, tell, until, use } from './harness.mjs'
 
-const here = import.meta.dirname, dir = mkdtempSync(join(tmpdir(), 'leech-')), folder = join(dir, 'work')
-execFileSync('mkdir', [folder])
-const chrome = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 const KEY = 'sk-test-not-a-real-key'
-const sleep = ms => new Promise(r => setTimeout(r, ms))
-async function until(what, check, ms = 15000) {
-  for (const end = Date.now() + ms; ;) {
-    const got = await check()
-    if (got) return got
-    if (Date.now() > end) throw new Error('timed out: ' + what + '\n' + await page('document.body.innerText').catch(() => ''))
-    await sleep(50)
-  }
-}
-
 // ---- a stand-in for api.anthropic.com, reached through Chrome's resolver rules
 
 const seen = [], preflights = []
 const block = (index, content_block, ...deltas) => [{ type: 'content_block_start', index, content_block }, ...deltas.map(delta => ({ type: 'content_block_delta', index, delta })), { type: 'content_block_stop', index }]
 const start = { type: 'message_start', message: { id: 'msg', type: 'message', role: 'assistant', content: [] } }
 const stop = stop_reason => [{ type: 'message_delta', delta: { stop_reason }, usage: { output_tokens: 1 } }, { type: 'message_stop' }]
+const long = { ...start, message: { ...start.message, usage: { input_tokens: 3, cache_read_input_tokens: 150000, output_tokens: 1 } } }
+const SUMMARY = { type: 'compaction', content: 'They like « secret » files ✓', signature: 'c3Vt' }
 const thinking = block(0, { type: 'thinking', thinking: '', signature: '' }, { type: 'signature_delta', signature: 'c2ln' })
 const say = (i, text) => block(i, { type: 'text', text: '' }, ...text.match(/.{1,6}/gsu).map(text => ({ type: 'text_delta', text })))
 const tool = (i, id, name, input) => block(i, { type: 'tool_use', id, name, input: {} }, ...JSON.stringify(input).match(/.{1,9}/gsu).map(partial_json => ({ type: 'input_json_delta', partial_json })))
@@ -48,19 +37,30 @@ const script = [
   { events: [start, ...tool(0, 'toolu_k', 'laptop_count', { words: 'gone' }), ...tool(1, 'toolu_l', 'write_file', { path: 'n.md', text: 'first' }), ...tool(2, 'toolu_m', 'write_file', { path: 'n.md', text: 'second' }), ...tool(3, 'toolu_n', 'read_file', { path: 'n.md' }), ...stop('tool_use')] },
   { events: [start, ...say(0, 'Still here.'), ...stop('end_turn')] },
   { events: [start, ...tool(0, 'toolu_o', 'read_file', { path: 'n.md' }), ...stop('tool_use')] },
-  { events: [start, ...say(0, 'Read it back.'), ...stop('end_turn')] },
+  { events: [long, ...say(0, 'Read it back.'), ...stop('end_turn')] },
+  // Long enough to shorten: cut off, then answered with a summary, then refused outright.
+  { hang: true, events: [start] },
+  { events: [start, ...block(0, SUMMARY), ...stop('compaction')] },
+  { events: [long, ...say(0, 'Shorter now.'), ...stop('end_turn')] },
+  { status: 400 },
+  { events: [start, ...say(0, 'Long but fine.'), ...stop('end_turn')] },
 ]
-execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=api.anthropic.com', '-keyout', join(dir, 'k'), '-out', join(dir, 'c')], { stdio: 'ignore' })
-const claude = createServer({ key: readFileSync(join(dir, 'k')), cert: readFileSync(join(dir, 'c')) }, async (req, res) => {
+const claude = createServer(certificate('api.anthropic.com'), async (req, res) => {
   const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': req.headers['access-control-request-headers'] ?? '' }
   if (req.method === 'OPTIONS') { preflights.push(req.headers); return res.writeHead(204, cors).end() }
   let body = ''
   for await (const part of req) body += part
   seen.push({ body, headers: req.headers })
   // The parts of Claude's rules for tools that a chat could never recover from breaking.
-  const { tools } = JSON.parse(body)
-  assert.ok(tools.every(t => /^[a-zA-Z0-9_-]{1,128}$/.test(t.name) && t.input_schema.type === 'object'), 'tools are valid')
+  const { tools, messages, compaction } = JSON.parse(body)
+  assert.ok(tools.every(t => /^[a-zA-Z0-9_-]{1,64}$/.test(t.name) && t.input_schema.type === 'object'), 'tools are valid')
   assert.equal(new Set(tools.map(t => t.name)).size, tools.length, 'tool names are different')
+  // And its rules for shortening.
+  const summaries = messages.flatMap((m, i) => m.content.map((b, j) => b.type === 'compaction' && [i, j, b])).filter(Boolean)
+  assert.ok(summaries.length === 0 || (summaries.length === 1 && summaries[0][0] === 0 && summaries[0][1] === 0), 'one summary, and first')
+  if (summaries.length) assert.deepEqual(summaries[0][2], SUMMARY)
+  if (summaries.length || compaction) assert.ok(req.headers['anthropic-beta'].split(',').includes('compact-2026-09-04'))
+  if (compaction) assert.ok(!messages.at(-1).content.some(b => b.type === 'tool_use'), 'no call without a result')
   const turn = script[seen.length - 1]
   if (!turn || turn.status) return res.writeHead(turn?.status ?? 400, { ...cors, 'Content-Type': 'application/json' }).end(JSON.stringify({ type: 'error', error: { type: 'x', message: turn ? 'Overloaded' : 'off script' } }))
   res.writeHead(200, { ...cors, 'Content-Type': 'text/event-stream' })
@@ -84,34 +84,10 @@ async function startHand() {
 }
 const link = await startHand()
 let [base, token] = link.split('/#')
-const browser = spawn(chrome, ['--headless=new', '--disable-gpu', '--no-first-run', '--use-mock-keychain', '--remote-debugging-port=0', '--user-data-dir=' + join(dir, 'profile'), '--ignore-certificate-errors', '--window-size=900,900',
-  '--host-resolver-rules=MAP api.anthropic.com 127.0.0.1:' + claude.address().port, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
-const devtools = await new Promise(ok => { let out = ''; browser.stderr.on('data', d => { out += d; const m = out.match(/ws:\/\/([^/]+)\S+/); if (m) ok(m[1]) }) })
-
-async function openTab(url) {
-  const tab = await (await fetch('http://' + devtools + '/json/new?' + encodeURIComponent(url), { method: 'PUT' })).json()
-  const ws = new WebSocket(tab.webSocketDebuggerUrl), waiting = new Map(), problems = []
-  let id = 0
-  await new Promise(r => ws.onopen = r)
-  ws.onmessage = m => { const d = JSON.parse(m.data); waiting.get(d.id)?.(d); if (d.method === 'Runtime.exceptionThrown') problems.push(d.params.exceptionDetails.exception?.description) }
-  const send = (method, params = {}) => new Promise(r => { waiting.set(++id, r); ws.send(JSON.stringify({ id, method, params })) })
-  await send('Runtime.enable'); await send('Page.enable')
-  const run = async expression => { const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }); if (r.result?.exceptionDetails) throw new Error(r.result.exceptionDetails.exception?.description); return r.result?.result?.value }
-  return Object.assign(run, { send, problems })
-}
-let page = async () => '', other, stranger
-const shows = words => until('page shows ' + words, () => page('document.body.innerText.includes(' + JSON.stringify(words) + ')').catch(() => false))
-const click = words => page('[...document.querySelectorAll("button")].find(b => b.textContent === ' + JSON.stringify(words) + ').click()')
-// Send is off until the last reply is saved, which is a little after its words show.
-const tell = async words => {
-  await until('Send is on', () => page('!document.querySelector("#say button").disabled').catch(() => false))
-  await page('document.querySelector("#text").value = ' + JSON.stringify(words) + '; document.querySelector("#say").requestSubmit()')
-}
-const refresh = async () => { await page.send('Page.reload'); await sleep(300) }
-const shot = async name => { if (process.env.SHOTS) writeFileSync(join(process.env.SHOTS, name + '.png'), Buffer.from((await page.send('Page.captureScreenshot')).result.data, 'base64')) }
-
+await launch('MAP api.anthropic.com 127.0.0.1:' + claude.address().port)
+let other, stranger
 try {
-  page = await openTab(link)
+  use(await openTab(link))
   await shows('laptop ')
   assert.equal(await page('location.hash'), '', 'the token leaves the address bar')
   await page('document.querySelector("#secret").value = ' + JSON.stringify(KEY) + '; document.querySelector("#key").requestSubmit()')
@@ -255,6 +231,34 @@ try {
   await shows('Read it back.')
   assert.equal(JSON.parse(seen[14].body).messages.at(-1).content[0].content, 'second')
 
+  // The chat is long now. Refreshed while it's being shortened, it asks for the same summary again.
+  await tell('Go on, briefly')
+  await shows('Shortening the chat')
+  await until('asked for a summary', () => seen[15])
+  await refresh()
+  await shows('Shorter now.')
+  assert.equal(seen[16].body, seen[15].body)
+  const { compaction, messages: covered, ...rest } = JSON.parse(seen[16].body), next = JSON.parse(seen[17].body)
+  assert.deepEqual(compaction, { type: 'summarize' })
+  assert.deepEqual({ ...rest, messages: covered }, JSON.parse(seen[14].body), 'just what Claude last replied to')
+  assert.deepEqual(next, { ...rest, messages: [
+    { role: 'assistant', content: [SUMMARY] },
+    { role: 'assistant', content: [{ type: 'text', text: 'Read it back.' }] },
+    { role: 'user', content: [{ type: 'text', text: 'Go on, briefly' }] },
+  ] })
+  await refresh()
+  await shows('works from a summary')
+  await shows('Counted.')
+  assert.ok(await page('!document.body.innerText.includes("secret")'), 'the summary is not shown')
+  await shot('5-shortened')
+
+  // If Claude can't shorten it, the chat goes on as it was.
+  await tell('And now?')
+  await shows('Long but fine.')
+  assert.ok(JSON.parse(seen[18].body).compaction && !JSON.parse(seen[19].body).compaction)
+  assert.ok(seen[19].body.startsWith(seen[17].body.slice(0, -2)))
+  assert.equal(seen.length, 20)
+
   // A hand that lies about itself or has a tool Claude would reject is left out, and says why.
   let hello
   stranger = plain((req, res) => res.writeHead(req.method === 'OPTIONS' ? 204 : 200, { 'Access-Control-Allow-Origin': base, 'Access-Control-Allow-Headers': 'authorization' }).end(req.method === 'OPTIONS' ? '' : JSON.stringify(hello))).listen(0, '127.0.0.1')
@@ -262,8 +266,8 @@ try {
   const oddLink = 'http://127.0.0.1:' + stranger.address().port + '/#x'
   for (const [answer, why] of [
     [{ name: 'Here', tools: [] }, "This isn't a hand"], [{ name: 'odd' }, "This isn't a hand"],
-    [{ name: 'odd', tools: [{ name: 'a b', description: '', input_schema: { type: 'object' } }] }, "odd has a tool Claude can't use"],
-    [{ name: 'odd', tools: [{ name: 'a', description: '', input_schema: {} }] }, "odd has a tool Claude can't use"],
+    [{ name: 'odd', tools: [{ name: 'a b', description: '', input_schema: { type: 'object' } }] }, "odd has a tool models can't use"],
+    [{ name: 'odd', tools: [{ name: 'a', description: '', input_schema: {} }] }, "odd has a tool models can't use"],
     [{ name: 'laptop', tools: [] }, 'already called laptop'],
   ]) { hello = answer; await add(oddLink); await shows(why) }
   hello = { name: 'odd', folder: 'fine now', tools: [], url: 'http://127.0.0.1:1', token: 'y' }
@@ -309,7 +313,7 @@ try {
   assert.deepEqual(await until('it finished', async () => (await ask('t-2')).Done), { output: 'survived\n', is_error: false })
   assert.equal(await ask('t-3'), 'Unknown')
   assert.deepEqual(page.problems, [])
-  console.log('ok: refreshed mid-reply, mid-approval and mid-command, restarted the hand mid-command, and used a second hand')
+  console.log('ok: refreshed mid-reply, mid-approval, mid-command and mid-summary, restarted the hand mid-command, and used a second hand')
 } finally {
-  hand.kill(); other?.kill(); stranger?.close(); stranger?.closeAllConnections(); browser.kill(); claude.close(); claude.closeAllConnections()
+  hand.kill(); other?.kill(); stranger?.close(); stranger?.closeAllConnections(); close(); claude.close(); claude.closeAllConnections()
 }

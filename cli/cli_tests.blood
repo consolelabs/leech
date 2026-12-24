@@ -1,0 +1,103 @@
+namespace leech.cli
+
+fn typed(bytes: [u8]) -> Vec<Key> {
+    let k = Keys.new()
+    k.push(bytes)
+    let out: Vec<Key> = []
+    while k.next(true) is .Some(key) { out.push(key) }
+    out
+}
+
+test "keys, however their bytes arrive" {
+    assert typed(b"hi\r") == [.Text { text: "hi" }, .Enter]
+    assert typed(b"\x1b[A\x1b[1;5D\x1b[3~\x1bOH\x1b") == [.Up, .WordLeft, .Delete, .Home, .Escape]
+    assert typed(b"\n\x03\x04\x17\x7f") == [.NewLine, .Stop, .Eof, .CutWord, .Back]
+    let whole = std.bytes.of_str("é✓🙂\u{1b}[Cx")
+    for at in 1..whole.len() {
+        let k = Keys.new()
+        let text = ""
+        let right: u64 = 0
+        for half in [whole[0..at].to_vec(), whole[at..].to_vec()] {
+            k.push(half)
+            while k.next(false) is .Some(key) { if key is .Text { text: t } { text.push(t) } else { assert key == .Right; right = right + 1 } }
+        }
+        assert text == "é✓🙂x" && right == 1
+    }
+}
+
+test "a paste is one piece, and sends nothing" {
+    let k = Keys.new()
+    k.push(b"\x1b[200~one\r\ntwo")
+    assert k.next(true) is .None
+    k.push(b"\rthree\x1b[201~\r")
+    assert k.next(false) == .Some(.Text { text: "one\ntwo\nthree" })
+    assert k.next(false) == .Some(.Enter)
+}
+
+test "editing keeps to whole characters" {
+    let d = Draft { text: "", at: 0 }
+    d.set("ab 🇯🇵é")
+    assert d.edit(.Back) && d.text == "ab 🇯🇵"
+    assert d.edit(.Back) && d.text == "ab "
+    let _ = d.edit(.Left)
+    let _ = d.edit(.Text { text: "X" })
+    assert d.text == "abX "
+    let _ = d.edit(.CutWord)
+    assert d.text == " " && d.at == 0
+    d.set("one\ntwo")
+    let _ = d.edit(.Home)
+    let _ = d.edit(.CutRight)
+    assert d.text == "one\n"
+    assert !d.edit(.Enter)
+}
+
+test "the cursor lands where the text is" {
+    let d = Draft { text: "", at: 0 }
+    d.set("abcdef\ngh")
+    let (rows, row, col) = d.rows(4, false)
+    assert rows == ["abcd", "ef", "gh"] && row == 2 && col == 2
+    let (hidden, _, _) = d.rows(20, true)
+    assert hidden == ["••••••", "••"]
+}
+
+test "nothing a model or a command prints can move the cursor or hide" {
+    let shown = paint(cells("a\u{1b}[2Jb\r\u{9b}2Jc\u{202e}d\u{200b}e", ""))
+    assert shown == "a[2Jb2Jc<U+202E>d<U+200B>e"
+    for l in call_lines("computer_shell", r#"{"command":"ls \u001b[8m; rm x"}"#, 40) { assert !l.contains("\u{1b}") }
+}
+
+test "lines wrap at spaces and never pass the edge" {
+    assert wrap(cells("› ", ""), cells("the quick brown fox", ""), 12) == ["› the quick", "  brown fox"]
+    for text in ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "漢字漢字漢字漢字漢字漢字漢字漢字", "", "a b  c   d    e     f      g"] {
+        for l in wrap(cells("  ", ""), cells(text, BOLD), 13) { assert columns(l) <= 13 }
+    }
+    // Every word survives, at any width.
+    for width in 12..60 {
+        let joined = ""
+        for l in wrap([], cells("one two three four five six seven eight nine ten", ""), width) { joined.push(l.trim()); joined.push(" ") }
+        assert joined.trim() == "one two three four five six seven eight nine ten"
+    }
+}
+
+test "Markdown that models write" {
+    let lines = markdown("# Title\n- a **b** `c`\n```sh\nls **x**\n```\nx * y ** z", 40)
+    assert lines == ["  \u{1b}[1mTitle\u{1b}[0m", "  • a \u{1b}[1mb\u{1b}[0m \u{1b}[${CODE}mc\u{1b}[0m", "    \u{1b}[${CODE}mls **x**\u{1b}[0m", "  x * y ** z"]
+}
+
+test "signing in with ChatGPT" {
+    let d = Door { url: "", state: "s1", verifier: "v", back: "http://127.0.0.1:9/auth/callback" }
+    assert (try exchange_form(d, "code=c&state=other&client_id=x")) is .Err(_)
+    assert (try exchange_form(d, "error=access_denied&state=s1")) is .Err(_)
+    let (body, client) = exchange_form(d, "code=a%2Fb&state=s1&client_id=c1")?
+    assert client == "c1" && body.contains("code=a%2fb&") && body.contains("redirect_uri=http%3a%2f%2f127.0.0.1%3a9%2fauth%2fcallback")
+    let ok = granted(std.bytes.of_str(r#"{"access_token":"a","refresh_token":"r","expires_in":3600,"scope":"openid chatgpt.tokens.use.direct"}"#), "c1", 1000)?
+    assert ok.access == "a" && ok.until == 4420
+    assert (try granted(std.bytes.of_str(r#"{"access_token":"a","refresh_token":"r","scope":"openid"}"#), "c1", 0)) is .Err(_)
+    assert base64url(std.crypto.sha256(b"dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")) == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+}
+
+test "model names from both kinds of list" {
+    assert listed(std.bytes.of_str(r#"{"data":[{"id":"qwen3:0.6b"}]}"#)) == ["qwen3:0.6b"]
+    assert listed(std.bytes.of_str(r#"{"models":[{"slug":"a","visibility":"list"},{"slug":"b","visibility":"hide"}]}"#)) == ["a"]
+    assert listed([]).is_empty()
+}

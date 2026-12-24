@@ -25,7 +25,7 @@ fn end(stop: str) -> str {
 }
 
 fn read(wire: str) -> Reply {
-    let s = Stream.new()
+    let s = Stream.new(.Claude)
     s.push(std.bytes.of_str(wire))
     s.reply()
 }
@@ -69,7 +69,7 @@ test "a reply survives being split at any byte" {
     let whole = read(wire)
     let bytes = std.bytes.of_str(wire)
     for cut in 0..bytes.len() {
-        let s = Stream.new()
+        let s = Stream.new(.Claude)
         let shown = s.push(bytes[0..cut])
         shown.push(s.push(bytes[cut..]))
         assert s.reply() == whole
@@ -81,15 +81,15 @@ test "a reply survives being split at any byte" {
 
 test "a reply that is cut off, refused or broken is never used" {
     let call = tool_block(0, "t", "shell", "{\"command\":", "\"ls\"}")
-    assert Stream.new().broken() is .Some(_)
-    let cut = Stream.new()
+    assert Stream.new(.Claude).broken() is .Some(_)
+    let cut = Stream.new(.Claude)
     cut.push(std.bytes.of_str(sse([call.clone()])))
     assert cut.broken() is .Some(_)
     assert read(sse([call.clone(), end("max_tokens")])) is .Unusable { .. }
     assert read(sse([call.clone(), end("refusal")])) is .Unusable { .. }
     assert read(sse([tool_block(0, "t", "shell", "{\"command\":", "\"l"), end("tool_use")])) is .Unusable { .. }
     assert read(sse([thinking_block(0, "", "s"), end("max_tokens")])) is .Unusable { .. }
-    let failed = Stream.new()
+    let failed = Stream.new(.Claude)
     failed.push(std.bytes.of_str(sse([r#"{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#])))
     assert failed.broken() == .Some("Overloaded")
 }
@@ -265,4 +265,121 @@ test "a refused turn leaves the history, and what came before stays" {
     assert r.contains("fine") && r.contains("three")
     assert !r.contains("\"two\"") && !r.contains("\"par\"") && !r.contains("tool_result")
     assert (try std.json.Value.parse(r)) is .Ok(_)
+}
+
+/// A finished reply that leaves the chat `used` tokens long.
+fn sized(blocks: [str], stop: str, used: u64) -> Reply {
+    let events: Vec<str> = ["{\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":1,\"cache_read_input_tokens\":${used - 6},\"cache_creation_input_tokens\":2,\"output_tokens\":1}}}"]
+    for b in blocks { events.push(b.clone()) }
+    events.push("{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"$stop\"},\"usage\":{\"output_tokens\":3}}")
+    events.push(r#"{"type":"message_stop"}"#)
+    read(sse(events))
+}
+
+const SUMMARY: str = r#"{"type":"compaction","content":"They said \"one\" ✓","signature":"c2ln","more":null}"#
+
+fn summary() -> Reply { read(sse(["{\"type\":\"content_block_start\",\"index\":0,\"content_block\":$SUMMARY}", end("compaction")])) }
+
+/// The messages in a request, as text.
+fn sent(l: Leech) -> str fails { Error } {
+    let r = l.request()?
+    assert (try std.json.Value.parse(r)) is .Ok(_)
+    let from = r.find("\"messages\":[") ?? 0
+    r[from + 11..].clone()
+}
+
+test "a long chat is shortened, and what came after the summary stays word for word" {
+    let l = Leech.new()
+    let rows: Vec<Saved> = []
+    keep(mut l, mut rows, l.set_up(Setup { tools: kit(), shorten_at: 100 })?)?
+    keep(mut l, mut rows, l.say("one")?)?
+    keep(mut l, mut rows, l.reply(sized([text_block(0, "fine")], "end_turn", 100))?)?
+    keep(mut l, mut rows, l.say("two")?)?
+    assert !l.shortening()
+    let whole = l.request()?
+    keep(mut l, mut rows, l.reply(sized([thinking_block(0, "", "s2"), tool_block(1, "t", "write_file", "{\"path\":\"a\",", "\"text\":\"b\"}")], "tool_use", 101))?)?
+    assert !l.shortening()
+    keep(mut l, mut rows, l.finish(l.calls()[0].call, Answer { text: "ok", is_error: false })?)?
+
+    // It asks about exactly what Claude last replied to, so the open call isn't in it.
+    assert l.shortening()
+    assert l.request()? == "${whole[0..whole.len() - 1]},\"compaction\":{\"type\":\"summarize\"}}"
+    assert reopen(rows, rows.len())?.request()? == l.request()?
+    keep(mut l, mut rows, l.reply(summary())?)?
+    assert !l.shortening() && l.phase() == .Model
+    let after = sent(l)?
+    assert after == "[{\"role\":\"assistant\",\"content\":[$SUMMARY]},{\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"s2\"},{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"write_file\",\"input\":{\"path\":\"a\",\"text\":\"b\"}}]},{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"t\",\"content\":\"ok\"}]}]}"
+    assert sent(reopen(rows, rows.len())?)? == after
+
+    // The person still sees all of it.
+    assert l.shown()[0] == .User { text: "one" }
+    assert l.shown()[l.shown().len() - 1] == .Shortened
+
+    // Shortened again, the new summary takes the old one's place.
+    keep(mut l, mut rows, l.reply(sized([text_block(0, "done")], "end_turn", 900))?)?
+    assert !l.shortening()
+    keep(mut l, mut rows, l.say("three")?)?
+    assert l.shortening()
+    keep(mut l, mut rows, l.reply(summary())?)?
+    let again = sent(l)?
+    assert again.starts_with("[{\"role\":\"assistant\",\"content\":[$SUMMARY]},{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"done\"}]},{\"role\":\"user\"")
+    assert !again.contains("tool_result")
+    assert sent(reopen(rows, rows.len())?)? == again
+}
+
+test "without a summary the chat goes on whole, and asks again later" {
+    let l = Leech.new()
+    let rows: Vec<Saved> = []
+    keep(mut l, mut rows, l.set_up(Setup { tools: kit(), shorten_at: 90 })?)?
+    keep(mut l, mut rows, l.say("one")?)?
+    keep(mut l, mut rows, l.reply(sized([text_block(0, "fine")], "end_turn", 100))?)?
+    keep(mut l, mut rows, l.say("two")?)?
+    assert l.shortening()
+    let shown = l.shown().len()
+    // Declined. The turn isn't to blame, so nothing is dropped.
+    keep(mut l, mut rows, l.reply(read(sse([end("refusal")])))?)?
+    assert l.phase() == .Model && !l.shortening() && l.shown().len() == shown
+    assert !reopen(rows, rows.len())?.shortening()
+    assert sent(l)?.contains("fine") && sent(l)?.contains("two")
+    keep(mut l, mut rows, l.reply(sized([text_block(0, "ok")], "end_turn", 130))?)?
+    keep(mut l, mut rows, l.say("three")?)?
+    assert !l.shortening()
+    keep(mut l, mut rows, l.reply(sized([text_block(0, "ok")], "end_turn", 131))?)?
+    keep(mut l, mut rows, l.say("four")?)?
+    assert l.shortening()
+}
+
+test "a turn refused after a summary leaves no trace of it" {
+    for early in [true, false] {
+        let l = Leech.new()
+        let rows: Vec<Saved> = []
+        keep(mut l, mut rows, l.set_up(Setup { tools: kit(), shorten_at: 100 })?)?
+        keep(mut l, mut rows, l.say("one")?)?
+        keep(mut l, mut rows, l.reply(sized([text_block(0, "fine")], "end_turn", if early { 101 } else { 50 }))?)?
+        keep(mut l, mut rows, l.say("BAD")?)?
+        if early {
+            // The summary was written before the turn was seen, so it can stay.
+            assert !l.request()?.contains("BAD")
+            keep(mut l, mut rows, l.reply(summary())?)?
+        } else {
+            // Here it covers the turn, twice, so it has to go.
+            for size in [101u64, 102] {
+                keep(mut l, mut rows, l.reply(sized([tool_block(0, "t", "write_file", "{\"path\":\"a\",", "\"text\":\"b\"}")], "tool_use", size))?)?
+                keep(mut l, mut rows, l.finish(l.calls()[0].call, Answer { text: "ok", is_error: false })?)?
+                assert l.shortening()
+                keep(mut l, mut rows, l.reply(summary())?)?
+            }
+        }
+        keep(mut l, mut rows, l.reply(read(sse([end("refusal")])))?)?
+        keep(mut l, mut rows, l.say("two")?)?
+        assert !l.shortening()
+        let r = sent(l)?
+        assert sent(reopen(rows, rows.len())?)? == r
+        assert !r.contains("BAD") && !r.contains("tool_result") && r.contains("fine") && r.contains("two")
+        assert r.contains("compaction") == early
+        let notes: u64 = 0
+        for s in l.shown() { if s == .Shortened { notes = notes + 1 } }
+        assert notes == (if early { 1 } else { 0 })
+        assert r.contains("\"one\"}") == !early
+    }
 }

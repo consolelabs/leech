@@ -20,12 +20,15 @@ pub struct Answer { pub text: str, pub is_error: bool }
 
 @derive(Eq, Show, std.Json)
 priv enum Event {
-    /// Everything in a request except its messages. Claude rejects a conversation whose system
-    /// prompt or tools change halfway, so this is saved once and never rebuilt.
-    Setup { params: str, tools: Vec<Tool> = [] },
+    /// Everything in a request except its messages, and whom it goes to. A model can reject a chat whose
+    /// instructions or tools change halfway, so this is saved once and never rebuilt.
+    Setup { params: str, tools: Vec<Tool> = [], shorten_at: u64 = 150000, provider: str = "claude", format: Format = .Claude },
     User { text: str },
-    /// The reply's content blocks, exactly as they came.
-    Reply { content: str, stop: str },
+    /// The reply exactly as it came, in the chat's format.
+    Reply { content: str, stop: str, used: u64 = 0 },
+    /// The model's summary of the chat up to its latest reply, or none if it didn't write one. Everything
+    /// it covers stays in the history, but isn't sent again. Claude's is a content block, others' is text.
+    Shortened { block: Option<str> },
     /// A reply that couldn't be used, and why. The model never sees it. If it was refused, the model
     /// must not see the turn that led to it again either, or it goes on refusing.
     Stopped { reason: str, refused: bool },
@@ -41,6 +44,8 @@ pub enum Error {
     /// The agent is still working, so it can't take this yet.
     Busy,
     UnknownCall,
+    UnknownProvider,
+    NoModel,
     /// A tool's name is taken or not allowed, or its schema isn't for an object.
     BadTool { name: str },
 }
@@ -78,19 +83,43 @@ pub enum Shown {
     Thinking { text: str },
     Tool { call: u64, name: str, input: str, place: str, answer: Option<Answer> },
     Stopped { reason: str },
+    /// From here on, the model has a summary of the older messages instead of the messages.
+    Shortened,
 }
 
 priv struct Call { id: u64, ask: Ask, answer: Option<Answer> }
 
+/// How things stood when a person last said something, to go back to if the model refuses.
+priv struct Turn {
+    /// Where in `messages` it begins.
+    at: u64,
+    cut: u64,
+    used: u64,
+    /// The messages before it, once a summary has taken its beginning's place.
+    before: Option<str>,
+    /// Where in `shown` the note about that summary is.
+    note: u64,
+}
+
 pub struct Leech {
     priv history: clot.Clot,
     priv seen: u64,
-    priv params: str,
+    priv provider: str,
+    priv model: str,
+    priv format: Format,
+    /// The start of every request, up to its first message.
+    priv head: str,
     priv tools: Vec<Tool>,
-    /// Finished messages as JSON, joined by commas. Only ever added to.
+    /// Finished messages as JSON, joined by commas. Only added to, until a summary replaces the older
+    /// ones: a model can reject any other change.
     priv messages: str,
-    /// Where in `messages` the latest thing a person said begins.
-    priv turn: u64,
+    /// Where in `messages` the latest reply begins. What's before it is the request it answered.
+    priv cut: u64,
+    /// Tokens the chat took up at the latest reply, and how many are too many.
+    priv used: u64,
+    priv limit: u64,
+    priv shorten_at: u64,
+    priv turn: Turn,
     /// The calls of the latest reply, in the order the model made them.
     priv calls: Vec<Call>,
     priv phase: Phase,
@@ -98,13 +127,28 @@ pub struct Leech {
 }
 
 pub fn Leech.new() -> Leech {
-    Leech { history: clot.Clot.new(), seen: 0, params: "", tools: [], messages: "", turn: 0, calls: [], phase: .Idle, shown: [] }
+    Leech { history: clot.Clot.new(), seen: 0, provider: "", model: "", format: .Claude, head: "", tools: [], messages: "", cut: 0, used: 0, limit: 0, shorten_at: 0, turn: Turn { at: 0, cut: 0, used: 0, before: .None, note: 0 }, calls: [], phase: .Idle, shown: [] }
 }
 
 pub fn Leech.phase(l: Leech) -> Phase { l.phase }
-pub fn Leech.is_set_up(l: Leech) -> bool { !l.params.is_empty() }
+pub fn Leech.is_set_up(l: Leech) -> bool { !l.head.is_empty() }
 pub fn Leech.shown(l: Leech) -> [Shown] { l.shown.view_of() }
 pub fn Leech.next_seq(l: Leech) -> u64 { l.history.next_seq() }
+
+/// Whom this chat talks to. It keeps them for good. See [[provider]] and [[Provider.way]].
+pub fn Leech.provider(l: Leech) -> str { l.provider.clone() }
+pub fn Leech.model(l: Leech) -> str { l.model.clone() }
+/// What to give [[Stream.new]] for this chat's replies.
+pub fn Leech.format(l: Leech) -> Format { l.format }
+
+/// How to reach that model now. None if this version no longer can.
+pub fn Leech.way(l: Leech) -> Option<Way> {
+    let .Some(p) = provider(l.provider) else { return .None }
+    let first = p.way(l.model)
+    if first.format == l.format { return .Some(first) }
+    for w in p.ways { if w.format == l.format { return .Some(w.clone()) } }
+    .None
+}
 
 /// The tools this chat started with. It keeps them for good.
 pub fn Leech.tools(l: Leech) -> [Tool] { l.tools.view_of() }
@@ -121,13 +165,24 @@ pub fn Leech.calls(l: Leech) -> Vec<Open> {
     out
 }
 
-/// The body to send to `POST /v1/messages`.
+/// Whether the next request asks for a summary of the chat rather than a reply. It's sent, read and
+/// saved like any other.
+pub fn Leech.shortening(l: Leech) -> bool { l.phase == .Model && l.used > l.limit }
+
+/// The body to POST to the chat's provider.
 pub fn Leech.request(l: Leech) -> str fails { Error } {
     if l.phase != .Model { fail .Busy }
-    let out = l.params[0..l.params.len() - 1].clone()
-    out.push(",\"messages\":[")
-    out.push(l.messages)
-    out.push("]}")
+    let out = l.head.clone()
+    if l.shortening() {
+        // Exactly the messages the model last replied to. That reply and what followed stay word for word,
+        // and no call is left without its result.
+        let before = l.messages[0..l.cut].clone()
+        if l.format == .Claude { out.push("$before],\"compaction\":{\"type\":\"summarize\"}}") }
+        else { out.push("${asking_summary(l.format, before)}]}") }
+    } else {
+        out.push(l.messages)
+        out.push("]}")
+    }
     out
 }
 
@@ -146,7 +201,16 @@ pub fn Leech.saved(mut l: Leech, row: clot.Row) fails { Error } {
 pub fn Leech.set_up(l: Leech, setup: Setup) -> clot.Row fails { Error } {
     if l.is_set_up() { fail .AlreadySetUp }
     let d = l.history.draft()
-    d.entry(event(.Setup { params: setup.params()?, tools: setup.tools.clone() }))
+    setup.check()?
+    let .Some(p) = provider(setup.provider) else { fail .UnknownProvider }
+    let model = if setup.model.is_empty() && !p.models.is_empty() { p.models[0].clone() } else { setup.model.clone() }
+    if model.is_empty() { fail .NoModel }
+    let way = p.way(model)
+    let shorten_at = if p.shorten_at > 0 { std.num.min(p.shorten_at, setup.shorten_at) } else { setup.shorten_at }
+    d.entry(event(.Setup {
+        params: params_for(way.format, setup, way.extra, model), tools: setup.tools.clone(), shorten_at,
+        provider: p.id.clone(), format: way.format,
+    }))
     l.row(d)?
 }
 
@@ -159,14 +223,25 @@ pub fn Leech.say(l: Leech, text: str) -> clot.Row fails { Error } {
 }
 
 /// Saves the model's reply and every call in it together. A call that can't work is answered in the
-/// same row, with what's wrong with it.
+/// same row, with what's wrong with it. While [[Leech.shortening]], anything but a summary means the
+/// chat goes on without one for now.
 pub fn Leech.reply(l: Leech, reply: Reply) -> clot.Row fails { Error } {
     if l.phase != .Model { fail .Busy }
     let d = l.history.draft()
+    if l.shortening() {
+        let block: Option<str> = match reply {
+            .Summary { block } if l.format == .Claude => .Some(block.clone()),
+            .Whole { content, stop, uses, .. } if l.format != .Claude && uses.is_empty() && stop == "end_turn" => text_of(shown_of(l.format, content)),
+            _ => .None,
+        }
+        d.entry(event(.Shortened { block }))
+        return l.row(d)?
+    }
     match reply {
+        .Summary { .. } => d.entry(event(.Stopped { reason: "The model sent a summary instead of a reply.", refused: false })),
         .Unusable { reason, refused } => d.entry(event(.Stopped { reason: reason.clone(), refused })),
-        .Whole { content, stop, uses } => {
-            d.entry(event(.Reply { content: content.clone(), stop: stop.clone() }))
+        .Whole { content, stop, uses, used } => {
+            d.entry(event(.Reply { content: content.clone(), stop: stop.clone(), used }))
             for u in uses {
                 let ask = Ask { tool_use_id: u.id.clone(), name: u.name.clone(), input: u.input.clone(), place: HERE.clone() }
                 let wrong: Option<str> = .Some("There is no tool called ${u.name}.")
@@ -247,26 +322,67 @@ priv fn Leech.catch_up(mut l: Leech) fails { Error } {
 
 priv fn Leech.fold(mut l: Leech, e: Event) {
     match e {
-        .Setup { params, tools } => { l.params = params.clone(); l.tools = tools.clone() }
+        .Setup { params, tools, shorten_at, provider, format } => {
+            l.provider = provider.clone()
+            l.format = format
+            l.head = head(format, params)
+            l.model = str_at(std.json.Value.parse(params) ?? std.json.Value.Null, "model")
+            l.tools = tools.clone()
+            l.shorten_at = shorten_at
+            l.limit = shorten_at
+        }
         .User { text } => {
-            l.turn = l.messages.len()
-            l.push_message("user", "[{\"type\":\"text\",\"text\":${std.json.encode(text)}}]")
+            l.turn = Turn { at: l.messages.len(), cut: l.cut, used: l.used, before: .None, note: 0 }
+            l.push_message(user_message(l.format, text))
             l.shown.push(.User { text: text.clone() })
             l.phase = .Model
         }
-        .Reply { content, stop } => {
-            l.push_message("assistant", content)
-            for s in shown_of(content) { l.shown.push(s.clone()) }
+        .Reply { content, stop, used } => {
+            l.cut = l.messages.len()
+            l.used = used
+            l.push_message(reply_message(l.format, content))
+            for s in shown_of(l.format, content) { l.shown.push(s.clone()) }
             if stop == "max_tokens" { l.shown.push(.Stopped { reason: "The reply hit its length limit." }) }
             l.calls = []
             l.phase = .Idle
         }
         .Stopped { reason, refused } => {
-            if refused { l.messages = l.messages[0..l.turn].clone() }
+            if refused {
+                if l.turn.before is .Some(m) {
+                    l.messages = m.clone()
+                    let shown = l.shown[0..l.turn.note].to_vec()
+                    for s in l.shown[l.turn.note..] { if s != .Shortened { shown.push(s.clone()) } }
+                    l.shown = shown
+                } else { l.messages = l.messages[0..l.turn.at].clone() }
+                l.cut = l.turn.cut
+                l.used = l.turn.used
+            }
             l.shown.push(.Stopped { reason: reason.clone() })
             l.phase = .Idle
         }
+        .Shortened { block } => {
+            // Without a summary the chat is still whole. Ask again a while later.
+            if block is .Some(b) { l.shorten(b) } else { l.limit = l.used + l.shorten_at / 3 }
+        }
     }
+}
+
+/// Puts a summary in place of the messages it covers.
+priv fn Leech.shorten(mut l: Leech, block: str) {
+    let messages = summary_message(l.format, block)
+    if l.turn.before is .None {
+        if l.turn.at < l.cut {
+            l.turn.before = .Some(l.messages[0..l.turn.at].clone())
+            l.turn.note = l.shown.len()
+        }
+        else { l.turn = Turn { at: l.turn.at - l.cut + messages.len(), cut: 0, used: 0, before: .None, note: 0 } }
+    }
+    messages.push(l.messages[l.cut..])
+    l.messages = messages
+    l.cut = 0
+    l.used = 0
+    l.limit = l.shorten_at
+    l.shown.push(.Shortened)
 }
 
 priv fn Leech.answered(mut l: Leech, call: u64, answer: Answer) {
@@ -279,26 +395,19 @@ priv fn Leech.answered(mut l: Leech, call: u64, answer: Answer) {
     }
 }
 
-/// Every result goes back in one message, in the order the model asked.
 priv fn Leech.push_results(mut l: Leech) {
-    let content = "["
-    for i in 0..l.calls.len() {
-        if i > 0 { content.push(",") }
-        let c = l.calls[i]
-        let .Some(answer) = c.answer else { continue }
-        content.push("{\"type\":\"tool_result\",\"tool_use_id\":${std.json.encode(c.ask.tool_use_id)},\"content\":${std.json.encode(answer.text)}")
-        if answer.is_error { content.push(",\"is_error\":true") }
-        content.push("}")
-    }
-    content.push("]")
-    l.push_message("user", content)
+    l.push_message(results_message(l.format, l.calls))
     l.calls = []
     l.phase = .Model
 }
 
-priv fn Leech.push_message(mut l: Leech, role: str, content: str) {
+priv fn Leech.push_message(mut l: Leech, message: str) {
     if !l.messages.is_empty() { l.messages.push(",") }
-    l.messages.push("{\"role\":\"$role\",\"content\":")
-    l.messages.push(content)
-    l.messages.push("}")
+    l.messages.push(message)
+}
+
+priv fn text_of(shown: Vec<Shown>) -> Option<str> {
+    let out = ""
+    for s in shown { if s is .Text { text } { out.push(text) } }
+    if out.is_empty() { .None } else { .Some(out) }
 }
