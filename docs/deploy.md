@@ -7,6 +7,9 @@ the host never sees them, except those on a free model.
 ./build.sh
 ```
 
+If you know the address the site will have, build with it: `SITE=https://leech.example.com ./build.sh`. Links you share then
+show a picture, and search engines know which address is the real one. Without it, those tags are left out.
+
 This makes `dist/site`. Publish only that folder: the rest of `dist` is programs for your own computer.
 
 | Address | What is there |
