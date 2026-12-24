@@ -3,5 +3,5 @@ Package {
     name: "leech"
     version: "0.1.0"
     caps: []
-    deps: [Dep { name: "clot", source: .Git { url: "https://github.com/phucledien/clot", tag: "v0.1.0", path: "core" } }]
+    deps: [Dep { name: "clot", source: .Git { url: "https://github.com/consolelabs/clot", tag: "v0.1.0", path: "core" } }]
 }

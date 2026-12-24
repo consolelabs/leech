@@ -187,14 +187,14 @@ def main():
     # A file is read and changed, each after a yes. The change is shown as before and after.
     with open(WORK + '/real.txt', 'w') as f: f.write('one\ntwo\n')
     script[:] = [uses('read_file', path='real.txt'), uses('edit_file', path='real.txt', old_text='two', new_text='2 ✓'), says('Changed it.')]
-    t.type('change it\r').shows('read_file').shows('Run this?').type('y').shows('+ 2 ✓').shows('Run this?')
+    t.type('change it\r').shows('read_file').shows('Read this?').type('y').shows('+ 2 ✓').shows('Change this?')
     assert '- two' in t.text() and '✎ real.txt' in t.text()
     assert open(WORK + '/real.txt').read() == 'one\ntwo\n', 'nothing changes unasked'
     t.type('y').shows('Changed it.').idle()
     assert open(WORK + '/real.txt').read() == 'one\n2 ✓\n' and seen[-2]['json']['messages'][-1]['content'] == 'one\ntwo\n'
     os.chmod(WORK + '/real.txt', 0o444)
     script[:] = [uses('edit_file', path='real.txt', old_text='one', new_text='1'), says('It is read-only.')]
-    t.type('once more\r').shows('+ 1').shows('Run this?').type('y').shows('It is read-only.').idle()
+    t.type('once more\r').shows('+ 1').shows('Change this?').type('y').shows('It is read-only.').idle()
     assert "couldn't be written" in t.text() and 'ermission denied' not in t.text()
     os.remove(WORK + '/real.txt')
 

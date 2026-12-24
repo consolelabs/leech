@@ -359,7 +359,7 @@ priv fn Chat.on_key(mut c: Chat, mut a: App, key: Key) -> Next needs { std.sys.F
     .Stay
 }
 
-/// Run, Always, Don't run.
+/// Yes, always, no.
 priv fn Chat.decide(mut c: Chat, mut a: App, key: Key) needs { std.sys.Fs } fails { std.sys.IoError, clot.Error, clot.file.Unusable, leech.Error } {
     let .Some(o) = c.open_call() else { return }
     let choice: Option<u64> = .None
@@ -620,6 +620,14 @@ priv fn call_lines(name: str, input: str, width: u64) -> Vec<str> {
     block("  ⚙ ", "    ", "$tool $input", "", width)
 }
 
+/// What to ask about the call that waits, and what saying yes does. The page asks the same.
+priv fn question(c: Chat) -> (str, str) {
+    let .Some(o) = c.open_call() else { return ("Run this?", "Run") }
+    if o.ask.tool == "edit_file" { return ("Change this?", "Change it") }
+    if o.ask.tool == "read_file" { return ("Read this?", "Read it") }
+    ("Run this?", "Run")
+}
+
 /// Results are for the model. A person sees how they begin.
 priv fn answer_lines(answer: leech.Answer, width: u64) -> Vec<str> {
     let all = block("    ", "    ", answer.text.trim_end(), if answer.is_error { RED } else { DIM }, width)
@@ -655,6 +663,8 @@ priv fn Chat.finished(mut c: Chat, width: u64) -> Vec<str> {
     out
 }
 
+/// The name, as it starts.
+priv const NAME: [str; 3] = ["█   █▀▀ █▀▀ █▀▀ █ █", "█   █▀▀ █▀▀ █   █▀█", "▀▀▀ ▀▀▀ ▀▀▀ ▀▀▀ ▀ ▀"]
 priv const SPIN: [str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
 
 priv fn join(parts: [Vec<Cell>]) -> Vec<Cell> {
@@ -681,30 +691,31 @@ priv fn Chat.live(c: Chat, a: App) -> (Vec<str>, u64, u64) needs { std.sys.Fs, s
         out.push("")
     }
     if !c.problem.is_empty() { for l in block("  ", "  ", c.problem, RED, width) { out.push(l.clone()) }; out.push("") }
-    let bar = Cell { text: "┃ ", width: 2, look: if a.always { YELLOW } else { RED } }
+    let bar = Cell { text: "┃ ", width: 2, look: if a.always { YELLOW } else { BLOOD } }
     let row: u64 = 0
     let col: u64 = 0
     let status: Vec<Cell> = []
     let model = join([cells(if c.leech.is_set_up() { c.leech.model() } else if a.choice.model.is_empty() { "no model" } else { a.choice.model.clone() }, ""), cells(p.name, DIM), cells(tilde(a.folder), DIM)])
     if c.waits_for_yes() && c.picker is .None {
-        out.push(paint(join([cells("△ Run this?", YELLOW)])))
+        let (asks, does) = question(c)
+        out.push(paint(join([cells("△ $asks", YELLOW)])))
         out.push("")
         let line: Vec<Cell> = [Cell { text: " ", width: 1, look: "" }]
-        let names = ["Run it", "Always", "Don't run"]
+        let names = [does, "Always", "Don't"]
         for i in 0..3 {
-            for x in cells(" ${names[i]} ", if c.button == i { "7" } else { DIM }) { line.push(x.clone()) }
+            for x in cells(" ${names[i]} ", if c.button == i { CHOSEN } else { DIM }) { line.push(x.clone()) }
             line.push(Cell { text: " ", width: 1, look: "" })
         }
         row = out.len()
         out.push(paint(line))
         out.push("")
-        status = join([cells("⇆ select", DIM), cells("enter confirm", DIM), cells("esc don't run", DIM), cells("always lasts until you close leech", DIM)])
+        status = join([cells("⇆ select", DIM), cells("y yes", DIM), cells("n no", DIM), cells("always lasts until you close leech", DIM)])
     } else {
         if c.picker is .Some(k) {
             let found = k.found(c.draft.text)
             let from = if k.at >= 8 { k.at - 7 } else { 0 }
             for i in from..std.num.min(found.len(), from + 8) {
-                let text = cut(cells(" ${found[i].label} ", if i == k.at { "7" } else { "" }), width - 2)
+                let text = cut(cells(" ${found[i].label} ", if i == k.at { CHOSEN } else { "" }), width - 2)
                 out.push("  ${paint(text)}")
             }
             if found.is_empty() { out.push(paint(cells(if k.chats { "  No chats here yet" } else { "  Enter uses that name as it is" }, DIM))) }
@@ -887,9 +898,14 @@ pub fn main() -> u8 needs { std.sys.Env } fails { std.sys.IoError, std.os.Errno,
         let saved = leech.hand.sh("stty -g </dev/tty", [])?.trim()
         let _ = leech.hand.sh("stty -echo -icanon -isig -iexten -ixon -icrnl min 0 time 1 </dev/tty", [])?
         a.measure()?
-        let top = cells("  leech", "1;$RED")
-        for x in cells("  $folder", DIM) { top.push(x.clone()) }
-        let title = paint(cut(top, a.width))
+        let title = ""
+        let beside = ["  $folder", "  type /help for commands", "  y and n answer questions"]
+        for i in 0..3 {
+            let line = cells("  ${NAME[i]}", BLOOD)
+            for x in cells(beside[i], DIM) { line.push(x.clone()) }
+            if i > 0 { title.push("\n") }
+            title.push(paint(cut(line, a.width)))
+        }
         std.sys.Stdio.write_out(std.bytes.of_str("\u{1b}[?2004h\n${if a.color { title } else { bare(title) }}\n"))?
         defer restore(saved)
         let busy = try { talk(mut a, id)?; false } catch { clot.file.Unusable.Busy => true, _ => ? }

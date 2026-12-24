@@ -2,7 +2,7 @@ Lock {
   deps: [
     LockedDep {
       name: "clot"
-      url: "https://github.com/phucledien/clot"
+      url: "https://github.com/consolelabs/clot"
       version: "0.1.0"
       ref: "refs/tags/v0.1.0"
       commit: "cd88c80cc396b1d797686c8005b35f760d01318d"
@@ -11,7 +11,7 @@ Lock {
     }
     LockedDep {
       name: "clot.file"
-      url: "https://github.com/phucledien/clot"
+      url: "https://github.com/consolelabs/clot"
       version: "0.1.0"
       ref: "refs/tags/v0.1.0"
       commit: "cd88c80cc396b1d797686c8005b35f760d01318d"

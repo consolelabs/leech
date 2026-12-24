@@ -118,7 +118,7 @@ async function throughHand({ url, headers }, body) {
 // ---- the chat
 
 const chat = sessionStorage.chat ??= crypto.randomUUID()
-let leech, state, partial = '', problem = '', again = false, resume = () => {}
+let leech, state, partial = '', problem = '', note = '', again = false, resume = () => {}
 const wake = () => { again = true; resume() }
 // Calls to send because Run was just clicked, calls being watched, calls their hand turned out to
 // know nothing about, and what went wrong with the rest.
@@ -214,10 +214,27 @@ function el(kind, name, words) {
   if (words !== undefined) e.textContent = words
   return e
 }
-function button(words, act) {
-  const b = el('button', '', words)
-  b.onclick = async () => { b.disabled = true; try { await act() } catch (e) { problem = e.message } render(); wake() }
+function button(words, act, name = 'btn no') {
+  const b = el('button', name, words)
+  b.onclick = async () => { b.disabled = true; try { await act() } catch (e) { problem = e.message } b.disabled = false; render(); wake() }
   return b
+}
+
+// The parts of Markdown that models use most. Anything else is shown as it was written, links included.
+function markdown(words) {
+  const box = el('div', 'text'), marks = (to, line) => { for (const part of line.split(/(\*\*[^*]+\*\*|`[^`]+`)/)) { if (/^\*\*[^*]+\*\*$/.test(part)) to.append(el('b', '', part.slice(2, -2))); else if (/^`[^`]+`$/.test(part)) to.append(el('code', '', part.slice(1, -1))); else to.append(part) } return to }
+  let code, para
+  for (const line of words.trim().split('\n')) {
+    const [, title] = line.match(/^#{1,6} (.+)/) ?? [], [, indent, item] = line.match(/^(\s*)[-*] (.+)/) ?? []
+    if (/^\s*```/.test(line)) { if (code) code = null; else box.append(code = el('pre')); para = null }
+    else if (code) code.append((code.firstChild ? '\n' : '') + line)
+    else if (!line.trim()) para = null
+    else if (title) { box.append(marks(el('h3'), title)); para = null }
+    else if (item) { const li = marks(el('div', 'li'), item); li.style.marginLeft = indent.length + 'ch'; box.append(li); para = null }
+    else if (para) marks(para, '\n' + line)
+    else box.append(para = marks(el('p'), line))
+  }
+  return box
 }
 
 // An edit reads best as before and after. One with anything else in it, or with characters that wouldn't
@@ -226,53 +243,60 @@ function drawEdit(args) {
   const { path, old_text, new_text } = args, texts = [path, old_text, new_text]
   if (Object.keys(args).length !== 3 || !texts.every(t => typeof t === 'string') || /[\n\t]/.test(path) || /[\0-\x08\x0b-\x1f\x7f-\x9f]/.test(texts.join(''))) return
   const box = el('div'), side = (mark, name, text) => el('pre', name, text.split('\n').map(l => mark + l.replaceAll('\t', '⇥ ')).join('\n'))
-  box.append(el('pre', '', old_text ? path : path + ' (new file)'))
+  box.append(el('pre', 'path', old_text ? path : path + ' (new file)'))
   if (old_text) box.append(side('- ', 'before', old_text))
   if (new_text) box.append(side('+ ', 'after', new_text))
   return box
 }
 
 function drawTool({ call, name, input, place, answer }) {
-  const box = el('div', 'tool'), open = state.calls.find(c => c.call === call)
+  const open = state.calls.find(c => c.call === call), here = place === 'Here'
+  const asks = !answer && open && !here && (open.need === 'Approval' || unsure.has(call))
+  const box = el('div', asks ? 'tool wait' : 'tool'), title = el('header'), what = el('span')
   let args = {}
   try { args = JSON.parse(input) } catch {}
-  const entries = Object.entries(args)
-  const here = place === 'Here', short = here ? name : name.startsWith(place + '_') ? name.slice(place.length + 1) : name
-  box.append(el('div', '', here ? name : short + ' on ' + place))
+  const entries = Object.entries(args), short = here ? name : name.startsWith(place + '_') ? name.slice(place.length + 1) : name
+  what.append(el('b', '', short), here ? ' in this tab' : ' on ' + place)
+  title.append(what, el('em', '', asks ? 'waiting for you' : answer ? answer.is_error ? "didn't work" : 'done' : ''))
   // One text field reads best as it is. Anything else is shown whole, so nothing is approved unseen.
-  box.append((!here && short === 'edit_file' && drawEdit(args)) || el('pre', '', entries.length === 1 && typeof entries[0][1] === 'string' ? entries[0][1] : JSON.stringify(args, null, 2)))
-  if (answer) { box.append(el('pre', answer.is_error ? 'error' : '', answer.text)); return box }
+  box.append(title, (!here && short === 'edit_file' && drawEdit(args)) || el('pre', short === 'shell' ? 'sh' : '', entries.length === 1 && typeof entries[0][1] === 'string' ? entries[0][1] : JSON.stringify(args, null, 2)))
+  if (answer) { box.append(el('pre', answer.is_error ? 'out error' : 'out', answer.text)); return box }
   if (!open || here) return box
+  const acts = el('div', 'acts')
+  box.append(acts)
   const giveUp = () => button('Give up on it', () => finish(call, 'The connection to ' + place + ' was lost. This may have run, fully or in part.', true))
-  if (open.need === 'Approval' || unsure.has(call)) {
-    if (unsure.has(call)) box.append(el('div', 'error', 'You approved this before, but ' + place + ' has no record of it. If it ran somewhere else, it would run twice.'))
-    if (!hands.has(place)) box.append(el('div', 'error', place + " isn't connected."))
-    const yes = button(unsure.has(call) ? 'Run it anyway' : 'Run', async () => {
+  if (asks) {
+    const [ask, does] = { edit_file: ['Change this?', 'Change it'], read_file: ['Read this?', 'Read it'] }[short] ?? ['Run this?', 'Run']
+    acts.append(el('div', 'q', '△ ' + ask))
+    if (unsure.has(call)) acts.append(el('div', 'error', 'You approved this before, but ' + place + ' has no record of it. If it ran somewhere else, it would run twice.'))
+    if (!hands.has(place)) acts.append(el('div', 'error', place + " isn't connected."))
+    const yes = button(unsure.has(call) ? 'Run it anyway' : does, async () => {
       if (open.need !== 'Result') await commit(OP.approve, '', call)
       toSend.add(call)
       unsure.delete(call)
-    })
+    }, 'btn yes')
     yes.disabled = !hands.has(place)
-    box.append(yes, ' ', button("Don't run", () => finish(call, 'The user chose not to run this.', true)))
+    acts.append(yes, button("Don't", () => finish(call, 'The user chose not to run this.', true), 'btn no'))
   } else if (trouble.has(call)) {
-    box.append(el('div', 'error', trouble.get(call)), button('Try again', () => trouble.delete(call)), ' ', giveUp())
+    acts.append(el('div', 'error', trouble.get(call)), button('Try again', () => trouble.delete(call), 'btn'), giveUp())
   } else {
-    box.append(el('div', 'thinking', 'Running'), button('Stop', () => hand(place, '/calls/' + chat + '-' + call + '/stop', 'POST')))
+    acts.append(el('div', 'soft cur', 'Running '), button('Stop', () => hand(place, '/calls/' + chat + '-' + call + '/stop', 'POST')))
   }
   return box
 }
 
 function drawHands() {
   const inChat = new Set(state.tools.map(t => t.place))
-  const words = [...hands.values()].map(h => h.name + ' ' + h.folder + (state.set_up && !inChat.has(h.name) ? ' (new chats only)' : ''))
-  $('hands').replaceChildren(...words.map(w => el('div', '', w)), ...unreachable.map(w => el('div', 'error', w)))
-  if (!words.length && !unreachable.length) $('hands').textContent = 'No hand connected'
+  const rows = [...hands.values()].map(h => { const row = el('div', 'hand'); row.append(el('b', '', h.name), ' ' + h.folder + (state.set_up && !inChat.has(h.name) ? ' (new chats only)' : '')); return row })
+  if (!rows.length && !unreachable.length) rows.push(el('div', 'none', 'No hand connected'))
+  $('hands').replaceChildren(...rows, ...unreachable.map(w => el('div', 'error', w)))
+  $('menu').textContent = unreachable.length ? 'Menu (!)' : 'Menu'
 }
 
 const draw = {
   User: s => el('div', 'user', s.text),
-  Text: s => el('div', 'text', s.text),
-  Thinking: s => el('div', 'thinking', s.text),
+  Text: s => markdown(s.text),
+  Thinking: s => { const box = el('details', 'thinking'); box.append(el('summary', '', 'Thought about it'), s.text); return box },
   Tool: drawTool,
   Stopped: s => el('div', 'stopped', s.reason),
   Shortened: () => el('div', 'stopped', 'This chat got long, so the model now works from a summary of the older messages.'),
@@ -281,6 +305,7 @@ const draw = {
 function drawModel() {
   const p = provider(), needsKey = !hasKey(p)
   $('who').hidden = state.set_up
+  $('with').hidden = !state.set_up
   $('about').hidden = state.set_up || p !== free
   $('about').textContent = 'Free, up to a daily limit. What you send goes through this site to ' + ($('model').value.startsWith('gpt-6') ? 'OpenAI.' : 'Cloudflare.')
   $('with').textContent = state.set_up ? p.name + ' ' + state.model : ''
@@ -305,11 +330,25 @@ async function suggest() {
   if (!more.includes($('model').value)) $('model').value = more[0]
 }
 
+// What was drawn for each entry, and from what. One that hasn't changed keeps its element, so what someone
+// has selected, scrolled or unfolded in it stays.
+const drawn = []
+function drawEntry(s, i) {
+  const [kind, body] = typeof s === 'string' ? [s] : Object.entries(s)[0], { call } = body ?? {}
+  const from = JSON.stringify([s, kind === 'Tool' && [state.calls.find(c => c.call === call)?.need, unsure.has(call), trouble.get(call), hands.has(body.place)]])
+  if (drawn[i]?.from !== from) drawn[i] = { from, box: draw[kind](body) }
+  return drawn[i].box
+}
+
 function render() {
-  const low = innerHeight + scrollY > document.body.scrollHeight - 80
-  $('log').replaceChildren(...state.shown.map(s => { const [kind, body] = typeof s === 'string' ? [s] : Object.entries(s)[0]; return draw[kind](body) }))
-  if (partial) $('log').append(el('div', 'text', partial))
-  if (problem) { $('log').append(el('div', 'error', problem)); if (state.phase !== 'Idle') $('log').append(button('Try again', () => { problem = '' })) }
+  const view = $('scroll'), low = view.clientHeight + view.scrollTop > view.scrollHeight - 80
+  const boxes = state.shown.map(drawEntry)
+  if (partial) { const now = markdown(partial); (now.lastElementChild ?? now).classList.add('cur'); boxes.push(now) }
+  if (problem) { boxes.push(el('div', 'error', problem)); if (state.phase !== 'Idle') { const again = el('div'); again.append(button('Try again', () => { problem = '' }, 'btn')); boxes.push(again) } }
+  if (note) boxes.push(el('div', 'stopped', note))
+  boxes.forEach((b, i) => { if ($('log').children[i] !== b) $('log').insertBefore(b, $('log').children[i] ?? null) })
+  while ($('log').children.length > boxes.length) $('log').lastElementChild.remove()
+  $('empty').hidden = boxes.length > 0
   drawHands()
   drawModel()
   const p = provider()
@@ -317,7 +356,8 @@ function render() {
   const old = state.set_up && !state.tools.length && tabTools.length > 0
   $('say').querySelector('button').disabled = state.phase !== 'Idle' || old
   status(old ? 'This chat was made by an older leech. You can read it, but start a new one to go on.' : problem ? '' : state.phase === 'Model' ? !hasKey(p) ? 'Waiting for an API key' : !ready(p) ? relayHelp(p) : state.shortening ? 'Shortening the chat' : 'Working' : !ready(p) && hasKey(p) ? relayHelp(p) : '')
-  if (low) scrollTo(0, document.body.scrollHeight)
+  $('line').textContent = (state.calls.some(c => c.need === 'Approval') ? 'y to say yes, n to say no' : '/help') + '  ·  ' + ([...hands.keys()].join(', ') || 'no hand connected')
+  if (low) view.scrollTop = view.scrollHeight
 }
 
 const relayHelp = p => p.name + " can't be reached from a browser. Start a hand with --relay on this computer, and add it here."
@@ -325,7 +365,6 @@ const relayHelp = p => p.name + " can't be reached from a browser. Start a hand 
 function go(id) { sessionStorage.chat = id; location.reload() }
 
 $('fresh').onclick = () => go(crypto.randomUUID())
-$('chats').onchange = e => go(e.target.value)
 $('key').onsubmit = e => { e.preventDefault(); const key = $('secret').value.trim(); if (key) { sessionStorage['key:' + provider().id] = key; $('secret').value = ''; problem = ''; render(); wake() } }
 $('plan').onclick = () => chatgpt.signIn().catch(e => { problem = e.message; render() })
 $('forget').onclick = () => { forget(provider()); render() }
@@ -340,9 +379,32 @@ $('add').onsubmit = e => {
   reconnect()
 }
 $('link').oninput = () => $('link').setCustomValidity('')
-$('text').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('say').requestSubmit() } }
+$('text').onkeydown = e => { if (answered(e)) e.preventDefault(); else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('say').requestSubmit() } }
+
+// In the command line look, y, n, the arrows and Enter answer the first question, but only once it's on screen.
+function answered(e) {
+  const question = document.body.dataset.look === 'cli' && !$('text').value && $('log').querySelector('.wait')
+  if (!question || !/^([yn]|Enter|Arrow(Left|Right))$/i.test(e.key) || e.repeat || e.isComposing || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return false
+  const at = question.getBoundingClientRect(), view = $('scroll').getBoundingClientRect()
+  if (at.bottom > view.bottom + 1 || (at.top < view.top - 1 && at.height < view.height)) question.scrollIntoView({ block: at.height < view.height ? 'nearest' : 'end' })
+  else if (e.key.startsWith('Arrow')) question.classList.toggle('no-first')
+  else question.querySelector(/n$/i.test(e.key) || (e.key === 'Enter' && question.classList.contains('no-first')) ? '.no' : '.yes').click()
+  return true
+}
+
+const commands = {
+  '/help': () => { note = '/new starts a chat\n/chats opens an older one\n/hands shows the computers it can use\n/model picks the model of a new chat\n/chat switches to the chat look\ny and n answer a question, and so do the arrows and Enter' },
+  '/new': () => go(crypto.randomUUID()),
+  '/chats': () => leechLook.menu(true),
+  '/hands': () => { leechLook.menu(true); $('add').hidden = false; $('link').focus() },
+  '/model': () => { if (state.set_up) note = 'A chat keeps its model. Start one with /new to pick another.'; else $('model').focus() },
+  '/chat': () => leechLook.show('chat'),
+}
 $('say').onsubmit = async e => {
   e.preventDefault()
+  note = ''
+  const command = document.body.dataset.look === 'cli' && Object.hasOwn(commands, $('text').value.trim()) && commands[$('text').value.trim()]
+  if (command) { $('text').value = ''; command(); render(); $('scroll').scrollTop = $('scroll').scrollHeight; return }
   const words = $('text').value.trim(), model = $('model').value.trim()
   if (words && state && !state.set_up && !model) { $('model').focus(); return }
   if (!words || !state || $('say').querySelector('button').disabled) return
@@ -353,6 +415,9 @@ $('say').onsubmit = async e => {
       await write('chats', s => s.put({ title: words.slice(0, 60), at: Date.now() }, chat))
       const all = [...offer(tabTools, 'Here'), ...[...hands.values()].flatMap(h => offer(h.tools, h.name))]
       await commit(OP.setUp, JSON.stringify({ provider: provider().id, model, tools: all }))
+      const mine = list.find(c => c.id === chat)
+      mine.title = words.slice(0, 60)
+      drawChats()
       localStorage.used = JSON.stringify({ provider: state.provider, model: state.model })
     }
     await commit(OP.say, words)
@@ -369,10 +434,19 @@ status('')
 const [ids, infos] = await Promise.all([read('chats', s => s.getAllKeys()), read('chats', s => s.getAll())])
 const list = ids.map((id, i) => ({ id, ...infos[i] })).sort((a, b) => b.at - a.at)
 if (!ids.includes(chat)) list.unshift({ id: chat, title: 'New chat' })
-for (const c of list) $('chats').append(new Option(c.title, c.id, false, c.id === chat))
+function drawChats() {
+  $('chats').replaceChildren(...list.map(c => {
+    const li = el('li'), b = el('button', '', c.title)
+    if (c.id === chat) b.ariaCurrent = 'true'
+    b.onclick = () => go(c.id)
+    li.append(b)
+    return li
+  }))
+}
+drawChats()
 
 try { leech = await reopen(chat) } catch (e) {
-  status("This chat can't be opened by this version of leech. Start a new one, or pick another above.")
+  status("This chat can't be opened by this version of leech. Start a new one, or pick another.")
   throw e
 }
 state = leech.state()
@@ -393,4 +467,6 @@ async function reconnect() {
 await connect()
 onhashchange = () => { if (location.hash) reconnect() }
 render()
+$('scroll').scrollTop = $('scroll').scrollHeight
+if (matchMedia('(hover: hover)').matches) $('text').focus()
 run()

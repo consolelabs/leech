@@ -7,7 +7,9 @@ blood pkg fetch
 blood build leech.web.chat_open --target wasm32-unknown-unknown --emit cdylib --release -o dist/leech.wasm
 blood build leech.hand.main --release -o dist/leech-hand
 blood build leech.cli.main --release -o dist/leech
-cp page/index.html page/app.js page/chat.js page/chatgpt.js page/tools.js dist/
-# The page alone, for a web host: docs/deploy.md
+# The app, for a hand to serve
+cp -R page/app.html page/*.js page/style.css page/leech.svg page/fonts dist/
+# The whole site, for a web host: docs/deploy.md
+rm -rf dist/site
 mkdir -p dist/site
-cp page/* dist/leech.wasm dist/site/
+cp -R page/* dist/leech.wasm dist/site/

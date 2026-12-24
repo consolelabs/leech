@@ -28,20 +28,31 @@ struct Hello { name: str, folder: str, tools: Vec<Tool>, relay: bool }
 @derive(std.Json)
 struct Run { tool: str, @std.Json(raw: true) input: str }
 
-priv const INDEX: u32 = 0
-priv const SCRIPT: u32 = 1
-priv const WASM: u32 = 2
 priv const HELLO: u32 = 3
 priv const START_CALL: u32 = 4
 priv const LOOK_CALL: u32 = 5
 priv const STOP_CALL: u32 = 6
-priv const TAB_TOOLS: u32 = 7
-priv const CHAT: u32 = 8
-priv const CHATGPT: u32 = 9
 priv const SIGNED_IN: u32 = 10
 priv const START_ASK: u32 = 11
 priv const HEAR_ASK: u32 = 12
 priv const STOP_ASK: u32 = 13
+priv const FILES: u32 = 100
+
+/// What the app is made of, and what kind each is.
+priv const PAGE: [(str, str, str); 12] = [
+    ("/", "app.html", "text/html; charset=utf-8"),
+    ("/style.css", "style.css", "text/css; charset=utf-8"),
+    ("/look.js", "look.js", "text/javascript; charset=utf-8"),
+    ("/app.js", "app.js", "text/javascript; charset=utf-8"),
+    ("/chat.js", "chat.js", "text/javascript; charset=utf-8"),
+    ("/chatgpt.js", "chatgpt.js", "text/javascript; charset=utf-8"),
+    ("/tools.js", "tools.js", "text/javascript; charset=utf-8"),
+    ("/leech.wasm", "leech.wasm", "application/wasm"),
+    ("/leech.svg", "leech.svg", "image/svg+xml"),
+    ("/fonts/anton.woff2", "fonts/anton.woff2", "font/woff2"),
+    ("/fonts/plex-mono-400.woff2", "fonts/plex-mono-400.woff2", "font/woff2"),
+    ("/fonts/plex-mono-700.woff2", "fonts/plex-mono-700.woff2", "font/woff2"),
+]
 
 /// The page holds an API key and can approve commands, so nothing else may load into it, frame it or
 /// receive data from it. Other hands are on this computer too, or tunnelled to it.
@@ -59,18 +70,13 @@ pub fn policy() -> str {
             if origin.starts_with("https:") && !to.contains(origin) { to.push(" $origin") }
         }
     }
-    "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src $to; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; connect-src $to; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 }
 
 pub layer Hand: http.App needs { Setup, std.sys.Fs, std.sys.Process } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
-        b.add(.Get, "/", INDEX)?
-        b.add(.Get, "/app.js", SCRIPT)?
-        b.add(.Get, "/chat.js", CHAT)?
-        b.add(.Get, "/chatgpt.js", CHATGPT)?
+        for i in 0..PAGE.len() { b.add(.Get, PAGE[i].0, FILES + i.to_u32())? }
         b.add(.Get, "/auth/callback", SIGNED_IN)?
-        b.add(.Get, "/tools.js", TAB_TOOLS)?
-        b.add(.Get, "/leech.wasm", WASM)?
         b.add(.Get, "/hello", HELLO)?
         b.add(.Post, "/calls/{id}", START_CALL)?
         b.add(.Get, "/calls/{id}", LOOK_CALL)?
@@ -119,14 +125,9 @@ priv fn page(dir: str, name: str, kind: str) -> http.Response needs { std.sys.Fs
 
 priv fn answer(req: http.Request, c: Config) -> http.Response needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     let route = req.route_id
-    if route == INDEX { return page(c.page, "index.html", "text/html; charset=utf-8")? }
-    if route == SCRIPT { return page(c.page, "app.js", "text/javascript; charset=utf-8")? }
-    if route == CHAT { return page(c.page, "chat.js", "text/javascript; charset=utf-8")? }
-    if route == CHATGPT { return page(c.page, "chatgpt.js", "text/javascript; charset=utf-8")? }
+    if route >= FILES { let (_, name, kind) = PAGE[(route - FILES).to_u64()]; return page(c.page, name, kind)? }
     // ChatGPT sends people back here. The page finishes signing in, so the tokens never come through here.
     if route == SIGNED_IN { return http.Response.empty(302).with_header("Location", "/?${std.text.from_utf8_lossy(req.query())}").with_header("Referrer-Policy", "no-referrer") }
-    if route == TAB_TOOLS { return page(c.page, "tools.js", "text/javascript; charset=utf-8")? }
-    if route == WASM { return page(c.page, "leech.wasm", "application/wasm")? }
 
     let given = req.bearer() ?? ""
     if !std.crypto.ct_eq(std.bytes.of_str(given), std.bytes.of_str(c.token)) { return http.Response.status(401) }

@@ -66,7 +66,7 @@ try {
   await refused(404, await ask(words('hi')))
   await refused(404, await chat(says('hi')))
   await launch('MAP nowhere.test 127.0.0.1')
-  use(await openTab(site))
+  use(await openTab(site + '/app'))
   await until('the page is up', () => page('document.querySelector("#provider")?.value === "claude"').catch(() => false))
   assert.ok(!(await page('document.querySelector("#provider").innerText')).includes('Free'))
 
@@ -74,9 +74,12 @@ try {
   hand = spawn(join(here, '../dist/leech-hand'), ['--port', handPort, folder, join(here, '../dist')], { stdio: 'ignore' })
   const byHand = await until('the hand is up', () => fetch('http://127.0.0.1:' + handPort + '/').catch(() => null)), policy = byHand.headers.get('content-security-policy')
   assert.ok(policy.includes('https://api.openai.com'))
-  for (const path of ['/', '/app.js', '/leech.wasm']) assert.equal((await fetch(site + path)).headers.get('content-security-policy'), policy, path)
+  for (const path of ['/', '/app', '/docs', '/app.js', '/leech.wasm']) assert.equal((await fetch(site + path)).headers.get('content-security-policy'), policy, path)
   assert.equal(JSON.parse(readFileSync(join(here, '../page/vercel.json'))).headers[0].headers[0].value, policy)
   assert.equal((await fetch(site + '/leech.wasm')).headers.get('content-type'), 'application/wasm')
+  // Everything these pages link to on their own site is there.
+  for (const at of ['/', '/docs', '/app']) for (const [, to] of (await (await fetch(site + at)).text()).matchAll(/(?:href|src)="(?!https:|#)([^"]+)"/g)) assert.equal((await fetch(new URL(to, site + at))).status, 200, at + ' links to ' + to)
+  for (const [, to] of (await (await fetch(site + '/style.css')).text()).matchAll(/url\((fonts[^)]+)\)/g)) for (const from of [site, 'http://127.0.0.1:' + handPort]) assert.equal((await fetch(from + '/' + to)).status, 200, from + to)
   for (const secret of ['leech-hand', 'leech', '_headers']) assert.equal((await fetch(site + '/' + secret)).status, 404, secret)
 
   // As it's deployed, a free model is the first choice, and needs nothing from whoever visits.

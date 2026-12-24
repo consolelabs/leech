@@ -9,6 +9,14 @@ the host never sees them, except those on a free model.
 
 This makes `dist/site`. Publish only that folder: the rest of `dist` is programs for your own computer.
 
+| Address | What is there |
+| --- | --- |
+| `/` | The landing page |
+| `/app` | The app |
+| `/docs` | The docs |
+
+Chats belong to the address they were made at. If you move the site to another domain, they stay behind at the old one.
+
 | Host | Page | Free models |
 | --- | --- | --- |
 | [Cloudflare](#cloudflare) | Yes | Yes |
@@ -16,9 +24,8 @@ This makes `dist/site`. Publish only that folder: the rest of `dist` is programs
 | [Netlify](#netlify) | Yes | From a Cloudflare one |
 | [Any other](#any-other-host) | Yes, over HTTPS | From a Cloudflare one |
 
-None of these has been deployed for real yet. The Cloudflare setup ran on Cloudflare's own local server, with the real
-models once. Its tests use the same server and
-stand-ins for the models (`node test/free.mjs`).
+Only the Cloudflare setup has been deployed for real. Its tests use Cloudflare's own local server and stand-ins for the
+models (`node test/free.mjs`).
 
 ## Cloudflare
 
@@ -30,6 +37,13 @@ npx wrangler@4 deploy
 ```
 
 It asks you to sign in, then prints the address. Visitors can chat right away on a free model, or bring their own key.
+
+For a domain of your own that's in the same Cloudflare account, add `--domain`. Cloudflare makes the
+DNS record and the certificate:
+
+```sh
+npx wrangler@4 deploy --domain leech.example.com
+```
 
 ### The free models
 
@@ -125,8 +139,9 @@ npx netlify-cli deploy --dir dist/site --prod --no-build
 
 ## Any other host
 
-Copy `dist/site` there, and check three things:
+Copy `dist/site` there, and check four things:
 
+- `/app` opens `app.html`, and `/docs` opens `docs.html`.
 - It uses **HTTPS**. Browsers turn off parts the page needs without it.
 - `leech.wasm` is sent as `application/wasm`. The page doesn't open otherwise.
 - The headers from `page/_headers` are sent. They stop anything else from loading into a page that holds API keys. GitHub

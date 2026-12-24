@@ -1,6 +1,6 @@
 # For Cloudflare and Netlify. vercel.json says the same for Vercel, and a hand sends it by itself.
 # test/free.mjs checks that all three agree.
 /*
-  Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src 'self' http://127.0.0.1:* https://api.anthropic.com https://auth.openai.com https://api.openai.com https://api.deepseek.com https://openrouter.ai https://api.z.ai; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; connect-src 'self' http://127.0.0.1:* https://api.anthropic.com https://auth.openai.com https://api.openai.com https://api.deepseek.com https://openrouter.ai https://api.z.ai; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer

@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<meta name="referrer" content="no-referrer">
+<title>leech docs</title>
+<meta name="description" content="How to use leech, a small AI agent that lives in a browser tab.">
+<link rel="icon" href="leech.svg">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="site.css">
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="rough" x="-3%" y="-8%" width="106%" height="116%"><feTurbulence type="fractalNoise" baseFrequency=".05" numOctaves="2" seed="4" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="4"/></filter>
+<symbol id="lee" viewBox="64 80 104 116"><path d="M85.6 189.5L87.2 185.3L87.7 181.9L88.3 178.9L88.8 176.3L89.5 173.9L90.2 171.8L90.9 170.0L91.8 168.5L92.6 167.2L93.5 166.1L94.4 165.2L95.3 164.4L96.2 163.7L97.1 163.1L98.0 162.5L99.0 161.9L100.0 161.3L101.2 160.7L102.4 160.1L103.7 159.5L105.0 158.8L106.5 158.2L108.1 157.5L109.8 156.8L111.5 156.1L113.3 155.4L115.2 154.6L117.2 153.9L119.2 153.1L121.2 152.3L123.4 151.5L125.5 150.6L127.7 149.7L129.9 148.8L132.1 147.8L134.3 146.7L136.6 145.6L138.8 144.4L141.0 143.1L143.2 141.7L145.4 140.2L147.6 138.5L149.7 136.8L151.7 134.8L153.6 132.7L155.5 130.4L157.1 128.0L158.6 125.3L159.8 122.5L160.8 119.5L161.5 116.4L161.9 113.3L162.0 110.1L161.7 107.0L161.2 103.8L160.5 100.7L159.4 97.6L158.2 94.5L156.7 91.4L155.0 88.3L137.0 95.7L137.5 98.3L137.7 100.5L137.8 102.5L137.7 104.2L137.5 105.7L137.2 106.9L136.8 107.9L136.3 108.6L135.8 109.1L135.3 109.6L134.8 109.9L134.3 110.2L133.8 110.5L133.2 110.8L132.5 111.1L131.7 111.6L130.8 112.0L129.7 112.5L128.6 113.0L127.3 113.6L125.9 114.2L124.3 114.8L122.7 115.4L120.9 116.1L119.1 116.8L117.2 117.5L115.1 118.2L113.1 119.0L110.9 119.8L108.8 120.7L106.5 121.6L104.3 122.6L102.0 123.6L99.6 124.7L97.3 125.9L95.0 127.1L92.7 128.5L90.3 130.0L88.1 131.6L85.8 133.3L83.6 135.1L81.5 137.1L79.5 139.3L77.6 141.7L75.9 144.2L74.3 146.8L72.9 149.6L71.8 152.6L70.9 155.7L70.3 158.8L70.1 162.0L70.1 165.3L70.3 168.5L70.9 171.8L71.8 175.0L73.0 178.3L74.5 181.5L76.3 184.7L78.6 187.8L82.4 190.5Z" fill="#dc1f3a" stroke="#dc1f3a" stroke-width="2" stroke-linejoin="round"/><path d="M91.11777234903168 168.41154236247377Q81.47879414205583 163.08746143820537 70.70504246578317 165.36386504493373M94.56649680721637 164.04649164441463Q85.6026724207927 154.38890012497268 72.50550319278369 152.94550835558545M98.35913862019191 161.27825812251513Q91.84553582575917 148.0245823498498 78.25004656499328 142.25833447007756M103.12830226577671 158.6823245009637Q99.32497898085526 143.2473421429634 86.35317921570478 134.05841623977713M109.31322474734606 155.9137155100361Q107.56055364735387 139.38201206215837 95.42277525265393 128.02228448996388M116.78037561236755 152.94795009202983Q116.19114453781253 135.96668914354322 104.63947623948431 123.50597583389612M125.13530050768445 149.6624840777258Q124.81912350411778 132.63662293941616 113.44484764046372 119.96358999634823M133.94012107952497 145.77785842122105Q132.98843664619935 129.04323151294284 121.32387892047508 117.00614157877895M142.77050340991934 140.83613864446716Q140.17657644563494 124.83288978629874 127.74801510859918 114.4231206147921M151.10631496461633 134.1328055001584Q145.76922190608735 119.68764237921103 132.28449985019847 112.250601907249M157.87262287217973 124.84800182956174Q149.10910706419853 113.49610850503946 135.05537712782026 110.63999817043826M161.11642676660713 113.16531800736978Q149.91259003820505 106.47384740171641 137.06075841857805 108.73927458522282M159.77416348559953 100.82137999858725Q148.47428687890658 98.50524488026338 138.41131799588194 104.1433607421535" fill="none" stroke="#0a0a0a" stroke-width="1.53" stroke-linecap="round"/><g transform="translate(146 92) rotate(-110.78454915820663)"><ellipse rx="5.5691999999999995" ry="13.26" fill="#dc1f3a"/><ellipse cx="1.326" rx="2.652" ry="7.690799999999999" fill="#0a0a0a"/></g></symbol></svg>
+<div class="wrap"><nav class="top" aria-label="Site"><a class="logo" href="./" aria-label="leech"><svg class="mark" aria-hidden="true"><use href="#lee"/></svg><span class="word">leech</span></a><a href="docs" aria-current="page">docs</a><a href="https://github.com/consolelabs/leech">github</a><a class="btn go" href="app">open app</a></nav></div>
+<main id="docs"><div class="wrap g">
+<div class="toc"><input id="find" type="search" placeholder="Search the docs" aria-label="Search the docs"><nav id="toc" aria-label="Docs">
+<a href="#start">Start here</a>
+<a href="#models">Models</a>
+<a href="#tools">Tools</a>
+<a href="#hands">Hands</a>
+<a href="#interrupted">When it's interrupted</a>
+<a href="#deploy">Deploy your own</a>
+<a href="#safety">Safety</a>
+<a href="#architecture">Architecture</a>
+</nav><p id="none" class="soft" hidden>Nothing found.</p></div>
+<article id="art">
+<section id="start">
+<h1>Start here</h1>
+<p>leech is a small AI agent. It thinks in a browser tab, saves every step, and asks before it touches your computer.</p>
+<h2>In the browser</h2>
+<p><a href="app">Open the app</a> and type. The free model needs no key and no account. To let it work on your files, <a href="#hands">connect a hand</a>.</p>
+<h2>In the terminal</h2>
+<p>You need <code>blood</code>, <code>wasm-ld</code> and <code>curl</code>.</p>
+<div class="code"><pre>git clone https://github.com/consolelabs/leech
+cd leech
+./build.sh
+./dist/leech ~/some/folder</pre><button data-copy>copy</button></div>
+<p>Type <code>/help</code> to see what it can do. Add <code>-c</code> to go on with the last chat in that folder.</p>
+<h2>Two looks</h2>
+<p>The switch at the top of the app picks between <b>Chat</b> and <b>CLI</b>. Both show the same chat, and switching interrupts nothing. In the CLI look, <code>y</code> and <code>n</code> answer a question while the message box is empty, and <code>/help</code> lists the commands.</p>
+<div class="pn"><span></span><span><a href="#models">Models →</a></span></div>
+</section>
+
+<section id="models">
+<h1>Models</h1>
+<p>Pick a company and a model when a chat starts. The chat keeps them. You can type any model name, not only the suggested ones.</p>
+<div class="tw"><table>
+<tr><th>Company</th><th>What you need</th></tr>
+<tr><td>Free model</td><td>Nothing. GLM-4.7 Flash or eight others, up to a daily limit</td></tr>
+<tr><td>Claude</td><td>API key</td></tr>
+<tr><td>OpenAI</td><td>API key, or a ChatGPT plan in the terminal or on a hand's page</td></tr>
+<tr><td>DeepSeek, OpenRouter, GLM</td><td>API key</td></tr>
+<tr><td>OpenCode Zen and Go</td><td>API key. In the browser, start the hand with <code>--relay</code></td></tr>
+<tr><td>Ollama</td><td>Nothing. It runs on your computer, and needs <code>OLLAMA_ORIGINS</code> set to this site's address to answer the app here</td></tr>
+</table></div>
+<p>Chats on a free model pass through the site that offers it.</p>
+<div class="pn"><span><a href="#start">← Start here</a></span><span><a href="#tools">Tools →</a></span></div>
+</section>
+
+<section id="tools">
+<h1>Tools</h1>
+<p>These come with leech.</p>
+<div class="tw"><table>
+<tr><th>Tool</th><th>Where</th><th>Asks first</th></tr>
+<tr><td><code>read_file</code>, <code>write_file</code></td><td>The tab. Notes private to the chat</td><td>No</td></tr>
+<tr><td><code>shell</code></td><td>A hand or the terminal</td><td>Yes</td></tr>
+<tr><td><code>read_file</code></td><td>A hand or the terminal. Real files</td><td>Yes</td></tr>
+<tr><td><code>edit_file</code></td><td>A hand or the terminal. Real files</td><td>Yes</td></tr>
+</table></div>
+<h2>Add your own</h2>
+<p>Put a JSON file in a folder and start the hand with <code>--tools that/folder</code>. The file's name is the tool's name. The command gets the input as JSON on stdin.</p>
+<div class="code"><pre>{
+  &quot;description&quot;: &quot;List open GitHub issues for a repository.&quot;,
+  &quot;input_schema&quot;: {
+    &quot;type&quot;: &quot;object&quot;,
+    &quot;properties&quot;: { &quot;repo&quot;: { &quot;type&quot;: &quot;string&quot; } },
+    &quot;required&quot;: [&quot;repo&quot;]
+  },
+  &quot;command&quot;: &quot;gh issue list --repo \&quot;$(jq -r .repo)\&quot;&quot;
+}</pre><button data-copy>copy</button></div>
+<p>New tools show up in new chats.</p>
+<div class="pn"><span><a href="#models">← Models</a></span><span><a href="#hands">Hands →</a></span></div>
+</section>
+
+<section id="hands">
+<h1>Hands</h1>
+<p>A hand is a small program that runs approved calls on a computer. Start one for the folder you want to work in:</p>
+<div class="code"><pre>./dist/leech-hand --origin <span id="origin">https://leech.console.so</span> ~/some/folder</pre><button data-copy>copy</button></div>
+<ol>
+<li>Copy the link it prints.</li>
+<li>In the app, choose <b>Add hand</b> and paste it.</li>
+<li>If Chrome asks whether the site may reach this computer, allow it.</li>
+<li>Start a new chat.</li>
+</ol>
+<h2>A second folder</h2>
+<p>Give it its own name and port.</p>
+<div class="code"><pre>./dist/leech-hand --name notes --port 8378 ~/notes</pre><button data-copy>copy</button></div>
+<h2>Write your own</h2>
+<p>A hand is an HTTP server on <code>127.0.0.1</code>, in any language.</p>
+<div class="tw"><table>
+<tr><th>Request</th><th>Answer</th></tr>
+<tr><td><code>GET /hello</code></td><td>Its name, folder and tools</td></tr>
+<tr><td><code>POST /calls/ID</code></td><td>Starts a call</td></tr>
+<tr><td><code>GET /calls/ID</code></td><td>The state of the call</td></tr>
+<tr><td><code>POST /calls/ID/stop</code></td><td>Stops it</td></tr>
+</table></div>
+<div class="pn"><span><a href="#tools">← Tools</a></span><span><a href="#interrupted">When it's interrupted →</a></span></div>
+</section>
+
+<section id="interrupted">
+<h1>When it's interrupted</h1>
+<div class="tw"><table>
+<tr><th>Interrupted while</th><th>Afterwards</th></tr>
+<tr><td>The model is writing</td><td>The same request is sent again. You pay for both.</td></tr>
+<tr><td>A command waits for your yes</td><td>It still waits.</td></tr>
+<tr><td>A command runs</td><td>It keeps running, and the page picks up the result.</td></tr>
+<tr><td>The hand never comes back</td><td>You can give up on the command. The model is told that it may have run.</td></tr>
+<tr><td>The computer restarts</td><td>The model is told that the command may have run, fully or in part.</td></tr>
+</table></div>
+<p>A command never runs twice on its own.</p>
+<div class="pn"><span><a href="#hands">← Hands</a></span><span><a href="#deploy">Deploy your own →</a></span></div>
+</section>
+
+<section id="deploy">
+<h1>Deploy your own</h1>
+<p>The page is a folder of plain files. On Cloudflare it can offer free models too.</p>
+<div class="code"><pre>./build.sh
+cd deploy
+npx wrangler@4 deploy</pre><button data-copy>copy</button></div>
+<div class="tw"><table>
+<tr><th>Host</th><th>Page</th><th>Free models</th></tr>
+<tr><td>Cloudflare</td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Vercel</td><td>Yes</td><td>From a Cloudflare one</td></tr>
+<tr><td>Netlify</td><td>Yes</td><td>From a Cloudflare one</td></tr>
+</table></div>
+<p>The limits on the free models, and other hosts, are in the <a href="https://github.com/consolelabs/leech/blob/main/docs/deploy.md">full guide</a>.</p>
+<div class="pn"><span><a href="#interrupted">← When it's interrupted</a></span><span><a href="#safety">Safety →</a></span></div>
+</section>
+
+<section id="safety">
+<h1>Safety</h1>
+<ul>
+<li>An approved command can do anything you can. The folder is where it starts, not a sandbox.</li>
+<li>In the terminal, <b>Always</b> stops the questions until you close leech.</li>
+<li>What a tool reads or prints goes to the company whose model you use.</li>
+<li>In the browser, your key stays in the tab's session storage.</li>
+<li>The hand listens only on this computer, and needs the token in its link.</li>
+<li>Whoever controls the site controls the page that asks you. Only connect a hand to a site you trust.</li>
+<li>Chats are stored unencrypted, in your browser or in <code>.leech</code> in your folder.</li>
+</ul>
+<div class="pn"><span><a href="#deploy">← Deploy your own</a></span><span><a href="#architecture">Architecture →</a></span></div>
+</section>
+
+<section id="architecture">
+<h1>Architecture</h1>
+<p>The agent does no input or output. It says what to do next, and the host does it. That is why the same agent runs in a tab and in a terminal.</p>
+<div class="tw"><table>
+<tr><th>Folder</th><th>What it is</th></tr>
+<tr><td><code>core</code></td><td>The agent</td></tr>
+<tr><td><code>web</code></td><td><code>core</code> as WebAssembly</td></tr>
+<tr><td><code>page</code></td><td>The app in the browser</td></tr>
+<tr><td><code>hand</code></td><td>Runs commands, and reads and edits files</td></tr>
+<tr><td><code>cli</code></td><td>The terminal version</td></tr>
+<tr><td><code>deploy</code></td><td>The Cloudflare site with the free models</td></tr>
+</table></div>
+<p>The saved history underneath is its own library, <a href="https://github.com/consolelabs/clot">clot</a>.</p>
+<div class="pn"><span><a href="#safety">← Safety</a></span><span></span></div>
+</section>
+</article>
+</div></main>
+<footer><div class="wrap"><a href="app">app</a><a href="docs">docs</a><a href="https://github.com/consolelabs/leech">github</a><a href="https://github.com/consolelabs/clot">clot</a><a href="https://blood-lang.org">blood</a><span class="by">MIT · Built by <a href="https://console.so">Console Labs</a></span></div></footer>
+<script src="site.js"></script>
+</body>
+</html>

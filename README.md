@@ -3,15 +3,17 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/phucledien/leech/tags"><img src="https://img.shields.io/github/v/tag/phucledien/leech?style=flat-square&amp;labelColor=0a0a0a&amp;color=dc1f3a&amp;label=version" alt="Latest version"></a>
+  <a href="https://github.com/consolelabs/leech/tags"><img src="https://img.shields.io/github/v/tag/consolelabs/leech?style=flat-square&amp;labelColor=0a0a0a&amp;color=dc1f3a&amp;label=version" alt="Latest version"></a>
   <a href="https://blood-lang.org"><img src="https://img.shields.io/badge/Blood-0.0.19-dc1f3a?style=flat-square&amp;labelColor=0a0a0a" alt="Built with Blood 0.0.19"></a>
-  <a href="docs/architecture.md"><img src="https://img.shields.io/badge/wasm-443%20KB-dc1f3a?style=flat-square&amp;labelColor=0a0a0a" alt="The WebAssembly is 443 KB"></a>
+  <a href="docs/architecture.md"><img src="https://img.shields.io/badge/wasm-446%20KB-dc1f3a?style=flat-square&amp;labelColor=0a0a0a" alt="The WebAssembly is 446 KB"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-dc1f3a?style=flat-square&amp;labelColor=0a0a0a" alt="License: MIT"></a>
   <a href="#not-yet"><img src="https://img.shields.io/badge/status-early-6b6b6b?style=flat-square&amp;labelColor=0a0a0a" alt="Status: early"></a>
-  <a href="https://github.com/phucledien/leech/commits/main"><img src="https://img.shields.io/github/last-commit/phucledien/leech?style=flat-square&amp;labelColor=0a0a0a&amp;color=dc1f3a" alt="Last commit"></a>
+  <a href="https://github.com/consolelabs/leech/commits/main"><img src="https://img.shields.io/github/last-commit/consolelabs/leech?style=flat-square&amp;labelColor=0a0a0a&amp;color=dc1f3a" alt="Last commit"></a>
 </p>
 
 <p align="center">
+  <a href="https://leech.console.so">Website</a> ·
+  <a href="https://leech.console.so/app">Open the app</a> ·
   <a href="#try-it">Try it</a> ·
   <a href="#features">Features</a> ·
   <a href="#speed">Speed</a> ·
@@ -22,27 +24,30 @@
 </p>
 
 Refresh the page while `leech` is working and it picks up where it left off. It's written in
-[Blood](https://blood-lang.org) on top of [clot](https://github.com/phucledien/clot).
+[Blood](https://blood-lang.org) on top of [clot](https://github.com/consolelabs/clot).
 
 The agent's logic runs in the tab as WebAssembly. Commands run on your computer through a small program called the
 hand, and only after you approve each one. There's a terminal version too.
 
 | 1. It asks first | 2. Refreshed while the command runs | 3. It picks up the result |
 | --- | --- | --- |
-| <picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/asks-dark.png"><img src=".github/assets/asks-light.png" alt="A command waiting, with Run and Don’t run buttons"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/refreshed-dark.png"><img src=".github/assets/refreshed-light.png" alt="After a refresh, the same command still shows as running"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/done-dark.png"><img src=".github/assets/done-light.png" alt="The command’s output, and the reply that follows it"></picture> |
+| <img src=".github/assets/asks.png" alt="A command waiting, with Run and Don’t buttons"> | <img src=".github/assets/refreshed.png" alt="After a refresh, the same command still shows as running"> | <img src=".github/assets/done.png" alt="The command’s output, and the reply that follows it"> |
 
 <sub>From the browser test, where a script stands in for Claude.</sub>
 
 > [!NOTE]
-> Early. It has been tested against stand-ins for each company, and for real only with a small model in Ollama.
+> Early. It has been tested against stand-ins for each company, and for real with a small model in Ollama and
+> the free ones on Cloudflare.
 
 ## Try it
 
-You need `blood`, `wasm-ld` (set `BLOOD_WASM_LD` to its path if it isn't found), `curl`, and one of the
+**Right now:** [open the app](https://leech.console.so/app). Free models, no key and no account.
+
+To run it yourself, you need `blood`, `wasm-ld` (set `BLOOD_WASM_LD` to its path if it isn't found), `curl`, and one of the
 [models below](#models).
 
 ```sh
-git clone https://github.com/phucledien/leech && cd leech
+git clone https://github.com/consolelabs/leech && cd leech
 ./build.sh
 ```
 
@@ -95,7 +100,7 @@ The terminal also reads keys from the environment: `ANTHROPIC_API_KEY`, `OPENAI_
 - [x] Your ChatGPT plan instead of an API key
 - [x] A terminal version, with chats that survive being killed
 - [x] A site of your own, with free models for visitors
-- [x] Light and dark
+- [x] Two looks for the same chat: an app and a command line
 
 ### Not yet
 
@@ -152,7 +157,7 @@ short chats faster too. These are the native numbers. In Chrome, opening takes a
 | [Deploy](docs/deploy.md) | Cloudflare, Vercel, Netlify, and the free models |
 | [Design system](docs/design-system.md) | Colors, type, components and wording |
 | [Benchmark](bench/README.md) | Method and results |
-| [clot](https://github.com/phucledien/clot) | The history underneath |
+| [clot](https://github.com/consolelabs/clot) | The history underneath |
 
 ## Settings
 
@@ -179,5 +184,5 @@ python3 test/terminal.py # the terminal version, in a real terminal
 
 ## License
 
-[MIT](LICENSE). Parts of the benchmark come from nanocode and are under the
+Built by [Console Labs](https://console.so). [MIT](LICENSE). The fonts in [`page/fonts`](page/fonts) are under the SIL Open Font License. Parts of the benchmark come from nanocode and are under the
 [Apache License 2.0](bench/LICENSE-APACHE): see [its README](bench/README.md#license).

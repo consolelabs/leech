@@ -10,6 +10,9 @@ const DIM: str = "2"
 const THOUGHT: str = "2;3"
 const RED: str = "38;5;203"
 const YELLOW: str = "38;5;215"
+/// Darker than RED, for what isn't text, and the button that Enter presses.
+const BLOOD: str = "38;5;160"
+const CHOSEN: str = "38;5;16;48;5;203"
 const CODE: str = "38;5;150"
 
 /// Models and commands can put anything in their text. Escape codes could move the cursor or fake a
