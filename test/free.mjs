@@ -90,7 +90,7 @@ try {
   await refused(400, await ask(words('hi')))
   await page.send('Page.reload')
   await until('free is chosen', () => page('document.querySelector("#provider")?.value === "free" && document.querySelector("#model").value === "glm-4.7-flash" && document.querySelector("#key").hidden').catch(() => false))
-  assert.deepEqual(await page('[...document.querySelectorAll("#models option")].map(o => o.value)'), nine)
+  assert.deepEqual(await page('[...document.querySelectorAll("#model option")].map(o => o.value)'), nine, 'all of them can be picked')
   await shows('goes through this site to Cloudflare')
   await shot('9-free')
   script.push(reply('Hello from Cloudflare.'))

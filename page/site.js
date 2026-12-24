@@ -40,12 +40,19 @@ function landing() {
   tabs('itabs', i => { $('icode').textContent = i ? 'git clone https://github.com/consolelabs/leech\ncd leech && ./build.sh\n./dist/leech ~/some/folder' : location.origin + '/app' })
   tabs('ftabs', i => { $('face').dataset.look = i ? 'cli' : 'chat'; $('faceto').href = 'app?look=' + $('face').dataset.look })
   // From bench/README.md
-  const times = [[['leech', 7.5], ['nanocode', 21], ['pi-durable, SQLite', 43], ['pi-durable, JSONL', 80]], [['nanocode', 6.2], ['leech', 16], ['pi-durable, SQLite', 72], ['pi-durable, JSONL', 156]]]
+  const pi = 'pi-durable, SQLite', jsonl = 'pi-durable, JSONL', results = [
+    ['KiB', 'memory each agent adds, with 1,000 open in one program and a turn each. leech runs one chat today: this is its library.', ['leech', 12], ['fx', 84], ['nanocode', 94], [pi, 129]],
+    ['MB', 'the terminal program for a Mac. fx and nanocode do much more. pi-durable is a library.', ['leech', 1.5], ['fx', 7.9], ['nanocode', 41.3]],
+    ['ms', '250 turns, native. a second set of runs opened in 12 to 14 ms. fx shortened its chat on the way.', ['leech', 7.5], ['nanocode', 21], [pi, 43], [jsonl, 80], ['fx', 397]],
+    ['ms', 'in a 250-turn chat, native, with saving. fx shortened its chat on the way.', ['nanocode', 6.2], ['leech', 16], [pi, 72], [jsonl, 156], ['fx', 189]],
+  ]
   tabs('btabs', i => {
-    $('bars').replaceChildren(...times[i].map(([name, ms]) => {
+    const [unit, about, ...bars] = results[i]
+    $('about-bars').textContent = about + ' Apple M1 Pro. shorter is better.'
+    $('bars').replaceChildren(...bars.map(([name, amount]) => {
       const row = el('div', name === 'leech' ? 'bar me' : 'bar'), bar = el('i')
-      bar.style.width = ms / times[i].at(-1)[1] * 100 + '%'
-      row.append(el('span', '', name), bar, el('b', '', ms + ' ms'))
+      bar.style.width = amount / bars.at(-1)[1] * 100 + '%'
+      row.append(el('span', '', name), bar, el('b', '', amount + ' ' + unit))
       return row
     }))
   })

@@ -76,6 +76,11 @@ try {
   // OpenAI with a key: a wrong one is asked for again, then a call and its result make a round trip.
   await pick('openai')
   assert.equal(await model(), 'gpt-6.3-astra')
+  // Every suggestion can be picked whatever is chosen now, and so can any other name.
+  assert.ok(await page('document.querySelector("#model").options.length') > 2 && await page('document.querySelector("#other").hidden'))
+  await page('document.querySelector("#model").value = ""; document.querySelector("#model").onchange()')
+  assert.ok(!await page('document.querySelector("#other").hidden'))
+  await page('document.querySelector("#model").selectedIndex = 0; document.querySelector("#model").onchange()')
   await shot('6-choose')
   await useKey('sk-wrong')
   const thought = { id: 'rs_1', type: 'reasoning', summary: [{ type: 'summary_text', text: 'A note first.' }], encrypted_content: 'Zm9v' }

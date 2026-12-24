@@ -70,7 +70,7 @@ pre{margin:0;font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}
 #main{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;height:100dvh}
 #top{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:9px 18px;border-bottom:1px solid var(--line)}
 .app input,.app select{background:var(--up);border:1px solid var(--edge);padding:7px 10px;min-height:42px;font-size:16px}option{background:var(--up)}
-#who{display:flex;flex-wrap:wrap;gap:8px;flex:1 1 260px}#provider{flex:0 1 170px}#model{flex:1 1 150px;max-width:340px}#with{overflow-wrap:anywhere}
+#who{display:flex;flex-wrap:wrap;gap:8px;flex:1 1 260px}#provider{flex:0 1 170px}#model,#other{flex:1 1 150px;max-width:340px}#with{overflow-wrap:anywhere}
 #menu,#forget{padding:8px 12px;border:1px solid var(--edge)}#menu{display:none}#menu:hover,#forget:hover{border-color:var(--hot)}
 #look{display:flex;margin-left:auto;border:1px solid var(--edge)}#look button{padding:7px 15px;color:var(--soft)}#look [aria-pressed=true]{background:var(--fill);color:#0a0a0a;font-weight:700}
 #scroll{overflow:auto;padding:28px 20px}#scroll .log{max-width:800px;margin:auto}

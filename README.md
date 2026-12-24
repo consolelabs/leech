@@ -123,11 +123,19 @@ The terminal also reads keys from the environment: `ANTHROPIC_API_KEY`, `OPENAI_
 A command never runs twice on its own. If the hand has no record of a command you approved, the page asks you
 again.
 
+## Size
+
+<picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/size-dark.png"><img src=".github/assets/size-light.png" alt="The terminal program: leech 1.5 MB, fx 7.9, nanocode 41.3. Memory for each of 1,000 open agents after one turn: leech 12 KiB, fx 84, nanocode 94, pi-durable 129." width="100%"></picture>
+
+Agents this small can be kept open by the thousand: 10,000 of them, one turn each, took 119 MB. The big lead is for
+short chats: by 10 turns `leech` and fx both take about 117 KiB. fx and nanocode also do much more than `leech` does, and
+`leech` doesn't come with a program that runs a swarm yet.
+
 ## Speed
 
-<picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/bench-dark.png"><img src=".github/assets/bench-light.png" alt="Opening a saved 250-turn chat: leech 7.5 ms, nanocode 21, pi-durable 43 with SQLite and 80 with JSONL. One turn with saving: leech 16 ms, nanocode 6.2, pi-durable 72 and 156." width="100%"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/bench-dark.png"><img src=".github/assets/bench-light.png" alt="Opening a saved 250-turn chat: leech 7.5 ms, nanocode 21, pi-durable 43 with SQLite and 80 with JSONL, fx 397. One turn with saving: leech 16 ms, nanocode 6.2, pi-durable 72 and 156, fx 189." width="100%"></picture>
 
-`leech` opens a 250-turn chat faster than nanocode and pi-durable, though its own time varies: a second set of runs
+`leech` opens a 250-turn chat faster than nanocode, fx and pi-durable, though its own time varies: a second set of runs
 gave 12 to 14 ms. nanocode is faster per turn, because it saves once where `leech` saves four times, and it opens
 short chats faster too. These are the native numbers. In Chrome, opening takes about 30 ms once the page has loaded.
 

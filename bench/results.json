@@ -2258,6 +2258,348 @@
     "first_request_ms": 109.976416,
     "from_start_ms": 117.98029099986888
    }
+  },
+  {
+   "arm": "fx, nothing stored",
+   "turns": 1,
+   "window": 200000,
+   "repeat": 0,
+   "run": {
+    "turn_ms": 34.803,
+    "turn_ms_p50": 34.803,
+    "turn_ms_p99": 34.803,
+    "peak_mb": 102.3125
+   }
+  },
+  {
+   "arm": "fx + files",
+   "turns": 1,
+   "window": 200000,
+   "repeat": 0,
+   "run": {
+    "turn_ms": 72.471,
+    "turn_ms_p50": 72.471,
+    "turn_ms_p99": 72.471,
+    "stored_bytes": 40363,
+    "peak_mb": 114.015625
+   },
+   "reopen": {
+    "first_request_ms": 41.315
+   }
+  },
+  {
+   "arm": "fx + files",
+   "turns": 1,
+   "window": 200000,
+   "repeat": 1,
+   "run": {
+    "turn_ms": 55.819,
+    "turn_ms_p50": 55.819,
+    "turn_ms_p99": 55.819,
+    "stored_bytes": 40363,
+    "peak_mb": 114.59375
+   },
+   "reopen": {
+    "first_request_ms": 39.625
+   }
+  },
+  {
+   "arm": "fx, nothing stored",
+   "turns": 1,
+   "window": 200000,
+   "repeat": 1,
+   "run": {
+    "turn_ms": 17.399,
+    "turn_ms_p50": 17.399,
+    "turn_ms_p99": 17.399,
+    "peak_mb": 110.65625
+   }
+  },
+  {
+   "arm": "fx, nothing stored",
+   "turns": 1,
+   "window": 200000,
+   "repeat": 2,
+   "run": {
+    "turn_ms": 16.031,
+    "turn_ms_p50": 16.031,
+    "turn_ms_p99": 16.031,
+    "peak_mb": 110.546875
+   }
+  },
+  {
+   "arm": "fx + files",
+   "turns": 1,
+   "window": 200000,
+   "repeat": 2,
+   "run": {
+    "turn_ms": 56.343,
+    "turn_ms_p50": 56.343,
+    "turn_ms_p99": 56.343,
+    "stored_bytes": 40363,
+    "peak_mb": 106.765625
+   },
+   "reopen": {
+    "first_request_ms": 40.408
+   }
+  },
+  {
+   "arm": "fx, nothing stored",
+   "turns": 10,
+   "window": 200000,
+   "repeat": 0,
+   "run": {
+    "turn_ms": 4.317,
+    "turn_ms_p50": 2.51,
+    "turn_ms_p99": 18.388,
+    "peak_mb": 113.5625
+   }
+  },
+  {
+   "arm": "fx + files",
+   "turns": 10,
+   "window": 200000,
+   "repeat": 0,
+   "run": {
+    "turn_ms": 26.117,
+    "turn_ms_p50": 21.395,
+    "turn_ms_p99": 58.628,
+    "stored_bytes": 472669,
+    "peak_mb": 120.546875
+   },
+   "reopen": {
+    "first_request_ms": 54.016
+   }
+  },
+  {
+   "arm": "fx + files",
+   "turns": 10,
+   "window": 200000,
+   "repeat": 1,
+   "run": {
+    "turn_ms": 23.951,
+    "turn_ms_p50": 20.111,
+    "turn_ms_p99": 60.304,
+    "stored_bytes": 472677,
+    "peak_mb": 121.34375
+   },
+   "reopen": {
+    "first_request_ms": 52.39
+   }
+  },
+  {
+   "arm": "fx, nothing stored",
+   "turns": 10,
+   "window": 200000,
+   "repeat": 1,
+   "run": {
+    "turn_ms": 4.665,
+    "turn_ms_p50": 2.608,
+    "turn_ms_p99": 17.377,
+    "peak_mb": 107.59375
+   }
+  },
+  {
+   "arm": "fx, nothing stored",
+   "turns": 10,
+   "window": 200000,
+   "repeat": 2,
+   "run": {
+    "turn_ms": 4.284,
+    "turn_ms_p50": 2.494,
+    "turn_ms_p99": 19.119,
+    "peak_mb": 107.828125
+   }
+  },
+  {
+   "arm": "fx + files",
+   "turns": 10,
+   "window": 200000,
+   "repeat": 2,
+   "run": {
+    "turn_ms": 30.149,
+    "turn_ms_p50": 21.955,
+    "turn_ms_p99": 82.27,
+    "stored_bytes": 472677,
+    "peak_mb": 121.8125
+   },
+   "reopen": {
+    "first_request_ms": 55.141
+   }
+  },
+  {
+   "arm": "fx, nothing stored",
+   "turns": 100,
+   "window": 200000,
+   "repeat": 0,
+   "run": {
+    "turn_ms": 3.96,
+    "turn_ms_p50": 3.658,
+    "turn_ms_p99": 8.842,
+    "peak_mb": 159.421875
+   }
+  },
+  {
+   "arm": "fx + files",
+   "turns": 100,
+   "window": 200000,
+   "repeat": 0,
+   "run": {
+    "turn_ms": 52.124,
+    "turn_ms_p50": 53.202,
+    "turn_ms_p99": 107.403,
+    "stored_bytes": 9956418,
+    "peak_mb": 244.953125
+   },
+   "reopen": {
+    "first_request_ms": 166.05
+   }
+  },
+  {
+   "arm": "fx + files",
+   "turns": 100,
+   "window": 200000,
+   "repeat": 1,
+   "run": {
+    "turn_ms": 52.349,
+    "turn_ms_p50": 51.217,
+    "turn_ms_p99": 114.946,
+    "stored_bytes": 9956394,
+    "peak_mb": 243.390625
+   },
+   "reopen": {
+    "first_request_ms": 164.107
+   }
+  },
+  {
+   "arm": "fx, nothing stored",
+   "turns": 100,
+   "window": 200000,
+   "repeat": 1,
+   "run": {
+    "turn_ms": 3.566,
+    "turn_ms_p50": 3.279,
+    "turn_ms_p99": 6.365,
+    "peak_mb": 159.390625
+   }
+  },
+  {
+   "arm": "fx, nothing stored",
+   "turns": 100,
+   "window": 200000,
+   "repeat": 2,
+   "run": {
+    "turn_ms": 3.826,
+    "turn_ms_p50": 3.574,
+    "turn_ms_p99": 6.664,
+    "peak_mb": 166.328125
+   }
+  },
+  {
+   "arm": "fx + files",
+   "turns": 100,
+   "window": 200000,
+   "repeat": 2,
+   "run": {
+    "turn_ms": 52.914,
+    "turn_ms_p50": 49.269,
+    "turn_ms_p99": 113.252,
+    "stored_bytes": 9956186,
+    "peak_mb": 238.828125
+   },
+   "reopen": {
+    "first_request_ms": 175.732
+   }
+  },
+  {
+   "arm": "fx, nothing stored",
+   "turns": 250,
+   "window": 200000,
+   "repeat": 0,
+   "run": {
+    "turn_ms": 5.943,
+    "turn_ms_p50": 5.777,
+    "turn_ms_p99": 12.828,
+    "peak_mb": 280.1875,
+    "compactions": 2
+   }
+  },
+  {
+   "arm": "fx + files",
+   "turns": 250,
+   "window": 200000,
+   "repeat": 0,
+   "run": {
+    "turn_ms": 189.475,
+    "turn_ms_p50": 167.646,
+    "turn_ms_p99": 479.317,
+    "stored_bytes": 46944632,
+    "peak_mb": 352.53125,
+    "compactions": 2
+   },
+   "reopen": {
+    "first_request_ms": 400.396
+   }
+  },
+  {
+   "arm": "fx + files",
+   "turns": 250,
+   "window": 200000,
+   "repeat": 1,
+   "run": {
+    "turn_ms": 185.565,
+    "turn_ms_p50": 165.907,
+    "turn_ms_p99": 467.654,
+    "stored_bytes": 46945264,
+    "peak_mb": 369.390625,
+    "compactions": 2
+   },
+   "reopen": {
+    "first_request_ms": 396.819
+   }
+  },
+  {
+   "arm": "fx, nothing stored",
+   "turns": 250,
+   "window": 200000,
+   "repeat": 1,
+   "run": {
+    "turn_ms": 5.874,
+    "turn_ms_p50": 5.616,
+    "turn_ms_p99": 15.462,
+    "peak_mb": 291.59375,
+    "compactions": 2
+   }
+  },
+  {
+   "arm": "fx, nothing stored",
+   "turns": 250,
+   "window": 200000,
+   "repeat": 2,
+   "run": {
+    "turn_ms": 5.743,
+    "turn_ms_p50": 5.549,
+    "turn_ms_p99": 11.14,
+    "peak_mb": 239.46875,
+    "compactions": 2
+   }
+  },
+  {
+   "arm": "fx + files",
+   "turns": 250,
+   "window": 200000,
+   "repeat": 2,
+   "run": {
+    "turn_ms": 188.951,
+    "turn_ms_p50": 168.193,
+    "turn_ms_p99": 490.203,
+    "stored_bytes": 46945320,
+    "peak_mb": 361.09375,
+    "compactions": 2
+   },
+   "reopen": {
+    "first_request_ms": 393.143
+   }
   }
  ]
 }

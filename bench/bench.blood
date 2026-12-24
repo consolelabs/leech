@@ -113,6 +113,8 @@ struct Args {
     store: str,
     @cli.Command(help: "Stop where a request passes this many tokens. 0: no limit", default: "200000")
     window: u64,
+    @cli.Command(help: "With mode swarm, how many agents to hold open", default: "1000")
+    agents: u64,
     @cli.Command(help: "Write the last request to this file", default: "")
     dump: str,
 }
@@ -150,11 +152,43 @@ fn reopen(a: Args) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fai
     c.request.clone()
 }
 
+/// Waits for a line, so that this program's memory can be read from outside.
+fn hold(what: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.eprintln("hold $what")
+    let line = std.bytes.Bytes.new()
+    let _ = std.sys.Stdio.read_in(mut line)?
+}
+
+/// An agent that has done its turns and waits for more.
+fn idle_agent(a: Args, id: u64) -> Chat needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, clot.Error, clot.file.Unusable, leech.Error } {
+    let c = open("${if a.store.is_empty() { "/chats" } else { a.store.clone() }}/$id", !a.store.is_empty())?
+    errdefer c.close()
+    c.keep(c.leech.set_up(setup())?)?
+    let notes = filler("Settlement notes v1.", 1200)
+    for turn in 0..a.turns { let _ = c.turn(turn, notes, a.window)? }
+    c.request = ""
+    c
+}
+
+/// Many agents in one program, all open at once.
+fn swarm(a: Args) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, clot.Error, clot.file.Unusable, leech.Error } {
+    let agents: Vec<Chat> = []
+    defer { for c in move agents { c.close() } }
+    agents.push(idle_agent(a, 0)?)
+    hold("one")?
+    let from = std.sys.Clock.now()
+    for id in 1..a.agents + 1 { agents.push(idle_agent(a, id)?) }
+    let ns = std.sys.Clock.now() - from
+    hold("all")?
+    std.sys.Stdio.write_out(std.bytes.of_str("{\"idle_sessions\":${a.agents},\"ns\":$ns}\n"))?
+}
+
 pub fn main() -> u8 needs { std.sys.Env } fails { std.sys.IoError, clot.Error, clot.file.Unusable, leech.Error } {
     provide { std.sys.Host } {
         let parsed = try cli.parse<Args>(std.os.args())
         let a = match move parsed { .Ok(a) => a, .Err(u) => { return cli.report(u) } }
         let request = ""
+        if a.mode == "swarm" { if a.store.is_empty() { provide { std.sys.MemFs } { swarm(a)? } } else { swarm(a)? }; return 0 }
         if a.mode == "reopen" { request = reopen(a)? }
         else if a.store.is_empty() { provide { std.sys.MemFs } { request = run(a)? } }
         else { request = run(a)? }

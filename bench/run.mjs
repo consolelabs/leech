@@ -1,5 +1,5 @@
 // Times leech on workload W of nanocode's durability benchmark. See README.md.
-//   node bench/run.mjs [--turns 1,10,100,250] [--long 1000,6400] [--repeats 3] [--rivals DIR] [--out FILE]
+//   node bench/run.mjs [--turns 1,10,100,250] [--long 1000,6400] [--repeats 3] [--rivals DIR] [--only fx] [--out FILE]
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -91,15 +91,16 @@ function rival(command, arm, save) {
   return async ({ turns }, work) => {
     const store = join(work, 'rival'), args = mode => [...command.slice(1), '--arm', arm, '--mode', mode, '--turns', turns, '--work', store].map(String)
     const { out, peak_mb } = timed(command[0], args('run'))
-    // Two requests a turn, none refused: so it kept the whole chat, as leech does.
-    assert.equal(out.model_requests, 2 * turns); assert.equal(out.overflows, 0); assert.equal(out.compactions ?? 0, 0)
-    const run = { turn_ms: out.turn_ms_mean, turn_ms_p50: out.turn_ms_p50, turn_ms_p99: out.turn_ms_p99, max_tokens: out.max_input_tokens, stored_bytes: out.disk_bytes_after_close, peak_mb }
+    // Two requests a turn, none refused: so it kept the whole chat, as leech does. fx's driver doesn't count requests,
+    // and fx shortens a chat of 250 turns, so how often it did is kept with the result.
+    if (!arm.startsWith('fx')) { assert.equal(out.model_requests, 2 * turns); assert.equal(out.overflows, 0); assert.equal(out.compactions ?? 0, 0) }
+    const run = { turn_ms: out.turn_ms_mean, turn_ms_p50: out.turn_ms_p50, turn_ms_p99: out.turn_ms_p99, max_tokens: out.max_input_tokens, stored_bytes: out.disk_bytes_after_close, peak_mb, compactions: out.compactions || undefined }
     if (!save) return { run }
     const back = timed(command[0], args('resume')).out
     return { run, reopen: { first_request_ms: back.resume_ms } }
   }
 }
-const drivers = join(flags.rivals ?? '', 'bench'), pi = ['node', '--expose-gc', join(drivers, 'pi-driver/drive.mjs')], nanocode = [join(drivers, 'nanocode-driver/bin/nanocode-driver')]
+const drivers = join(flags.rivals ?? '', 'bench'), pi = ['node', '--expose-gc', join(drivers, 'pi-driver/drive.mjs')], fx = ['node', '--expose-gc', join(drivers, 'fx-driver/drive.mjs')], nanocode = [join(drivers, 'nanocode-driver/bin/nanocode-driver')]
 
 // ---- Chrome
 
@@ -156,6 +157,8 @@ const ARMS = {
 const RIVALS = flags.rivals ? {
   'nanocode, nothing stored': rival(nanocode, 'nc-mem', false),
   'nanocode + SQLite': rival(nanocode, 'nc-gatelog-sqlite-strict', true),
+  'fx, nothing stored': rival(fx, 'fx-mem', false),
+  'fx + files': rival(fx, 'fx-durable', true),
   'pi-durable, nothing stored': rival(pi, 'pi-mem', false),
   'pi-durable + SQLite': rival(pi, 'pi-sqlite-strict', true),
   'pi-durable + JSONL': rival(pi, 'pi-jsonl-strict', true),
@@ -169,7 +172,7 @@ try {
   const results = []
   for (const cell of CELLS) for (let repeat = 0; repeat < REPEATS; repeat++) {
     // The others would shorten a chat this long, so there is nothing to compare.
-    const arms = cell.window ? { ...ARMS, ...RIVALS } : ARMS, names = Object.keys(arms)
+    const arms = cell.window ? { ...ARMS, ...RIVALS } : ARMS, names = Object.keys(arms).filter(a => a.startsWith(flags.only ?? ''))
     for (let i = 0; i < names.length; i++) { // another arm goes first each time
       const arm = names[(i + repeat) % names.length], work = mkdtempSync(join(dir, 'w-'))
       say(cell.turns + ' turns, repeat ' + (repeat + 1) + ': ' + arm)
@@ -190,7 +193,7 @@ try {
   const beside = r => r.reopen && results.find(o => o.arm === base(r.arm) && o.turns === r.turns && o.repeat === r.repeat)
   table('Opening a saved chat, ms', [['From process start', r => r.reopen?.from_start_ms], ['From opening the store', r => r.reopen?.first_request_ms], ['Of that, loading', r => r.reopen?.load_ms], ['Of that, replaying rows', r => r.reopen?.replay_ms], ['Before that, starting the wasm', r => r.reopen?.wasm_ms]])
   table('One turn, ms', [['Mean', r => r.run.turn_ms], ['p50', r => r.run.turn_ms_p50], ['p99', r => r.run.turn_ms_p99], ['Cost of saving', r => beside(r) && r.run.turn_ms - beside(r).run.turn_ms], ['Building requests', r => r.run.request_ms]])
-  table('Space', [['Stored bytes per turn', r => r.run.stored_bytes && r.run.stored_bytes / r.turns], ['Peak memory, MB', r => r.run.peak_mb], ['Last request, thousand tokens', r => r.run.max_tokens / 1000]])
+  table('Space', [['Stored bytes per turn', r => r.run.stored_bytes && r.run.stored_bytes / r.turns], ['Peak memory, MB', r => r.run.peak_mb], ['Last request, thousand tokens', r => r.run.max_tokens && r.run.max_tokens / 1000]])
 
   const machine = { cpu: cpus()[0].model, memory_gb: totalmem() / 2 ** 30, darwin: release(), node: process.version, chrome: execFileSync(chrome, ['--version'], { encoding: 'utf8' }).trim(), blood: execFileSync('blood', ['--version'], { encoding: 'utf8' }).trim() }
   const out = flags.out ?? join(here, 'results.json')

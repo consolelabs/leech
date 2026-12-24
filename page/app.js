@@ -307,8 +307,9 @@ function drawModel() {
   $('who').hidden = state.set_up
   $('with').hidden = !state.set_up
   $('about').hidden = state.set_up || p !== free
-  $('about').textContent = 'Free, up to a daily limit. What you send goes through this site to ' + ($('model').value.startsWith('gpt-6') ? 'OpenAI.' : 'Cloudflare.')
+  $('about').textContent = 'Free, up to a daily limit. What you send goes through this site to ' + (model().startsWith('gpt-6') ? 'OpenAI.' : 'Cloudflare.')
   $('with').textContent = state.set_up ? p.name + ' ' + state.model : ''
+  $('other').hidden = p === free || $('model').value !== ''
   $('key').hidden = !needsKey
   $('secret').placeholder = p.name + ' API key, kept in this tab only'
   $('secret').ariaLabel = p.name + ' API key'
@@ -318,16 +319,24 @@ function drawModel() {
   $('forget').textContent = onPlan(p) ? 'Sign out of ChatGPT' : 'Forget key'
 }
 
-// What the model box suggests. Any other name works too.
+// The models to pick from, and Other for any name. The free ones are all there is.
+const model = () => ($('model').value || (provider() === free ? '' : $('other').value)).trim()
 async function suggest() {
-  const p = provider(), fill = names => $('models').replaceChildren(...names.map(n => new Option(n)))
-  fill(p.models)
-  $('model').value = p.id === last_used.provider ? last_used.model : p.models[0] ?? ''
+  const p = provider()
+  const fill = (names, chosen) => {
+    $('model').replaceChildren(...[...new Set(names)].map(n => new Option(n)), ...(p === free ? [] : [new Option('Other…', '')]))
+    $('model').value = names.includes(chosen) ? chosen : ''
+    drawModel()
+  }
+  const used = p.id === last_used.provider ? last_used.model : ''
+  $('other').value = ''
+  fill(p !== free && used ? [...p.models, used] : p.models, p !== free && used || (p.models.includes(used) ? used : p.models[0]))
   const more = onPlan(p) ? await chatgpt.models().catch(() => [])
     : p.models.length ? [] : await fetch(p.ways[0].url.replace('/chat/completions', '/models')).then(async r => ((await r.json()).data ?? []).map(m => m.id)).catch(() => [])
   if (!more.length || provider() !== p) return
-  fill(more)
-  if (!more.includes($('model').value)) $('model').value = more[0]
+  // Someone may have picked or typed a name by now.
+  const now = model()
+  fill(more, more.includes(now) ? now : $('other').value ? '' : more[0])
 }
 
 // What was drawn for each entry, and from what. One that hasn't changed keeps its element, so what someone
@@ -368,7 +377,7 @@ $('fresh').onclick = () => go(crypto.randomUUID())
 $('key').onsubmit = e => { e.preventDefault(); const key = $('secret').value.trim(); if (key) { sessionStorage['key:' + provider().id] = key; $('secret').value = ''; problem = ''; render(); wake() } }
 $('plan').onclick = () => chatgpt.signIn().catch(e => { problem = e.message; render() })
 $('forget').onclick = () => { forget(provider()); render() }
-$('model').oninput = drawModel
+$('model').onchange = () => { drawModel(); if (!$('other').hidden) $('other').focus() }
 $('provider').onchange = () => { problem = ''; suggest(); render() }
 $('more').onclick = () => { $('add').hidden = !$('add').hidden; $('link').focus() }
 $('add').onsubmit = e => {
@@ -397,7 +406,7 @@ const commands = {
   '/new': () => go(crypto.randomUUID()),
   '/chats': () => leechLook.menu(true),
   '/hands': () => { leechLook.menu(true); $('add').hidden = false; $('link').focus() },
-  '/model': () => { if (state.set_up) note = 'A chat keeps its model. Start one with /new to pick another.'; else $('model').focus() },
+  '/model': () => { if (state.set_up) note = 'A chat keeps its model. Start one with /new to pick another.'; else { $('model').focus(); try { $('model').showPicker() } catch {} } }, // some browsers can't open it from here
   '/chat': () => leechLook.show('chat'),
 }
 $('say').onsubmit = async e => {
@@ -405,8 +414,8 @@ $('say').onsubmit = async e => {
   note = ''
   const command = document.body.dataset.look === 'cli' && Object.hasOwn(commands, $('text').value.trim()) && commands[$('text').value.trim()]
   if (command) { $('text').value = ''; command(); render(); $('scroll').scrollTop = $('scroll').scrollHeight; return }
-  const words = $('text').value.trim(), model = $('model').value.trim()
-  if (words && state && !state.set_up && !model) { $('model').focus(); return }
+  const words = $('text').value.trim(), name = model()
+  if (words && state && !state.set_up && !name) { $($('other').hidden ? 'model' : 'other').focus(); return }
   if (!words || !state || $('say').querySelector('button').disabled) return
   $('text').value = ''
   problem = ''
@@ -414,7 +423,7 @@ $('say').onsubmit = async e => {
     if (!state.set_up) {
       await write('chats', s => s.put({ title: words.slice(0, 60), at: Date.now() }, chat))
       const all = [...offer(tabTools, 'Here'), ...[...hands.values()].flatMap(h => offer(h.tools, h.name))]
-      await commit(OP.setUp, JSON.stringify({ provider: provider().id, model, tools: all }))
+      await commit(OP.setUp, JSON.stringify({ provider: provider().id, model: name, tools: all }))
       const mine = list.find(c => c.id === chat)
       mine.title = words.slice(0, 60)
       drawChats()
