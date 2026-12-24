@@ -72,7 +72,7 @@ crashes and your terminal stops showing what you type, run `stty sane`.
 | DeepSeek, OpenRouter, GLM | API key | |
 | OpenCode Zen and Go | API key | In the browser, start the hand with `--relay` |
 | Ollama | Nothing | Runs on your computer. Pick a model that can use tools |
-| Free model | Nothing | `gpt-6-luna`, once [someone deploys it](docs/deploy.md#add-a-free-model) and pays for it |
+| Free model | Nothing | GLM-4.7 Flash or eight others, on [a site you deploy to Cloudflare](docs/deploy.md#the-free-models) |
 
 You can type any model name, not only the suggested ones. A chat keeps the model it started with. To add a company that
 speaks one of the same formats, add an entry to [`core/providers.blood`](core/providers.blood).
@@ -92,7 +92,7 @@ The terminal also reads keys from the environment: `ANTHROPIC_API_KEY`, `OPENAI_
 - [x] Claude, OpenAI, DeepSeek, OpenRouter, GLM, OpenCode and Ollama
 - [x] Your ChatGPT plan instead of an API key
 - [x] A terminal version, with chats that survive being killed
-- [x] A site of your own, with a free model for visitors if you like
+- [x] A site of your own, with free models for visitors
 - [x] Light and dark
 
 ### Not yet
@@ -137,7 +137,7 @@ short chats faster too. These are the native numbers. In Chrome, opening takes a
 - The hand listens only on this computer. It needs the token in its link, and refuses other websites.
 - A hand's tool descriptions are read by the model, so only add hands you trust.
 - Chats are stored unencrypted, in the browser or in `.leech` in your folder. Commands and their output are in `.leech` too.
-- Chats on the free model pass through the site that offers it.
+- Chats on a free model pass through the site that offers it.
 
 ## Documentation
 
@@ -145,7 +145,7 @@ short chats faster too. These are the native numbers. In Chrome, opening takes a
 | --- | --- |
 | [Architecture](docs/architecture.md) | How the parts fit, and how to run the agent somewhere else |
 | [Tools and hands](docs/tools-and-hands.md) | Add a tool, add a hand, or write your own |
-| [Deploy](docs/deploy.md) | Cloudflare, Vercel, Netlify, and the free model |
+| [Deploy](docs/deploy.md) | Cloudflare, Vercel, Netlify, and the free models |
 | [Design system](docs/design-system.md) | Colors, type, components and wording |
 | [Benchmark](bench/README.md) | Method and results |
 | [clot](https://github.com/phucledien/clot) | The history underneath |
@@ -157,7 +157,7 @@ retention; without that, use `claude-opus-5-5`. If Claude's safety filters decli
 retries it on another model (`fallbacks`). If that declines too, your last message is dropped from what
 Claude sees, because it would go on declining otherwise.
 
-When a chat passes 150,000 tokens (`shorten_at`), or 24,000 on the free model, the model is asked for a summary before
+When a chat passes 150,000 tokens (`shorten_at`), or 24,000 on a free model, the model is asked for a summary before
 its next reply. That is one more request to pay for. The summary replaces everything up to the model's latest reply, which
 stays word for word along with what came after it. If the model can't write one, the chat goes on whole and asks again
 once it has grown by another third.
@@ -169,7 +169,7 @@ once it has grown by another third.
 blood test
 node test/browser.mjs    # the page in headless Chrome, with a stand-in for Claude
 node test/providers.mjs  # the same, with stand-ins for the other companies
-node test/free.mjs       # the site and its free model, in Cloudflare's local server
+node test/free.mjs       # the site and its free models, in Cloudflare's local server
 python3 test/terminal.py # the terminal version, in a real terminal
 ```
 

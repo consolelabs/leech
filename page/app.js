@@ -56,10 +56,10 @@ const hand = (name, ...rest) => {
 // ---- the model
 
 const all = JSON.parse(new Leech().text(OP.providers))
-// Whoever deployed the site may pay for a model that needs no key. deploy/worker.js answers here if so.
+// The site may offer models that need no key. deploy/worker.js answers here if so.
 const free = all.find(p => p.id === 'free')
-const isFree = await fetch(free.ways[0].url.replace('/v1/responses', '')).then(async r => r.ok && (await r.json()).on === true).catch(() => false)
-const providers = isFree ? all : all.filter(p => p !== free)
+free.models = await fetch(free.ways[0].url.replace('/v1/chat/completions', '')).then(async r => r.ok ? (await r.json()).models ?? [] : []).catch(() => [])
+const providers = free.models.length ? all : all.filter(p => p !== free)
 const provider = () => providers.find(p => p.id === (state.set_up ? state.provider : $('provider').value)) ?? { id: '', name: state.provider === 'free' ? free.name : state.provider, ways: [] }
 
 // A key, or a ChatGPT sign-in, kept for this tab only. One that needs no key is always ready.
@@ -270,6 +270,7 @@ function drawModel() {
   const p = provider(), needsKey = !hasKey(p)
   $('who').hidden = state.set_up
   $('about').hidden = state.set_up || p !== free
+  $('about').textContent = 'Free, up to a daily limit. What you send goes through this site to ' + ($('model').value.startsWith('gpt-6') ? 'OpenAI.' : 'Cloudflare.')
   $('with').textContent = state.set_up ? p.name + ' ' + state.model : ''
   $('key').hidden = !needsKey
   $('secret').placeholder = p.name + ' API key, kept in this tab only'
@@ -316,6 +317,7 @@ $('chats').onchange = e => go(e.target.value)
 $('key').onsubmit = e => { e.preventDefault(); const key = $('secret').value.trim(); if (key) { sessionStorage['key:' + provider().id] = key; $('secret').value = ''; problem = ''; render(); wake() } }
 $('plan').onclick = () => chatgpt.signIn().catch(e => { problem = e.message; render() })
 $('forget').onclick = () => { forget(provider()); render() }
+$('model').oninput = drawModel
 $('provider').onchange = () => { problem = ''; suggest(); render() }
 $('more').onclick = () => { $('add').hidden = !$('add').hidden; $('link').focus() }
 $('add').onsubmit = e => {

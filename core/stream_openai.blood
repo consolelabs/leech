@@ -21,6 +21,22 @@ priv fn error_in(v: std.json.Value) -> str {
     if said.is_empty() { "The model reported an error." } else { said }
 }
 
+/// A piece of text. Cloudflare sends one that happens to be a number as a number, not as text.
+priv fn piece_at(v: std.json.Value, key: str) -> str {
+    let .Some(piece) = v.get_view(key) else { return "" }
+    if piece.as_str() is .Some(text) { return text }
+    let json = piece.encode()
+    if json == "null" || json.starts_with("{") || json.starts_with("[") { "" } else { json }
+}
+
+/// A call's input. Some small models write the JSON object as text inside of JSON.
+priv fn unwrapped(input: str) -> str {
+    if input.trim().is_empty() { return "{}" }
+    if !input.trim().starts_with("\"") { return input.clone() }
+    let parsed = try std.json.Value.parse(input)
+    if parsed is .Ok(v) { v.as_str() ?? input.clone() } else { input.clone() }
+}
+
 fn Stream.chat_event(mut s: Stream, v: std.json.Value, mut fresh: str) {
     if v.get_view("error") is .Some(e) && !e.is_null() { s.error = error_in(v); return }
     if v.get_view("usage") is .Some(u) && u.is_object() {
@@ -30,11 +46,11 @@ fn Stream.chat_event(mut s: Stream, v: std.json.Value, mut fresh: str) {
     let .Some(choices) = v.get_view("choices") else { return }
     let .Some(choice) = choices.at_view(0) else { return }
     if choice.get_view("delta") is .Some(delta) {
-        let text = str_at(delta, "content")
+        let text = piece_at(delta, "content")
         s.open.text.push(text)
         fresh.push(text)
         for field in REASONING {
-            let more = str_at(delta, field)
+            let more = piece_at(delta, field)
             if more.is_empty() || !s.open.reasoning_field.is_empty() && s.open.reasoning_field != field { continue }
             s.open.reasoning_field = field.clone()
             s.open.reasoning.push(more)
@@ -64,7 +80,7 @@ priv fn Stream.chat_call(mut s: Stream, c: std.json.Value) {
     if at == count { s.open.calls.push(Use { id: if id.is_empty() { "call_$at" } else { id }, name: "", input: "" }) }
     let .Some(f) = c.get_view("function") else { return }
     if s.open.calls[at].name.is_empty() { s.open.calls[at].name = str_at(f, "name") }
-    s.open.calls[at].input.push(str_at(f, "arguments"))
+    s.open.calls[at].input.push(piece_at(f, "arguments"))
 }
 
 fn Stream.responses_event(mut s: Stream, kind: str, v: std.json.Value, mut fresh: str) {
@@ -100,7 +116,7 @@ fn Stream.chat_reply(s: Stream) -> Reply {
     let uses: Vec<Use> = []
     let calls = ""
     for c in o.calls {
-        let u = Use { id: c.id.clone(), name: c.name.clone(), input: if c.input.trim().is_empty() { "{}" } else { c.input.clone() } }
+        let u = Use { id: c.id.clone(), name: c.name.clone(), input: unwrapped(c.input) }
         if !calls.is_empty() { calls.push(",") }
         calls.push("{\"id\":${std.json.encode(u.id)},\"type\":\"function\",\"function\":{\"name\":${std.json.encode(u.name)},\"arguments\":${std.json.encode(u.input)}}}")
         uses.push(u)

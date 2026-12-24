@@ -1,7 +1,7 @@
-// Runs the site from deploy/ as Cloudflare would, with a stand-in for OpenAI, and opens its page.
+// Runs the site from deploy/ as Cloudflare would, with stand-ins for its models and OpenAI, and opens its page.
 // Run ./build.sh first, then: node test/free.mjs. It needs wrangler, which npx fetches.
 import { spawn, execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
@@ -11,38 +11,60 @@ const openPort = async () => { const s = createServer().listen(0, '127.0.0.1'); 
 const sitePort = await openPort(), handPort = await openPort(), site = 'http://127.0.0.1:' + sitePort, SECRET = 'sk-test-not-a-real-key', seen = [], script = []
 const completed = (input_tokens, output_tokens) => ({ type: 'response.completed', response: { status: 'completed', usage: { input_tokens, input_tokens_details: { cached_tokens: 0 }, output_tokens }, metadata: {} } })
 const answer = (text, tokens = [1000, 100]) => ({ events: [{ type: 'response.output_text.delta', output_index: 0, delta: text }, { type: 'response.output_item.done', output_index: 0, item: { id: 'm', type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] } }, completed(...tokens)] })
-const openai = createServer(async (req, res) => {
+const chunk = (delta, finish_reason = null) => ({ choices: [{ index: 0, delta, finish_reason }], usage: null })
+const spent = (prompt_tokens, completion_tokens) => ({ choices: [], usage: { prompt_tokens, completion_tokens, prompt_tokens_details: { cached_tokens: 0 } } })
+const reply = (text, tokens = [1000, 100]) => ({ events: [chunk({ role: 'assistant', reasoning_content: 'Hm.' }), chunk({ content: text }), chunk({}, 'stop'), spent(...tokens)] })
+// Answers as OpenAI, and as Cloudflare's gateway for what the Worker below passes on.
+const models = createServer(async (req, res) => {
   let body = ''
   for await (const part of req) body += part
   seen.push({ url: req.url, headers: req.headers, json: JSON.parse(body) })
-  const turn = script.shift() ?? answer('Fine.')
-  if (turn.status) return res.writeHead(turn.status, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: turn.error }))
+  const turn = script.shift() ?? (req.url === '/gateway' ? reply : answer)('Fine.')
+  if (turn.status) return res.writeHead(turn.status, { 'Content-Type': 'application/json' }).end(JSON.stringify(turn.body ?? { error: turn.error }))
   res.writeHead(200, { 'Content-Type': 'text/event-stream' })
   for (const e of turn.events) { res.write('data: ' + JSON.stringify(e) + '\n\n'); await sleep(5) }
   res.end()
 }).listen(0, '127.0.0.1')
-await new Promise(r => openai.on('listening', r))
+await new Promise(r => models.on('listening', r))
+const modelsAt = 'http://127.0.0.1:' + models.address().port
+
+// Cloudflare's models only run on Cloudflare, so this puts a stand-in where the Worker expects them. The
+// rest is what gets deployed.
+const deploy = join(here, '../deploy'), config = JSON.parse(readFileSync(join(deploy, 'wrangler.jsonc'), 'utf8').replace(/^\s*\/\/.*$/gm, ''))
+assert.deepEqual(config.ai, { binding: 'AI' })
+delete config.ai
+writeFileSync(join(dir, 'site.js'), `import site, { Meter } from ${JSON.stringify(join(deploy, 'worker.js'))}
+export { Meter }
+const AI = { gateway: id => ({ run: what => fetch('${modelsAt}/gateway', { method: 'POST', body: JSON.stringify({ id, ...what }) }) }) }
+export default { fetch: (request, env, ctx) => site.fetch(request, { ...env, AI }, ctx) }`)
+writeFileSync(join(dir, 'wrangler.json'), JSON.stringify({ ...config, main: join(dir, 'site.js'), assets: { directory: join(deploy, config.assets.directory) } }))
 
 const words = text => ({ input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text }] }] })
+const says = (content, more = {}) => ({ model: 'glm-4.7-flash', messages: [{ role: 'user', content }], ...more })
+const chat = (body, headers = {}) => fetch(site + '/free/v1/chat/completions', { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body), headers })
 const ask = (body, headers = {}) => fetch(site + '/free/v1/responses', { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body), headers })
 const refused = async (status, r) => { assert.equal(r.status, status); return (await r.json()).error.message }
 
 let worker, hand, log = ''
 async function serve(vars) {
+  // Give what was just asked time to be counted.
+  if (worker) await sleep(500)
   worker?.kill('SIGINT')
   if (worker) await new Promise(r => worker.on('exit', r))
   const wrangler = process.env.WRANGLER ? [process.env.WRANGLER] : ['npx', '--yes', 'wrangler@4']
-  worker = spawn(wrangler[0], [...wrangler.slice(1), 'dev', '--port', sitePort, '--ip', '127.0.0.1', '--persist-to', join(dir, 'state'), ...Object.entries({ OPENAI_URL: 'http://127.0.0.1:' + openai.address().port, ...vars }).flatMap(([k, v]) => ['--var', k + ':' + v])],
-    { cwd: join(here, '../deploy'), env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' }, stdio: ['ignore', 'pipe', 'pipe'] })
+  worker = spawn(wrangler[0], [...wrangler.slice(1), 'dev', '--config', join(dir, 'wrangler.json'), '--port', sitePort, '--ip', '127.0.0.1', '--persist-to', join(dir, 'state'), ...Object.entries({ OPENAI_URL: modelsAt, ...vars }).flatMap(([k, v]) => ['--var', k + ':' + v])],
+    { cwd: deploy, env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' }, stdio: ['ignore', 'pipe', 'pipe'] })
   for (const s of [worker.stdout, worker.stderr]) s.on('data', d => { log += d })
   await until('the site is up\n' + log, () => fetch(site + '/free').then(r => r.ok, () => false), 60000)
 }
 
 try {
-  // Without a key there's no free model, and the page doesn't mention one.
-  await serve({})
-  assert.deepEqual(await (await fetch(site + '/free')).json(), { on: false })
+  // They can be turned off, and then the page doesn't mention them.
+  const offered = async () => (await (await fetch(site + '/free')).json()).models
+  await serve({ NEURONS_A_DAY: '0' })
+  assert.deepEqual(await offered(), [])
   await refused(404, await ask(words('hi')))
+  await refused(404, await chat(says('hi')))
   await launch('MAP nowhere.test 127.0.0.1')
   use(await openTab(site))
   await until('the page is up', () => page('document.querySelector("#provider")?.value === "claude"').catch(() => false))
@@ -57,12 +79,78 @@ try {
   assert.equal((await fetch(site + '/leech.wasm')).headers.get('content-type'), 'application/wasm')
   for (const secret of ['leech-hand', 'leech', '_headers']) assert.equal((await fetch(site + '/' + secret)).status, 404, secret)
 
-  // With a key it's the first choice, and needs nothing from whoever visits.
-  await serve({ OPENAI_API_KEY: SECRET, ORIGINS: 'https://other.example' })
+  // As it's deployed, a free model is the first choice, and needs nothing from whoever visits.
+  await serve({})
+  const nine = await offered()
+  assert.equal(nine.length, 9)
+  assert.equal(nine[0], 'glm-4.7-flash')
+  await refused(400, await ask(words('hi')))
+  await page.send('Page.reload')
+  await until('free is chosen', () => page('document.querySelector("#provider")?.value === "free" && document.querySelector("#model").value === "glm-4.7-flash" && document.querySelector("#key").hidden').catch(() => false))
+  assert.deepEqual(await page('[...document.querySelectorAll("#models option")].map(o => o.value)'), nine)
+  await shows('goes through this site to Cloudflare')
+  await shot('9-free')
+  script.push(reply('Hello from Cloudflare.'))
+  await tell('Hello')
+  await shows('Hello from Cloudflare.')
+  await shows('Free model glm-4.7-flash')
+  const sent1 = seen.at(-1)
+  assert.equal(sent1.url, '/gateway')
+  assert.equal(sent1.json.id, 'default')
+  assert.equal(sent1.json.provider + '/' + sent1.json.endpoint, 'workers-ai/v1/chat/completions')
+  assert.equal(sent1.json.headers['cf-aig-collect-log'], 'false')
+  assert.deepEqual(sent1.json.query.messages.map(m => m.role), ['system', 'user'])
+  assert.ok(sent1.json.query.tools.length)
+  // The reply goes back with the next message.
+  await tell('And again')
+  await until('the second request', () => seen.length === 2)
+  assert.equal(seen[1].json.query.messages[2].content, 'Hello from Cloudflare.')
+
+  // Whatever is asked for, this is what's sent.
+  assert.equal((await chat(says('hi', { model: 'qwen3.8-27b', max_tokens: 1e6, n: 9, tools: [] }))).status, 200)
+  assert.deepEqual(seen.at(-1).json.query, { model: '@cf/qwen/qwen3.8-27b', messages: [{ role: 'user', content: 'hi' }], stream: true, stream_options: { include_usage: true }, max_tokens: 4096 })
+  // A reply that was only a tool call has no words, which some of the models refuse.
+  await (await chat({ model: 'gpt-oss-20b', messages: [{ role: 'user', content: 'hi' }, { role: 'assistant', content: null, tool_calls: [] }] })).text()
+  assert.equal(seen.at(-1).json.query.messages[1].content, '')
+  const before = seen.length
+  for (const bad of ['', '{', '[]', 'null', { messages: [] }, says(null, { messages: [null] }), says('hi', { model: 5 }), says('hi', { model: 'glm-5.3' }), says('hi', { model: '@cf/zai-org/glm-4.7-flash' }), says('hi', { model: 'toString' }), says('hi', { model: 'gpt-6-luna' }),
+    says([{ type: 'image_url', image_url: { url: 'https://x' } }]), says('hi', { tools: [{ type: 'web_search' }] }), says('hi', { tools: {} })]) await refused(400, await chat(bad))
+  await refused(413, await chat(says('x'.repeat(200_000))))
+  await refused(403, await chat(says('hi'), { Origin: 'https://evil.example' }))
+  assert.equal(seen.length, before, 'none of that reached a model')
+
+  // What goes wrong there. The free amount can run out early, since the whole account shares it.
+  const wrong = code => ({ errors: [{ code, message: 'account 123' }], success: false })
+  script.push({ status: 429, body: wrong(3036) }, { status: 429, body: wrong(3040) }, { status: 403, body: wrong(3041) }, { status: 410, body: wrong(5028) }, { status: 500, body: wrong(1) }, { status: 400, error: { message: 'Too "long"' } })
+  assert.match(await refused(403, await chat(says('hi'))), /used up for today/)
+  for (const status of [429, 403, 400, 502]) assert.ok(!(await refused(status, await chat(says('hi')))).includes('123'))
+  assert.equal(await refused(400, await chat(says('hi'))), 'Too "long"')
+
+  // The limits count neurons. One request might use 300, and each gives back what it didn't use,
+  // sometimes only after the next one has started.
+  await serve({ NEURONS_EACH: '1000' })
+  for (let i = 0; i < 20; i++) { const r = await chat(says('hi')); assert.equal(r.status, 200, 'request ' + i); await r.text() }
+  const many = await Promise.all(Array.from({ length: 6 }, () => chat(says('hi')))), some = many.filter(r => r.ok).length
+  assert.ok(some >= 1 && some <= 3, some + ' got through')
+  assert.match(await refused(403, many.find(r => !r.ok)), /today's share/)
+  await Promise.all(many.map(r => r.bodyUsed || r.text()))
+  // One that used more than was counted is charged for all of it.
+  script.push(reply('Long.', [200_000, 0]))
+  await (await chat(says('hi'))).text()
+  await until('it is all counted', async () => { const r = await chat(says('hi')); await r.text(); return r.status === 403 })
+  await serve({ NEURONS_A_DAY: '200' })
+  assert.match(await refused(403, await chat(says('hi'))), /used up for today/)
+  await serve({ NEURONS_A_DAY: 'oops' })
+  assert.deepEqual(await offered(), [])
+
+  // With a key there's OpenAI's model too.
+  await serve({ NEURONS_A_DAY: '0', OPENAI_API_KEY: SECRET, ORIGINS: 'https://other.example' })
+  assert.deepEqual(await offered(), ['gpt-6-luna'])
+  seen.length = 0
+  await page('sessionStorage.clear(), localStorage.clear()')
   await page.send('Page.reload')
   await until('free is chosen', () => page('document.querySelector("#provider")?.value === "free" && document.querySelector("#key").hidden').catch(() => false))
   await shows('goes through this site to OpenAI')
-  await shot('9-free')
   script.push(answer('Hello from Luna.'))
   await tell('Hello')
   await shows('Hello from Luna.')
@@ -114,7 +202,7 @@ try {
   await serve({ OPENAI_API_KEY: SECRET, DOLLARS_A_DAY: 'oops' })
   await refused(403, await ask(words('hi')))
   assert.ok(!log.includes(SECRET))
-  console.log('ok: a free model that sends only what it should, and stops at its limits')
+  console.log('ok: free models that send only what they should, and stop at their limits')
 } catch (e) { console.error(log.slice(-3000)); throw e } finally {
-  close(); hand?.kill(); worker?.kill('SIGINT'); openai.close(); openai.closeAllConnections()
+  close(); hand?.kill(); worker?.kill('SIGINT'); models.close(); models.closeAllConnections()
 }

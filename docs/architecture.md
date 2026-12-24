@@ -20,7 +20,7 @@ flowchart LR
 | [`page`](../page) | The chat page. Moves bytes between `core`, IndexedDB, the model and the hands. |
 | [`hand`](../hand) | Runs commands, serves the page, and sends requests for companies that turn browsers away. |
 | [`cli`](../cli) | The terminal version: `core` with rows in files, requests sent by `curl`, and the hand's code to run commands. |
-| [`deploy`](../deploy) | The Cloudflare site with the free model. |
+| [`deploy`](../deploy) | The Cloudflare site with the free models. |
 | [`bench`](../bench) | The benchmark. |
 
 ## One turn
@@ -83,8 +83,8 @@ change old chats.
 | --- | --- |
 | `Claude` | Claude, with its own summaries and fallbacks |
 | `Messages` | DeepSeek, OpenRouter, and Claude on OpenCode |
-| `Responses` | OpenAI, a ChatGPT plan, and the free model |
-| `Chat` | GLM, Ollama, and most others |
+| `Responses` | OpenAI, a ChatGPT plan, and `gpt-6-luna` as a free model |
+| `Chat` | GLM, Ollama, the other free models, and most others |
 
 [`wire.blood`](../core/wire.blood) writes requests, and `stream.blood` and `stream_openai.blood` read replies. A reply goes
 back to its company exactly as it came, thinking included.

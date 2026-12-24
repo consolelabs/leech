@@ -1,7 +1,7 @@
 # Put it on the web
 
 The page is a folder of plain files, so any web host can serve it. Chats stay in each visitor's browser, and
-the host never sees them, unless you add the free model.
+the host never sees them, except those on a free model.
 
 ```sh
 ./build.sh
@@ -9,15 +9,16 @@ the host never sees them, unless you add the free model.
 
 This makes `dist/site`. Publish only that folder: the rest of `dist` is programs for your own computer.
 
-| Host | Page | Free model |
+| Host | Page | Free models |
 | --- | --- | --- |
 | [Cloudflare](#cloudflare) | Yes | Yes |
 | [Vercel](#vercel) | Yes | From a Cloudflare one |
 | [Netlify](#netlify) | Yes | From a Cloudflare one |
 | [Any other](#any-other-host) | Yes, over HTTPS | From a Cloudflare one |
 
-None of these has been deployed for real yet. The Cloudflare setup is tested with Cloudflare's own local server and a
-stand-in for OpenAI (`node test/free.mjs`).
+None of these has been deployed for real yet. The Cloudflare setup ran on Cloudflare's own local server, with the real
+models once. Its tests use the same server and
+stand-ins for the models (`node test/free.mjs`).
 
 ## Cloudflare
 
@@ -28,12 +29,58 @@ cd deploy
 npx wrangler@4 deploy
 ```
 
-It asks you to sign in, then prints the address. Visitors bring their own key until you add a free model.
+It asks you to sign in, then prints the address. Visitors can chat right away on a free model, or bring their own key.
 
-### Add a free model
+### The free models
 
-Visitors can then chat without a key, on `gpt-6-luna`. **You pay for it.** OpenAI charges $0.10 for a million tokens
-in and $0.50 for a million out (December 2026).
+Cloudflare runs these itself and gives every account [10,000 neurons a day](https://developers.cloudflare.com/workers-ai/platform/pricing/)
+for nothing. A neuron is its unit for how much work a model does. The site stops at about that amount. On Workers Free,
+Cloudflare stops there too, so there's no bill. On Workers Paid, you pay $0.011 for every 1,000 neurons above it. That can
+happen if something else in your account uses neurons too, or by a little if a request takes more than expected.
+
+On 2026-12-24 each of them wrote a file and read it back with `leech`'s tools, on the real page. That was one short task, so it
+says nothing about which is best at long ones.
+
+| Model | Neurons for a million tokens in | Out | Requests a day |
+| --- | --- | --- | --- |
+| `glm-4.7-flash` (the first choice) | 5,500 | 36,400 | 260 |
+| `gemma-4-26b-a4b-it` | 9,091 | 27,273 | 186 |
+| `gpt-oss-20b` | 18,182 | 27,273 | 100 |
+| `gpt-oss-120b` | 31,818 | 68,182 | 55 |
+| `qwen3.8-27b` | 40,909 | 290,909 | 34 |
+| `mistral-small-3.1-24b-instruct` | 31,876 | 50,488 | 57 |
+| `llama-4-scout-17b-16e-instruct` | 24,545 | 77,273 | 68 |
+| `granite-4.0-h-micro` | 1,542 | 10,158 | 929 |
+| `phonellm-mini-alpha-2` | 5,455 | 21,818 | 295 |
+
+The last column is an estimate for everyone together, with 5,000 tokens in and 300 out. Each tool a model uses is one
+more request, and long chats take more. These are all the models of December 2026 that need no paid plan, can use tools, hold
+a chat of 100,000 tokens and have a listed price.
+
+The limits are in [`deploy/wrangler.jsonc`](../deploy/wrangler.jsonc). Deploy again after changing them.
+
+| Setting | At first | What it does |
+| --- | --- | --- |
+| `NEURONS_A_DAY` | `10000` | The most everyone together can use in a day. `0` turns these models off |
+| `NEURONS_EACH` | `3000` | The most one person (one IP address) can use in a day |
+| `DOLLARS_A_DAY` | `1` | The same as the first, for `gpt-6-luna` |
+| `DOLLARS_EACH` | `0.10` | The same as the second, for `gpt-6-luna` |
+| `ORIGINS` | none | Other sites whose pages may use them |
+
+- **How it counts:** a request is counted at about the most it could use, and corrected once the model says what it did use.
+  The prices are in [`deploy/worker.js`](../deploy/worker.js). Everything starts over at 00:00 UTC.
+- **What it lets through:** words and tool calls, up to 200 KB. No pictures, no web search, no other models.
+- **Who can use it:** anyone. Other websites are refused, but a program can pretend to be your page. The limits are
+  what protects you.
+- **What it sees:** these chats pass through your site on their way to the model. The code doesn't save or log them, and asks
+  Cloudflare's gateway not to either. The gateway does by default, so after your first message, check in the dashboard that
+  the logs of the gateway `default` are empty. The site counts usage under a scrambled form of each IP address, and deletes the counts when
+  the next day's first message comes in.
+
+### Add gpt-6-luna
+
+This one costs money, and **you pay for it**. OpenAI charges $0.10 for a million tokens in and $0.50 for a million out
+(December 2026).
 
 1. In the [OpenAI dashboard](https://platform.openai.com), make a project just for this. Under **Settings**, **Limits**, set
    a monthly spend limit and turn on **Enforce a hard limit**. Without that, OpenAI only sends you an email.
@@ -44,39 +91,20 @@ in and $0.50 for a million out (December 2026).
    npx wrangler@4 secret put OPENAI_API_KEY
    ```
 
-Reload the site. **Free model** is now the first choice.
-
-The limits are in [`deploy/wrangler.jsonc`](../deploy/wrangler.jsonc). Deploy again after changing them.
-
-| Setting | At first | What it does |
-| --- | --- | --- |
-| `DOLLARS_A_DAY` | `1` | The most everyone together can use in a day |
-| `DOLLARS_EACH` | `0.10` | The most one person (one IP address) can use in a day |
-| `ORIGINS` | none | Other sites whose pages may use it |
-
-- **How it counts:** a request is counted at the most it could cost, and corrected once OpenAI says what it used. The
-  prices are in [`deploy/worker.js`](../deploy/worker.js), so update them if you change the model. Your OpenAI
-  limit is the one that can't be wrong.
-- **What it lets through:** words and tool calls, up to 200 KB. No pictures, no web search, no other model.
-- **Who can use it:** anyone. Other websites are refused, but a program can pretend to be your page. The limits are
-  what protects you.
-- **What it sees:** chats on the free model pass through your site on their way to OpenAI. The code doesn't save or
-  log them. It counts usage under a scrambled form of each IP address, sends that to OpenAI too so they can block one person
-  instead of you, and deletes the counts when the next day's first message comes in.
-
-To turn it off, run `npx wrangler@4 secret delete OPENAI_API_KEY`.
+Reload the site, and `gpt-6-luna` is in the list of free models. OpenAI also gets the scrambled address, so it can block
+one person instead of you. To remove the model, run `npx wrangler@4 secret delete OPENAI_API_KEY`.
 
 ### Use it in the terminal and on other sites
 
 Put your site's address in `FREE` in [`core/providers.blood`](../core/providers.blood), such as
-`https://leech.example.workers.dev`, and run `./build.sh`. The terminal version then starts on the free model if you have
+`https://leech.example.workers.dev`, and run `./build.sh`. The terminal version then starts on a free model if you have
 no key, and so does a page served by a hand.
 
 For a page on another host, do two more things:
 
 - Add that page's address to `ORIGINS`, and deploy the Worker again.
 - Add your `FREE` address after `connect-src 'self'` in `page/_headers` and `page/vercel.json`, then build and publish the
-  page again. Browsers block the free model otherwise.
+  page again. Browsers block the free models otherwise.
 
 ## Vercel
 
@@ -104,6 +132,16 @@ Copy `dist/site` there, and check three things:
 - The headers from `page/_headers` are sent. They stop anything else from loading into a page that holds API keys. GitHub
   Pages can't send them, so use another host.
 
+## Why the free models are on Cloudflare
+
+Vercel and Netlify give something away too, but `leech` doesn't use it (December 2026):
+
+- **[Vercel](https://vercel.com/docs/ai-gateway/pricing)** includes $5 a month for models on its AI Gateway, for some models
+  only and with lower limits. That ends once you buy credits.
+- **[Netlify](https://docs.netlify.com/manage/accounts-and-billing/billing/billing-for-credit-based-plans/pricing-for-ai-features/)**
+  takes 180 credits for each dollar of models. The free plan has 300 a month for everything, about $1.66 if models used all
+  of it. **When they run out, all your Netlify sites go offline.**
+
 ## Connect your computer to the site
 
 Start a hand with the site's address, then click **Add hand** and paste the link it prints:
@@ -125,7 +163,7 @@ Start a hand with the site's address, then click **Add hand** and paste the link
 | ChatGPT plan | No | Yes | Yes |
 | OpenCode Zen and Go | With a hand on `--relay` | With `--relay` | Yes |
 | Ollama | If you allow the site, see below | Yes | Yes |
-| Free model | On your Cloudflare site | With `FREE` | With `FREE` |
+| Free models | On your Cloudflare site | With `FREE` | With `FREE` |
 
 Ollama refuses websites it doesn't know. To allow yours, start it with
 `OLLAMA_ORIGINS=https://leech.example.workers.dev`.

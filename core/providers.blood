@@ -52,8 +52,8 @@ pub struct Provider {
 }
 
 /// The address of a site that runs deploy/worker.js, such as `https://leech.example.workers.dev`. With
-/// one, the free model also works in the terminal and on pages from anywhere else. Whoever deployed it
-/// pays for it, so there's none to begin with. That site's own page needs nothing here.
+/// one, the free models also work in the terminal and on pages from anywhere else. They use up the
+/// account of whoever deployed it, so there's none to begin with. That site's own page needs nothing here.
 pub const FREE: str = ""
 
 priv fn bearer() -> Vec<Header> { [Header { name: "Authorization", value: "Bearer {key}" }] }
@@ -71,10 +71,17 @@ const SHOW_THINKING: str = ",\"thinking\":{\"type\":\"adaptive\",\"display\":\"s
 
 pub fn providers() -> Vec<Provider> {
     [
-        // The site decides on the model, and keeps requests small.
+        // The site only takes the models it knows, which deploy/worker.js lists, and keeps requests small.
         Provider {
-            id: "free", name: "Free model", models: ["gpt-6-luna"], shorten_at: 24000,
-            ways: [Way { format: .Responses, url: "$FREE/free/v1/responses" }],
+            id: "free", name: "Free model", shorten_at: 24000,
+            models: [
+                "glm-4.7-flash", "gemma-4-26b-a4b-it", "gpt-oss-20b", "gpt-oss-120b", "qwen3.8-27b", "mistral-small-3.1-24b-instruct",
+                "llama-4-scout-17b-16e-instruct", "granite-4.0-h-micro", "phonellm-mini-alpha-2",
+            ],
+            ways: [
+                Way { format: .Chat, url: "$FREE/free/v1/chat/completions" },
+                Way { format: .Responses, url: "$FREE/free/v1/responses", only: ["gpt-6"] },
+            ],
         },
         Provider {
             id: "claude", name: "Claude", keys: "https://platform.claude.com/settings/keys", env: "ANTHROPIC_API_KEY",

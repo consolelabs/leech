@@ -4,14 +4,18 @@
   "main": "worker.js",
   "compatibility_date": "2026-12-01",
   "assets": { "directory": "../dist/site" },
+  "ai": { "binding": "AI" },
   "durable_objects": { "bindings": [{ "name": "METER", "class_name": "Meter" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Meter"] }],
   "vars": {
-    // What the free model may cost you, and what one person may use of that. It's off until you set
-    // the secret OPENAI_API_KEY.
+    // What the free models may use of your Cloudflare account, and what one person may use of that. Up to
+    // 10,000 neurons a day cost nothing. "0" turns them off.
+    "NEURONS_A_DAY": "10000",
+    "NEURONS_EACH": "3000",
+    // The same in dollars, for gpt-6-luna. It's only offered once you set the secret OPENAI_API_KEY.
     "DOLLARS_A_DAY": "1",
     "DOLLARS_EACH": "0.10",
-    // Other sites whose pages may use it, with a space between them.
+    // Other sites whose pages may use them, with a space between them.
     "ORIGINS": ""
   }
 }

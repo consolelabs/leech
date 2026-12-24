@@ -70,6 +70,17 @@ test "Chat Completions from servers that bend the rules" {
     let two = heard(.Chat, [r#"{"choices":[{"delta":{"tool_calls":[{"id":"x","function":{"name":"a","arguments":"{}"}},{"id":"y","function":{"name":"b","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}"#]).reply()
     let .Whole { uses: both, .. } = two else { assert false; return }
     assert both.len() == 2 && both[1].id == "y"
+    // Cloudflare, for Mistral and Llama: a piece that is a number.
+    let count = heard(.Chat, [r#"{"choices":[{"delta":{"content":"There are "}}]}"#, r#"{"choices":[{"delta":{"content":3}}]}"#, r#"{"choices":[{"delta":{"content":" files"},"finish_reason":"stop"}]}"#]).reply()
+    let .Whole { content, .. } = count else { assert false; return }
+    assert content == r#"{"role":"assistant","content":"There are 3 files"}"#
+    let digits = heard(.Chat, [r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"x","function":{"name":"a","arguments":"{\"n\":"}}]}}]}"#, r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":42}}]}}]}"#, r#"{"choices":[{"delta":{"content":null,"tool_calls":[{"index":0,"function":{"arguments":"}"}}]},"finish_reason":"tool_calls"}]}"#]).reply()
+    let .Whole { uses: counted, .. } = digits else { assert false; return }
+    assert counted[0].input == r#"{"n":42}"#
+    // Granite: the input as text inside of JSON.
+    let wrapped = heard(.Chat, [r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"x","function":{"name":"a","arguments":"\"{\\n \\\"b\\\": \\\"ls\\\"}\""}}]},"finish_reason":"tool_calls"}]}"#]).reply()
+    let .Whole { uses: plain, .. } = wrapped else { assert false; return }
+    assert plain[0].input == "{\n \"b\": \"ls\"}"
 
     let half = r#"{"choices":[{"delta":{"content":"par"}}]}"#
     assert heard(.Chat, [half.clone()]).broken() is .Some(_)
@@ -148,7 +159,7 @@ test "every provider has a way to be reached, and every tool list fits" {
         for other in ids { assert other != p.id }
         ids.push(p.id.clone())
         assert !p.ways.is_empty() && p.ways[0].only.is_empty()
-        for w in p.ways { assert w.url.starts_with("https://") || p.keys.is_empty() && (w.url.starts_with("http://127.0.0.1:") || w.url == "/free/v1/responses") }
+        for w in p.ways { assert w.url.starts_with("https://") || p.keys.is_empty() && (w.url.starts_with("http://127.0.0.1:") || w.url.starts_with("/free/v1/")) }
         for model in ["", "other"] {
             if model.is_empty() && p.models.is_empty() { continue }
             let some: Vec<Saved> = []
@@ -160,6 +171,8 @@ test "every provider has a way to be reached, and every tool list fits" {
     assert (try Leech.new().set_up(Setup { provider: "nobody" })) is .Err(.UnknownProvider)
     let zen = provider("zen") ?? fail Error.UnknownProvider
     assert zen.way("gpt-6.3-astra").format == .Responses && zen.way("claude-opus-5-6").format == .Messages && zen.way("glm-5.3").format == .Chat
+    let free = provider("free") ?? fail Error.UnknownProvider
+    assert free.way("gpt-oss-20b").format == .Chat && free.way("gpt-6-luna").format == .Responses
     let h = zen.way("glm-5.3").headers_for("k", "c1")
     assert h[0].value == "Bearer k" && h[3].value == "c1"
 }
