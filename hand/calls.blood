@@ -12,19 +12,23 @@ pub enum State {
     Lost,
 }
 
-/// $1 record, $2 folder to run in. `set -m` gives the command a process group of its own, so stopping
-/// it stops everything it started.
-priv const START: str = r#"set -m
-( cd "$2" && sh "$1/command" >"$1/output" 2>&1 <"$1/input"; echo $? >"$1/exit.part"; mv "$1/exit.part" "$1/exit" ) >/dev/null 2>&1 </dev/null &
+/// $1 record, $2 folder to run in. The command gets a process group of its own, so stopping it stops
+/// everything it started. `setsid` does that on Linux, where some shells ignore `set -m` without a
+/// terminal. macOS has no `setsid`, and its shell doesn't ignore it.
+priv const START: str = r#"run='cd "$2" && sh "$1/command" >"$1/output" 2>&1 <"$1/input"; echo $? >"$1/exit.part"; mv "$1/exit.part" "$1/exit"'
+if command -v setsid >/dev/null 2>&1; then group=setsid; else group=; set -m; fi
+$group sh -c "$run" leech "$1" "$2" >/dev/null 2>&1 </dev/null &
 echo $! >"$1/pid""#
 
 /// Prints running, done or lost. A pid can be reused after a reboot, so it has to still be ours.
 priv const LOOK: str = r#"alive() { pid=$(cat "$1/pid" 2>/dev/null) && ps -o command= -p "$pid" 2>/dev/null | grep -qF -- "$1"; }
 if [ -f "$1/exit" ]; then echo done; elif alive "$1"; then echo running; elif [ -f "$1/exit" ]; then echo done; else echo lost; fi"#
 
-priv const STOP: str = r#"pid=$(cat "$1/pid") && ps -o command= -p "$pid" | grep -qF -- "$1" || exit 0
-kill -TERM -- "-$pid"; sleep 0.3; kill -KILL -- "-$pid" 2>/dev/null
-[ -f "$1/exit" ] || echo "stopped by the user" >"$1/exit""#
+/// Says it's stopped only if it is.
+priv const STOP: str = r#"ours() { ps -o command= -p "$pid" | grep -qF -- "$1"; }
+pid=$(cat "$1/pid") && ours "$1" || exit 0
+kill -s TERM -- "-$pid"; sleep 0.3; kill -s KILL -- "-$pid" 2>/dev/null
+[ -f "$1/exit" ] || ours "$1" || echo "stopped by the user" >"$1/exit""#
 
 priv const HEAD: u64 = 10_000
 priv const TAIL: u64 = 20_000

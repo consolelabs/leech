@@ -27,10 +27,11 @@ pub struct Heard {
 
 /// $1 folder. The key comes on stdin and goes on through a pipe, so it's never in a file or in the
 /// list of running programs.
-priv const SEND: str = r#"set -m
-conf=$(cat)
-( printf '%s\n' "$conf" | curl -q -sS --no-buffer --config - --suppress-connect-headers --dump-header "$1/head" --output "$1/reply" 2>"$1/error"
-echo $? >"$1/exit.part"; rm -f "$1/body"; mv "$1/exit.part" "$1/exit" ) >/dev/null 2>&1 </dev/null &
+priv const SEND: str = r#"conf=$(cat)
+run='curl -q -sS --no-buffer --config - --suppress-connect-headers --dump-header "$1/head" --output "$1/reply" 2>"$1/error"
+echo $? >"$1/exit.part"; rm -f "$1/body"; mv "$1/exit.part" "$1/exit"'
+if command -v setsid >/dev/null 2>&1; then printf '%s\n' "$conf" | setsid sh -c "$run" leech "$1" >/dev/null 2>&1 &
+else set -m; ( printf '%s\n' "$conf" | sh -c "$run" leech "$1" ) >/dev/null 2>&1 </dev/null & fi
 echo $! >"$1/pid""#
 
 priv fn clean(text: str) -> bool {

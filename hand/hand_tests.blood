@@ -113,3 +113,16 @@ test "clearing old requests never follows a link" {
         assert !std.sys.Fs.exists("$folder/asks/old")?
     }
 }
+
+test "stopping a command stops all of it" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        let folder = sh("mktemp -d", [])?.trim()
+        defer { let _ = try std.sys.Fs.remove_tree(folder) }
+        let records = "$folder/.leech"
+        std.sys.Fs.make_dir_all(records)?
+        assert start(records, folder, "a", "touch began; (sleep 1; touch child) & sleep 1; touch late", "")? == .Running
+        let _ = sh(r#"n=0; until [ -f "$1/began" ] || [ $n = 50 ]; do sleep 0.1; n=$((n+1)); done"#, [folder.clone()])?
+        assert stop(records, "a")? == State.Done { output: "\n[exit stopped by the user]", is_error: true }
+        assert sh(r#"sleep 1.5; ls "$1""#, [folder.clone()])? == "began\n"
+    }
+}
