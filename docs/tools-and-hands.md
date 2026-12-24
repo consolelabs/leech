@@ -2,6 +2,19 @@
 
 A tool is something the model can ask for. A hand is a small program that runs tools on a computer.
 
+## The tools it comes with
+
+| Tool | Where it runs | Asks first | What it does |
+| --- | --- | --- | --- |
+| `read_file`, `write_file` | The browser tab | No | The chat's own notes. They aren't files on your computer. |
+| `shell` | A hand, or the terminal | Yes | Runs a command |
+| `read_file` | A hand, or the terminal | Yes | Reads a real file, up to 28,000 bytes at a time |
+| `edit_file` | A hand, or the terminal | Yes | Replaces one piece of text in a real file, or creates a file |
+
+`edit_file` changes nothing unless the old text is in the file exactly once, so what you approve is what happens. The file is
+replaced in one step and keeps its permissions. Both file tools take UTF-8 text files of up to 10 MB, and can reach files outside
+the folder.
+
 ## Add a tool
 
 A chat keeps the tools it started with, because Claude rejects a chat whose tools change halfway. New
@@ -20,7 +33,7 @@ harmless. The chat's own files (`read_file` and `write_file`) are made this way.
 ```
 
 **On your computer.** Put a JSON file in a folder, and start the hand with `--tools that/folder`. The
-file's name is the tool's name. The command gets the input as JSON on stdin, and what it prints is the
+file's name is the tool's name, and can't be `shell`, `read_file` or `edit_file`. The command gets the input as JSON on stdin, and what it prints is the
 answer. This is `tools/issues.json`:
 
 ```json
@@ -46,6 +59,8 @@ If the page isn't on port 8377, also pass its address with `--origin`. For a pag
 
 Click **Add hand** in the page and paste the link it prints. The model sees each hand's tools with its name
 in front, such as `laptop_shell` and `notes_shell`.
+
+A hand's `edit_file` is shown as before and after if its input is exactly `path`, `old_text` and `new_text`.
 
 A hand on another machine should work the same way through an SSH tunnel, though this hasn't been tried yet.
 Build `leech-hand` for that machine and use the same port on both ends:

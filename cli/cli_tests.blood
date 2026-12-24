@@ -101,3 +101,16 @@ test "model names from both kinds of list" {
     assert listed(std.bytes.of_str(r#"{"models":[{"slug":"a","visibility":"list"},{"slug":"b","visibility":"hide"}]}"#)) == ["a"]
     assert listed([]).is_empty()
 }
+
+fn plain(input: str) -> str {
+    let out = ""
+    for l in call_lines("computer_edit_file", input, 80) { for c in cells(l, "") { out.push(c.text) }; out.push("\n") }
+    out
+}
+
+test "an edit is shown whole, or as it came" {
+    let shown = plain(r#"{"path":"a.txt","old_text":"one\n\ttwo","new_text":"three"}"#)
+    for line in ["✎ a.txt\n", "- one", "- ⇥ two", "+ three"] { assert shown.contains(line) }
+    assert plain(r#"{"path":"a.txt","old_text":"","new_text":"x"}"#).contains("a.txt (new file)")
+    for odd in [r#"{"path":"a","old_text":"b\r","new_text":"b"}"#, r#"{"path":"a","old_text":"b","new_text":"c","more":"d"}"#] { assert plain(odd).contains("edit_file {") }
+}

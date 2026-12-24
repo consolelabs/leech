@@ -44,6 +44,9 @@ const script = [
   { events: [long, ...say(0, 'Shorter now.'), ...stop('end_turn')] },
   { status: 400 },
   { events: [start, ...say(0, 'Long but fine.'), ...stop('end_turn')] },
+  // A new chat that changes a real file.
+  { events: [start, ...tool(0, 'toolu_p', 'laptop_read_file', { path: 'real.txt' }), ...tool(1, 'toolu_q', 'laptop_edit_file', { path: 'real.txt', old_text: 'two\n', new_text: 'two ✓\n\t2.5\n' }), ...stop('tool_use')] },
+  { events: [start, ...say(0, 'Changed it.'), ...stop('end_turn')] },
 ]
 const claude = createServer(certificate('api.anthropic.com'), async (req, res) => {
   const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': req.headers['access-control-request-headers'] ?? '' }
@@ -199,7 +202,7 @@ try {
   await shows('now on clock')
   await shot('4-two-hands')
   const offered = JSON.parse(seen[9].body).tools
-  assert.deepEqual(offered.map(t => t.name), ['read_file', 'write_file', 'laptop_shell', 'laptop_count', 'clock_now'])
+  assert.deepEqual(offered.map(t => t.name), ['read_file', 'write_file', 'laptop_shell', 'laptop_read_file', 'laptop_edit_file', 'laptop_count', 'clock_now'])
   await page('[...document.querySelectorAll("button")].filter(b => b.textContent === "Run").forEach(b => b.click())')
   await shows('Counted.')
   const [time, count, file, bad] = JSON.parse(seen[10].body).messages.at(-1).content
@@ -258,6 +261,20 @@ try {
   assert.ok(JSON.parse(seen[18].body).compaction && !JSON.parse(seen[19].body).compaction)
   assert.ok(seen[19].body.startsWith(seen[17].body.slice(0, -2)))
   assert.equal(seen.length, 20)
+
+  // A real file is read and changed, each after a yes. The change is shown as before and after.
+  writeFileSync(join(folder, 'real.txt'), 'one\ntwo\nthree\n')
+  await click('New chat')
+  await until('new chat', () => page('document.querySelector("#log").children.length === 0 && document.body.innerText.includes("clock")').catch(() => false))
+  await tell('Change it')
+  await shows('edit_file on laptop')
+  await shows('+ ⇥ 2.5')
+  await shot('6-edit')
+  assert.equal(readFileSync(join(folder, 'real.txt'), 'utf8'), 'one\ntwo\nthree\n')
+  await page('[...document.querySelectorAll("button")].filter(b => b.textContent === "Run").forEach(b => b.click())')
+  await shows('Changed it.')
+  assert.deepEqual(JSON.parse(seen[21].body).messages.at(-1).content.map(c => c.content), ['one\ntwo\nthree\n', 'Changed real.txt.'])
+  assert.equal(readFileSync(join(folder, 'real.txt'), 'utf8'), 'one\ntwo ✓\n\t2.5\nthree\n')
 
   // A hand that lies about itself or has a tool Claude would reject is left out, and says why.
   let hello

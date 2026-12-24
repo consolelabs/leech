@@ -28,3 +28,60 @@ test "the status and the wait come from the last answer" {
     read_head("HTTP/1.1 103 Early Hints\r\n\r\nHTTP/2 429\r\nRetry-After: 7\r\n\r\n", mut h)
     assert h.status == 429 && h.wait == "7"
 }
+
+priv fn refusal(text: str, old: str, new: str) -> str { try { changed(text, old, new)?; "" } catch { Refused { why } => why.clone() } }
+
+test "an edit changes the one place that matches, or nothing" {
+    assert changed("a é b", "é", "é é")? == "a é é b"
+    assert changed("one\n", "one\n", "")? == ""
+    assert refusal("aaa", "aa", "b").contains("2 times")
+    assert refusal("éé", "é", "e").contains("2 times")
+    assert refusal("a", "a", "a").contains("the same")
+    assert refusal("a\n", "b", "c").contains("isn't in the file")
+    assert refusal("a\r\nb\r\n", "a\nb", "c").contains("\\r\\n")
+}
+
+test "a long file comes in parts that say where to go on" {
+    assert some_lines("a\nb\nc", 1, 2000)? == "a\nb\nc"
+    assert some_lines("a\nb\nc\n", 1, 3)? == "a\nb\nc\n"
+    assert some_lines("a\nb\nc\n", 2, 1)? == "b\n[Lines 2 to 2 of 3. To go on, read from_line 3.]"
+    assert some_lines("a\nb\nc\n", 3, 9)? == "c\n[Lines 3 to 3 of 3.]"
+    assert some_lines("", 1, 1)? == "(empty file)"
+    let long = some_lines("é".repeat(20_000), 1, 1)?
+    assert long.len() < 28_200 && long.contains("40000 bytes long")
+    let many = some_lines("0123456789\n".repeat(5000), 1, 5000)?
+    assert many.len() < 28_200 && many.contains("[Lines 1 to 2545 of 5000. To go on, read from_line 2546.]")
+}
+
+test "file calls: once each, links and permissions kept, bad bytes left alone" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        let folder = sh("mktemp -d", [])?.trim()
+        defer { let _ = try std.sys.Fs.remove_tree(folder) }
+        let records = "$folder/.leech"
+        std.sys.Fs.make_dir_all(records)?
+        let _ = sh(r#"cd "$1" && printf 'x=1\n' >run.sh && chmod 755 run.sh && ln -s run.sh link && printf 'a\377b' >bad && printf 'x' >fixed && chmod 444 fixed"#, [folder.clone()])?
+        let offers = built_in("laptop", folder)
+        let edit = r#"{"path":"link","old_text":"x=1","new_text":"x=1 x=1"}"#
+        let done = State.Done { output: "Changed link.", is_error: false }
+        assert call(offers, records, folder, "a", "edit_file", edit)? == .Some(done)
+        assert call(offers, records, folder, "a", "edit_file", edit)? == .Some(State.Done { output: "Changed link.", is_error: false })
+        assert sh(r#"cd "$1" && cat run.sh && test -L link && test -x run.sh && ls -A"#, [folder.clone()])? == "x=1 x=1\n.leech\nbad\nfixed\nlink\nrun.sh\n"
+        for (id, input) in [
+            ("b", r#"{"path":"bad","old_text":"a","new_text":"c"}"#), ("c", r#"{"path":"fixed","old_text":"x","new_text":"y"}"#),
+            ("d", r#"{"path":"run.sh","old_text":"","new_text":"y"}"#), ("e", r#"{"path":"no","old_text":"a","new_text":"y"}"#),
+            ("f", r#"{"path":".","old_text":"a","new_text":"y"}"#), ("k", r#"{"path":"~/x","old_text":"","new_text":"y"}"#),
+        ] {
+            let got = call(offers, records, folder, id, "edit_file", input)?
+            assert got is .Some(State.Done { is_error: true, .. })
+        }
+        assert sh(r#"cd "$1" && cat run.sh fixed && od -An -tx1 bad | tr -d ' \n'"#, [folder.clone()])? == "x=1 x=1\nx61ff62"
+        let made = call(offers, records, folder, "g", "edit_file", r#"{"path":"new/it's $HOME.txt","old_text":"","new_text":"hi"}"#)?
+        assert made is .Some(State.Done { is_error: false, .. })
+        assert call(offers, records, folder, "h", "read_file", r#"{"path":"new/it's $HOME.txt"}"#)? == .Some(State.Done { output: "hi", is_error: false })
+        assert !std.sys.Fs.exists("$folder/~")? && !std.sys.Fs.exists("$records/a/new")? && !std.sys.Fs.exists("$records/c/new")?
+        // Cut off before it could say how it ended.
+        std.sys.Fs.create_dir_mode("$records/i", 0o700)?
+        assert call(offers, records, folder, "i", "edit_file", edit)? == .Some(.Lost)
+        assert call(offers, records, folder, "j", "nothing", "{}")? is .None
+    }
+}

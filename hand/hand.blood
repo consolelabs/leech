@@ -143,8 +143,8 @@ priv fn answer(req: http.Request, c: Config) -> http.Response needs { std.sys.Fs
     if route == START_ASK || route == HEAR_ASK || route == STOP_ASK { return relay(req, route, "${c.records}/.asks", id, c)? }
     let body = try std.json.decode_bytes<Run>(req.body_bytes())
     let .Ok(run) = body else { return http.Response.status(400) }
-    let .Some(command) = command_for(c.offers.view_of(), run.tool, run.input) else { return http.Response.status(400) }
-    http.Response.json(200, start(c.records, c.folder, id, command, if run.tool == "shell" { "" } else { run.input.clone() })?)
+    let .Some(state) = call(c.offers.view_of(), c.records, c.folder, id, run.tool, run.input)? else { return http.Response.status(400) }
+    http.Response.json(200, state)
 }
 
 priv fn relay(req: http.Request, route: u32, asks: str, id: str, c: Config) -> http.Response needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
@@ -191,7 +191,7 @@ pub fn main() -> u8 needs { std.sys.Env } fails { std.sys.IoError, std.os.Errno,
             return 2
         }
         let folder = std.sys.Fs.resolve(a.paths[0])?
-        let offers: Vec<Offer> = [shell(a.name, folder)]
+        let offers: Vec<Offer> = built_in(a.name, folder)
         if !a.tools.is_empty() {
             let more = try { read_tools(a.tools)? } catch {
                 BadTool { file } => { std.sys.Stdio.eprintln("${a.tools}/$file isn't a tool this hand can use. See the README."); return 2 }

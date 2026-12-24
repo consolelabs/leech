@@ -290,8 +290,7 @@ priv fn Chat.tool(mut c: Chat, a: App) needs { std.sys.Fs, std.sys.Process } fai
         // Commands leave a record here before they start, so this one never did.
         .Unknown => {
             if o.need == .Check { c.keep(c.leech.approve(o.call)?)? }
-            let .Some(command) = leech.hand.command_for(a.offers, o.ask.tool, o.ask.input) else { return c.finish(o.call, "The tool ${o.ask.tool} is no longer offered.", true)? }
-            let _ = leech.hand.start(a.records, a.folder, id, command, if o.ask.tool == "shell" { "" } else { o.ask.input.clone() })?
+            if leech.hand.call(a.offers, a.records, a.folder, id, o.ask.tool, o.ask.input)? is .None { return c.finish(o.call, "The tool ${o.ask.tool} is no longer offered.", true)? }
         }
     }
 }
@@ -590,11 +589,34 @@ priv fn command_of(input: str) -> Option<str> {
     .None
 }
 
+priv struct Edit { path: str, old: str, new: str }
+
+/// An edit that can be shown as before and after. One with anything else in it, or with characters that
+/// wouldn't show, is shown as it came instead.
+priv fn edit_of(input: str) -> Option<Edit> {
+    let parsed = try std.json.Value.parse(input)
+    let .Ok(v) = parsed else { return .None }
+    if v.len() != 3 { return .None }
+    let e = Edit { path: v.get_view("path")?.as_str()?, old: v.get_view("old_text")?.as_str()?, new: v.get_view("new_text")?.as_str()? }
+    for ch in "${e.path}${e.old}${e.new}".chars() { if ch < 32 && ch != 9 && ch != 10 || ch >= 127 && ch < 160 { return .None } }
+    if e.path.contains("\n") || e.path.contains("\t") { return .None }
+    .Some(e)
+}
+
+/// One side of an edit, marked line by line. Tabs are drawn, since an edit may only change those.
+priv fn side(mark: str, text: str, look: str, width: u64) -> Vec<str> { block("    $mark", "    $mark", text.replace("\t", "⇥ "), look, width) }
+
 /// A call as it will run, whole, so nothing is approved unseen.
 priv fn call_lines(name: str, input: str, width: u64) -> Vec<str> {
     let tool = if name.starts_with("${PLACE}_") { name[PLACE.len() + 1..name.len()].clone() } else { name.clone() }
     let command: Option<str> = if tool == "shell" { command_of(input) } else { .None }
     if command is .Some(text) { return block("  $ ", "    ", text, "", width) }
+    if tool == "edit_file" && edit_of(input) is .Some(e) {
+        let out = block("  ✎ ", "    ", if e.old.is_empty() { "${e.path} (new file)" } else { e.path.clone() }, "", width)
+        if !e.old.is_empty() { for l in side("- ", e.old, RED, width) { out.push(l.clone()) } }
+        if !e.new.is_empty() { for l in side("+ ", e.new, CODE, width) { out.push(l.clone()) } }
+        return out
+    }
     block("  ⚙ ", "    ", "$tool $input", "", width)
 }
 
@@ -834,7 +856,7 @@ pub fn main() -> u8 needs { std.sys.Env } fails { std.sys.IoError, std.os.Errno,
         if args.folder.len() > 1 { std.sys.Stdio.eprintln("usage: leech [-c] [--provider COMPANY] [-m MODEL] [--tools DIR] [FOLDER]"); return 2 }
         if !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1) { std.sys.Stdio.eprintln("leech needs a terminal."); return 2 }
         let folder = std.sys.Fs.resolve(if args.folder.is_empty() { "." } else { args.folder[0].clone() })?
-        let offers: Vec<leech.hand.Offer> = [leech.hand.shell(PLACE, folder)]
+        let offers: Vec<leech.hand.Offer> = leech.hand.built_in(PLACE, folder)
         if !args.tools.is_empty() {
             let more: Option<Vec<leech.hand.Offer>> = try leech.hand.read_tools(args.tools)
             let .Some(list) = more else { std.sys.Stdio.eprintln("A file in ${args.tools} isn't a tool leech can use. See the README."); return 2 }

@@ -77,6 +77,8 @@ pub fn look(records: str, id: str) -> State needs { std.sys.Fs, std.sys.Process 
     if word != "done\n" { return .Lost }
     let exit = std.text.from_utf8_lossy(std.sys.Fs.read("$dir/exit")?.view_of()).trim()
     let said = output("$dir/output")?
+    // A file call says why itself.
+    if exit == "refused" { return .Done { output: said, is_error: true } }
     if exit == "0" { return .Done { output: if said.is_empty() { "(no output)" } else { said }, is_error: false } }
     .Done { output: "$said\n[exit $exit]", is_error: true }
 }

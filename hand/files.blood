@@ -1,0 +1,133 @@
+/// Reading and changing real files. Unlike a command, this happens inside this program, but it leaves the
+/// same record, so `look` can tell what became of it.
+namespace leech.hand
+
+@derive(std.Json)
+struct ReadInput { path: str, from_line: u64 = 1, lines: u64 = 2000 }
+
+@derive(std.Json)
+struct EditInput { path: str, old_text: str, new_text: str }
+
+/// Why a file wasn't read or changed, in words the model can act on.
+priv struct Refused { why: str }
+
+/// Stays under what [[look]] shows whole.
+priv const MOST: u64 = 28_000
+priv const BIGGEST: u64 = 10_000_000
+
+/// $1 the new text, $2 the file, $3 the call. The file is replaced in one step, and the copy that takes its
+/// place starts out as the file itself, so it keeps its permissions.
+priv const REPLACE: str = r#"exec 2>/dev/null; tmp="${2%/*}/.leech-$3"
+if cp -p "$2" "$tmp" && cat "$1" >"$tmp" && mv -f "$tmp" "$2"; then echo ok; else rm -f "$tmp"; fi"#
+
+/// The same for a file that isn't there yet. `set -C` refuses to write over one that is.
+priv const CREATE: str = r#"exec 2>/dev/null; set -C; mkdir -p "${2%/*}" && cat "$1" >"$2" && echo ok"#
+
+priv fn full_path(folder: str, path: str) -> str fails { Refused } {
+    if path == "~" || path.starts_with("~/") { fail Refused { why: "~ doesn't work here. Use a full path that starts with /." } }
+    if path.starts_with("/") { path.clone() } else { "$folder/$path" }
+}
+
+/// The file behind a path, following links, and its text. Only real text: a stand-in for a bad byte would be
+/// written back by an edit.
+priv fn text_of(folder: str, path: str) -> (str, str) needs { std.sys.Fs } fails { Refused } {
+    let full = full_path(folder, path)?
+    let found = try std.sys.Fs.resolve(full)
+    let .Ok(real) = found else { fail Refused { why: "There is no file at $path." } }
+    let looked = try std.sys.Fs.stat(real)
+    let .Ok(stat) = looked else { fail Refused { why: "$path can't be opened." } }
+    if stat.kind == .Dir { fail Refused { why: "$path is a folder." } }
+    if stat.kind != .File { fail Refused { why: "$path isn't an ordinary file." } }
+    if stat.len > BIGGEST { fail Refused { why: "$path is ${stat.len} bytes, which is too big for this tool." } }
+    let got = try std.sys.Fs.read(real)
+    let .Ok(bytes) = got else { fail Refused { why: "$path can't be opened." } }
+    let decoded = try std.text.from_utf8(bytes)
+    let .Ok(text) = decoded else { fail Refused { why: "$path isn't UTF-8 text." } }
+    (real, text)
+}
+
+priv fn middle_of_character(text: str, at: u64) -> bool { at < text.len() && text.byte(at) & 0xC0 == 0x80 }
+
+/// Whole lines from `from` on, and a note if that isn't the whole file.
+priv fn some_lines(text: str, from: u64, most: u64) -> str fails { Refused } {
+    if text.is_empty() { return "(empty file)" }
+    let lines = text.split("\n")
+    let total = if text.ends_with("\n") { lines.len() - 1 } else { lines.len() }
+    if from == 0 || from > total { fail Refused { why: "from_line must be between 1 and $total." } }
+    if most == 0 { fail Refused { why: "lines must be at least 1." } }
+    let out = ""
+    let at = from - 1
+    while at < total && at - (from - 1) < most && out.len() + lines[at].len() + 1 <= MOST { out.push(lines[at]); out.push("\n"); at = at + 1 }
+    if at == from - 1 {
+        let end = MOST
+        while middle_of_character(lines[at], end) { end = end - 1 }
+        out.push(lines[at][0..end])
+        return "$out\n[Line $from of $total is ${lines[at].len()} bytes long. This is only its start.]"
+    }
+    if from == 1 && at == total { return text.clone() }
+    if at == total { return "$out[Lines $from to $total of $total.]" }
+    "$out[Lines $from to $at of $total. To go on, read from_line ${at + 1}.]"
+}
+
+/// `text` with the one place that says `old` saying `new`.
+priv fn changed(text: str, old: str, new: str) -> str fails { Refused } {
+    if old == new { fail Refused { why: "old_text and new_text are the same, so nothing was changed." } }
+    let places: u64 = 0
+    let first: u64 = 0
+    let from: u64 = 0
+    while from < text.len() {
+        let at = try text[from..text.len()].find(old)
+        let .Ok(n) = at else { break }
+        if places == 0 { first = from + n }
+        places = places + 1
+        from = from + n + 1
+        while middle_of_character(text, from) { from = from + 1 }
+    }
+    if places > 1 { fail Refused { why: "old_text is in the file $places times, so nothing was changed. Include more of the lines around it." } }
+    if places == 0 {
+        let ends = if text.contains("\r\n") && old.contains("\n") && !old.contains("\r\n") { " Lines in this file end in \\r\\n." } else { "" }
+        fail Refused { why: "old_text isn't in the file, so nothing was changed. Read the file and copy the text exactly, spaces included.$ends" }
+    }
+    "${text[0..first]}$new${text[first + old.len()..text.len()]}"
+}
+
+priv fn read_file(folder: str, input: str) -> str needs { std.sys.Fs } fails { Refused } {
+    let parsed = try std.json.decode<ReadInput>(input)
+    let .Ok(i) = parsed else { fail Refused { why: "path must be text, and from_line and lines whole numbers." } }
+    let (_, text) = text_of(folder, i.path)?
+    some_lines(text, i.from_line, i.lines)?
+}
+
+priv fn edit_file(dir: str, folder: str, id: str, input: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError } {
+    let parsed = try std.json.decode<EditInput>(input)
+    let .Ok(i) = parsed else { fail Refused { why: "path, old_text and new_text must be text." } }
+    if i.path.is_empty() || i.path.ends_with("/") { fail Refused { why: "path must name a file." } }
+    if i.old_text.is_empty() {
+        let target = full_path(folder, i.path)?
+        if std.sys.Fs.exists(target)? { fail Refused { why: "${i.path} already exists, so nothing was changed. Put the text to replace in old_text." } }
+        std.sys.Fs.write("$dir/new", std.bytes.of_str(i.new_text))?
+        if sh(CREATE, ["$dir/new", target])? != "ok\n" { fail Refused { why: "${i.path} couldn't be created." } }
+        return "Created ${i.path}."
+    }
+    let (real, text) = text_of(folder, i.path)?
+    std.sys.Fs.write("$dir/new", std.bytes.of_str(changed(text, i.old_text, i.new_text)?))?
+    if sh(REPLACE, ["$dir/new", real, id.clone()])? != "ok\n" { fail Refused { why: "${i.path} couldn't be written, so nothing was changed." } }
+    "Changed ${i.path}."
+}
+
+/// Does a file call, unless this id was ever started before.
+fn do_file(records: str, folder: str, id: str, does: Does, input: str) -> State needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let dir = "$records/$id"
+    if std.sys.Fs.exists(dir)? { return look(records, id)? }
+    std.sys.Fs.create_dir_mode(dir, 0o700)?
+    let exit = "0"
+    let said = try {
+        if does == .Read { read_file(folder, input)? } else { edit_file(dir, folder, id, input)? }
+    } catch { Refused { why } => { exit = "refused"; why.clone() }, _ => ? }
+    // The record needs what happened, not a second copy of the file.
+    if std.sys.Fs.exists("$dir/new")? { std.sys.Fs.remove("$dir/new")? }
+    std.sys.Fs.write("$dir/output", std.bytes.of_str(said))?
+    std.sys.Fs.write("$dir/exit.part", std.bytes.of_str(exit))?
+    std.sys.Fs.rename("$dir/exit.part", "$dir/exit")?
+    look(records, id)?
+}

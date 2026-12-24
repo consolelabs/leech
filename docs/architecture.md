@@ -18,7 +18,7 @@ flowchart LR
 | [`core`](../core) | The agent. It does no I/O: it says what to do next and the host does it. |
 | [`web`](../web) | `core` as WebAssembly. |
 | [`page`](../page) | The chat page. Moves bytes between `core`, IndexedDB, the model and the hands. |
-| [`hand`](../hand) | Runs commands, serves the page, and sends requests for companies that turn browsers away. |
+| [`hand`](../hand) | Runs commands, reads and edits files, serves the page, and sends requests for companies that turn browsers away. |
 | [`cli`](../cli) | The terminal version: `core` with rows in files, requests sent by `curl`, and the hand's code to run commands. |
 | [`deploy`](../deploy) | The Cloudflare site with the free models. |
 | [`bench`](../bench) | The benchmark. |

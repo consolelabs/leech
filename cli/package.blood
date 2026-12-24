@@ -1,4 +1,4 @@
-/// `leech.cli`: a chat in the terminal, with the shell of the folder it's started in.
+/// `leech.cli`: a chat in the terminal, with a shell and file tools for the folder it's started in.
 Package {
     name: "leech.cli"
     version: "0.1.0"

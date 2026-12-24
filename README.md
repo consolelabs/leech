@@ -83,7 +83,9 @@ The terminal also reads keys from the environment: `ANTHROPIC_API_KEY`, `OPENAI_
 ## Features
 
 - [x] Survives a refresh at any point, including while a command runs
-- [x] Asks before every command, and never runs one twice on its own
+- [x] Runs commands, and reads and edits real files
+- [x] Asks before every one of those, and never does one twice on its own
+- [x] Shows an edit as before and after when it asks
 - [x] Keeps chats in your browser, with no server of its own
 - [x] Add tools with a JSON file, or in the page with a little JavaScript
 - [x] Several hands in one chat, each in its own folder
@@ -128,7 +130,9 @@ short chats faster too. These are the native numbers. In Chrome, opening takes a
 
 ## Safety
 
-- An approved command can do anything you can. The folder is where it starts, not a sandbox.
+- An approved command can do anything you can. The folder is where it starts, not a sandbox. The file tools can reach
+  files outside it too.
+- What a tool reads or prints goes to the company whose model you use.
 - In the browser, your key stays in the tab's session storage and goes only to the company it's for. The hand never gets
   it, except for OpenCode with `--relay`: then it passes the key on and doesn't save it.
 - In the terminal, a key you type is kept in memory until you close it. A ChatGPT sign-in is saved in `~/.leech`, readable

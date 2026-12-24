@@ -220,15 +220,27 @@ function button(words, act) {
   return b
 }
 
+// An edit reads best as before and after. One with anything else in it, or with characters that wouldn't
+// show, isn't drawn this way.
+function drawEdit(args) {
+  const { path, old_text, new_text } = args, texts = [path, old_text, new_text]
+  if (Object.keys(args).length !== 3 || !texts.every(t => typeof t === 'string') || /[\n\t]/.test(path) || /[\0-\x08\x0b-\x1f\x7f-\x9f]/.test(texts.join(''))) return
+  const box = el('div'), side = (mark, name, text) => el('pre', name, text.split('\n').map(l => mark + l.replaceAll('\t', '⇥ ')).join('\n'))
+  box.append(el('pre', '', old_text ? path : path + ' (new file)'))
+  if (old_text) box.append(side('- ', 'before', old_text))
+  if (new_text) box.append(side('+ ', 'after', new_text))
+  return box
+}
+
 function drawTool({ call, name, input, place, answer }) {
   const box = el('div', 'tool'), open = state.calls.find(c => c.call === call)
   let args = {}
   try { args = JSON.parse(input) } catch {}
   const entries = Object.entries(args)
-  const here = place === 'Here'
-  box.append(el('div', '', here ? name : (name.startsWith(place + '_') ? name.slice(place.length + 1) : name) + ' on ' + place))
+  const here = place === 'Here', short = here ? name : name.startsWith(place + '_') ? name.slice(place.length + 1) : name
+  box.append(el('div', '', here ? name : short + ' on ' + place))
   // One text field reads best as it is. Anything else is shown whole, so nothing is approved unseen.
-  box.append(el('pre', '', entries.length === 1 && typeof entries[0][1] === 'string' ? entries[0][1] : JSON.stringify(args, null, 2)))
+  box.append((!here && short === 'edit_file' && drawEdit(args)) || el('pre', '', entries.length === 1 && typeof entries[0][1] === 'string' ? entries[0][1] : JSON.stringify(args, null, 2)))
   if (answer) { box.append(el('pre', answer.is_error ? 'error' : '', answer.text)); return box }
   if (!open || here) return box
   const giveUp = () => button('Give up on it', () => finish(call, 'The connection to ' + place + ' was lost. This may have run, fully or in part.', true))

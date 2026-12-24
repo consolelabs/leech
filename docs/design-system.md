@@ -6,7 +6,7 @@ The page is one HTML file with no framework and no web fonts. The styles are at 
 ## Principles
 
 - **The chat is the page.** One column, few borders, no decoration.
-- **Red means leech, or something went wrong.** Nothing else is red.
+- **Red means leech, something went wrong, or text an edit takes out.** Nothing else is red.
 - **Show the exact command.** What you approve is what runs, in full.
 - **Follow the system.** Light or dark, and its own fonts.
 
@@ -20,6 +20,7 @@ Each token has a light and a dark value, set with `light-dark()`. Contrast is me
 | Text | `#1d1a18` | `#ece8e4` | 17.3 / 14.9 | Messages, buttons |
 | `--soft` | `#6d6762` | `#a39c96` | 5.6 / 6.7 | Status, thinking, hands |
 | `--blood` | `#a3182a` | `#f0707f` | 7.7 / 6.4 | The name, errors, focus ring |
+| Added text | `#1a6b35` | `#8fce9f` | 6.6 / 10.0 | What an edit puts in |
 | `--line` | `#d9d6d2` | `#3a3735` | 1.4 / 1.5 | Borders |
 
 All text passes WCAG AA (4.5). `--line` is faint on purpose, but it's also the only edge a button or text box has,
@@ -47,6 +48,7 @@ Your own messages are bold (600). That is all that sets them apart.
 | --- | --- | --- |
 | Message | Plain text. Yours is bold. | |
 | Tool card | Bordered box: name and place, input, then output | Waiting, running, done |
+| Edit | The path, then the old text after `-` in red and the new text after `+` in green. Tabs show as `⇥` | In a tool card |
 | Button | Bordered, no fill | Disabled at 50% opacity, 2 px red focus ring |
 | Note | Soft text in the chat, such as why a reply stopped or that the chat was shortened | |
 | Status line | Soft text under the chat, read out by screen readers | |
@@ -64,6 +66,7 @@ output, and only the prompt at the bottom is redrawn. It uses the terminal's own
 | Your message | Bold, after `›` |
 | Thinking | Dim italic |
 | Command | After `$`, in full. Its output is dim, and cut to 10 lines on screen |
+| Edit | The path after `✎`, the old text after `-` in red, the new text after `+` in green |
 | Prompt | Red bar `┃`. Yellow while **Always** is on |
 | Question | Yellow `△`, with the choice in reverse colors |
 | Status line | Dim: what's going on, the model, the company, the folder |

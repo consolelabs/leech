@@ -1,4 +1,4 @@
-/// What this hand offers: `shell`, and a tool for every JSON file in the tools folder.
+/// What this hand offers: `shell`, `read_file`, `edit_file`, and a tool for every JSON file in the tools folder.
 namespace leech.hand
 
 @derive(Eq, Show, std.Json)
@@ -16,21 +16,57 @@ struct ToolFile {
     command: str,
 }
 
-pub struct Offer { pub tool: Tool, pub command: str }
+/// How a call to a tool is carried out.
+@derive(Eq, Show)
+pub enum Does {
+    /// Runs the command in the call.
+    Shell,
+    Read,
+    Edit,
+    /// Runs its own command, with the call's input on stdin.
+    Command { command: str },
+}
+
+pub struct Offer { pub tool: Tool, pub does: Does }
 
 @derive(std.Json)
 struct ShellInput { command: str }
 
 priv const SHELL_INPUT: str = r#"{"type":"object","properties":{"command":{"type":"string"}},"required":["command"]}"#
+priv const READ_INPUT: str = r#"{"type":"object","properties":{"path":{"type":"string"},"from_line":{"type":"integer","description":"The first line to read. 1 if left out."},"lines":{"type":"integer","description":"How many lines to read. 2000 if left out."}},"required":["path"]}"#
+priv const EDIT_INPUT: str = r#"{"type":"object","properties":{"path":{"type":"string"},"old_text":{"type":"string","description":"The exact text to replace. It must be in the file once. Empty to create a new file."},"new_text":{"type":"string","description":"What to put there instead."}},"required":["path","old_text","new_text"]}"#
 
-pub fn shell(name: str, folder: str) -> Offer {
+/// The tools every hand has. A path without a leading / starts at the folder.
+pub fn built_in(name: str, folder: str) -> Vec<Offer> {
+    [
+        shell(name, folder),
+        Offer {
+            tool: Tool {
+                name: "read_file",
+                description: "Read a text file on the user's computer called $name. A path such as notes.txt means that file in the folder $folder. The user approves each read first. A long file comes in parts.",
+                input_schema: READ_INPUT.clone(),
+            },
+            does: .Read,
+        },
+        Offer {
+            tool: Tool {
+                name: "edit_file",
+                description: "Change a text file on the user's computer called $name by replacing old_text with new_text, or create one by leaving old_text empty. A path such as notes.txt means that file in the folder $folder. Read the file first and copy old_text exactly, with enough lines around it to be in the file only once. The user approves each change first.",
+                input_schema: EDIT_INPUT.clone(),
+            },
+            does: .Edit,
+        },
+    ]
+}
+
+priv fn shell(name: str, folder: str) -> Offer {
     Offer {
         tool: Tool {
             name: "shell",
             description: "Run a shell command on the user's computer called $name, in the folder $folder, and get its output. The user approves each command first. Each command starts fresh, so cd and variables don't carry over.",
             input_schema: SHELL_INPUT.clone(),
         },
-        command: "",
+        does: .Shell,
     }
 }
 
@@ -43,8 +79,8 @@ pub fn read_tools(dir: str) -> Vec<Offer> needs { std.sys.Fs } fails { std.sys.I
     for file in names {
         let f = std.json.decode_bytes<ToolFile>(std.sys.Fs.read("$dir/$file")?.view_of()) ?? fail BadTool { file: file.clone() }
         let name = file[0..file.len() - 5].clone()
-        if name == "shell" || !f.input_schema.starts_with("{") { fail BadTool { file: file.clone() } }
-        out.push(Offer { tool: Tool { name, description: f.description.clone(), input_schema: f.input_schema.clone() }, command: f.command.clone() })
+        if name == "shell" || name == "read_file" || name == "edit_file" || !f.input_schema.starts_with("{") { fail BadTool { file: file.clone() } }
+        out.push(Offer { tool: Tool { name, description: f.description.clone(), input_schema: f.input_schema.clone() }, does: .Command { command: f.command.clone() } })
     }
     out
 }
@@ -52,13 +88,20 @@ pub fn read_tools(dir: str) -> Vec<Offer> needs { std.sys.Fs } fails { std.sys.I
 @derive(Eq, Show)
 pub struct BadTool { pub file: str }
 
-/// The command to run for a call, or nothing if this hand can't.
-pub fn command_for(offers: [Offer], tool: str, input: str) -> Option<str> {
+/// Starts a call, unless this id was ever started before. Nothing if this hand can't do it.
+pub fn call(offers: [Offer], records: str, folder: str, id: str, tool: str, input: str) -> Option<State> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     for o in offers {
         if o.tool.name != tool { continue }
-        if tool != "shell" { return .Some(o.command.clone()) }
-        let parsed = try std.json.decode<ShellInput>(input)
-        if parsed is .Ok(i) { return .Some(i.command.clone()) }
+        match o.does {
+            .Shell => {
+                let parsed = try std.json.decode<ShellInput>(input)
+                let .Ok(i) = parsed else { return .None }
+                return .Some(start(records, folder, id, i.command, "")?)
+            }
+            .Command { command } => { return .Some(start(records, folder, id, command, input)?) }
+            .Read => { return .Some(do_file(records, folder, id, .Read, input)?) }
+            .Edit => { return .Some(do_file(records, folder, id, .Edit, input)?) }
+        }
     }
     .None
 }

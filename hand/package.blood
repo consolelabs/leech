@@ -1,4 +1,4 @@
-/// `leech.hand`: runs a chat's approved shell commands on this computer, and serves the page.
+/// `leech.hand`: runs a chat's approved commands and file changes on this computer, and serves the page.
 Package {
     name: "leech.hand"
     version: "0.1.0"
