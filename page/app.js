@@ -24,7 +24,8 @@ const offer = (list, place) => list.map(({ name, description, input_schema }) =>
 // bad tool once it has started.
 function checked({ name, folder, tools, relay }) {
   if (!/^[a-z0-9-]{1,32}$/.test(name) || !Array.isArray(tools)) throw new Error("This isn't a hand, or its name isn't made of a-z, 0-9 and -.")
-  try { new Leech().call(OP.setUp, JSON.stringify({ provider: 'claude', model: '', tools: offer(tools, name) })) } catch (e) { throw new Error(name + " has a tool models can't use. " + e.message) }
+  const trial = new Leech()
+  try { trial.call(OP.setUp, JSON.stringify({ provider: 'claude', model: '', tools: offer(tools, name) })) } catch (e) { throw new Error(name + " has a tool models can't use. " + e.message) } finally { trial.close() }
   return { name, folder: String(folder ?? ''), tools, relay: relay === true }
 }
 
@@ -55,7 +56,8 @@ const hand = (name, ...rest) => {
 
 // ---- the model
 
-const all = JSON.parse(new Leech().text(OP.providers))
+const asked = new Leech(), all = JSON.parse(asked.text(OP.providers))
+asked.close()
 // The site may offer models that need no key. deploy/worker.js answers here if so.
 const free = all.find(p => p.id === 'free')
 free.models = await fetch(free.ways[0].url.replace('/v1/chat/completions', '')).then(async r => r.ok ? (await r.json()).models ?? [] : []).catch(() => [])

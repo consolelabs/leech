@@ -53,7 +53,7 @@ With nothing saved:
   the same library, which is what you would build one on.
 - **Saving many chats at once is slow for leech.** Each has its own file, and every step waits for the drive: 1,000 agents took
   40 seconds for a turn each. nanocode took 6 and fx 16, though fx doesn't wait for the drive. pi-durable took 78.
-- **One leech.wasm holds up to 1,023 chats**, because Blood's table for them has a fixed size. For more, start another.
+- **One leech.wasm holds up to 1,023 chats**, because Blood's table for them has a fixed size. Closing one makes room. For more at once, start another.
 - **Each saved chat keeps two files open**, so a system that allows 1,024 a program, as many Linux ones do, stops at about 500.
 - Memory is macOS's physical footprint, read from outside each program. The rows for 0 and 1 turns are the middle of 3 runs.
   The rest were run once. fx only starts an agent at its first turn, so it has no row for 0. Every run is in [swarm.json](swarm.json).

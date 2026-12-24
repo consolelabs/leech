@@ -40,6 +40,10 @@ pub fn chat_open() -> u64 {
     std.hot.box_new<Chat>(Chat { leech: leech.Leech.new(), stream: leech.Stream.new(.Claude), row: .None, out: [] })
 }
 
+/// Frees the chat. Closing it again does nothing.
+@export("chat_close")
+pub fn chat_close(chat: u64) { let _ = std.hot.try_box_drop<Chat>(chat) }
+
 /// The output's length, or -1 with an error message as the output.
 @export("chat_call")
 pub fn chat_call(chat: u64, op: u32, arg: u64, input: [u8]) -> i64 {

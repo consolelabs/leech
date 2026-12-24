@@ -37,6 +37,8 @@ export class Leech {
   }
   text(op, input, arg) { return text.decode(this.call(op, input, arg)) }
   state() { return JSON.parse(this.text(OP.state)) }
+  // Gives its memory back. leech.wasm holds 1,023 chats at most.
+  close() { wasm.chat_close(this.chat) }
 }
 
 // ---- storage
@@ -64,7 +66,7 @@ export const read = (store, run) => new Promise((ok, fail) => {
 export async function reopen(chat) {
   const leech = new Leech(), range = IDBKeyRange.bound([chat, 0], [chat, Infinity])
   const [keys, rows] = await Promise.all([read('rows', s => s.getAllKeys(range)), read('rows', s => s.getAll(range))])
-  rows.forEach((row, i) => leech.call(OP.load, row, keys[i][1]))
+  try { rows.forEach((row, i) => leech.call(OP.load, row, keys[i][1])) } catch (e) { leech.close(); throw e }
   return leech
 }
 export const store = (row, chat, seq) => write('rows', s => s.add(row, [chat, seq]))

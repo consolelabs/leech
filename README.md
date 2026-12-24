@@ -187,6 +187,7 @@ blood test
 node test/browser.mjs    # the page in headless Chrome, with a stand-in for Claude
 node test/providers.mjs  # the same, with stand-ins for the other companies
 node test/free.mjs       # the site and its free models, in Cloudflare's local server
+node test/wasm.mjs       # many chats opened and closed in leech.wasm
 python3 test/terminal.py # the terminal version, in a real terminal
 ```
 

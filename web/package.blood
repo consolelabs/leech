@@ -5,5 +5,5 @@ Package {
     entry: "leech.web.chat_open"
     caps: []
     deps: [Dep { name: "leech" }, Dep { name: "clot", source: .Git { url: "https://github.com/consolelabs/clot", tag: "v0.1.0", path: "core" } }]
-    ffi: Ffi { symbols: ["chat_open", "chat_call", "chat_take"] }
+    ffi: Ffi { symbols: ["chat_open", "chat_call", "chat_take", "chat_close"] }
 }
