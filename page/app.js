@@ -376,7 +376,7 @@ function render() {
   if (low) view.scrollTop = view.scrollHeight
 }
 
-const relayHelp = p => p.name + " can't be reached from a browser. Start a hand with --relay on this computer, and add it here."
+const relayHelp = p => p.name + " can't be reached from a browser. Start a hand with --relay on this computer. Add hand has the command."
 
 function go(id) { sessionStorage.chat = id; location.reload() }
 
@@ -386,12 +386,25 @@ $('plan').onclick = () => chatgpt.signIn().catch(e => { problem = e.message; ren
 $('forget').onclick = () => { forget(provider()); render() }
 $('model').onchange = () => { drawModel(); if (!$('other').hidden) $('other').focus() }
 $('provider').onchange = () => { problem = ''; suggest(); render() }
-$('more').onclick = () => { $('add').hidden = !$('add').hidden; $('link').focus() }
+// The command fits this page: its address, a free name and port beside other hands, and --relay if the model needs it.
+function guide() {
+  const n = hands.size
+  $('start').textContent = 'leech-hand --origin ' + location.origin + (n ? ` --name laptop-${n + 1} --port ${8377 + n}` : '') + (provider().relay && !relay() ? ' --relay' : '') + ' ~/some/folder'
+  $('guide').showModal()
+}
+$('more').onclick = guide
+$('shut').onclick = () => $('guide').close()
+$('guide').onclick = e => {
+  if (e.target === $('guide')) $('guide').close() // outside the box
+  if (!e.target.matches('[data-copy]')) return
+  const say = words => { e.target.textContent = words; setTimeout(() => { e.target.textContent = 'copy' }, 1500) }
+  navigator.clipboard?.writeText(e.target.previousElementSibling.textContent).then(() => say('copied'), () => say('select it'))
+}
 $('add').onsubmit = e => {
   e.preventDefault()
   try { addLink($('link').value.trim()) } catch { $('link').setCustomValidity('Paste the whole link the hand printed.'); $('link').reportValidity(); return }
   $('link').value = ''
-  $('add').hidden = true
+  $('guide').close()
   reconnect()
 }
 $('link').oninput = () => $('link').setCustomValidity('')
@@ -412,7 +425,7 @@ const commands = {
   '/help': () => { note = '/new starts a chat\n/chats opens an older one\n/hands shows the computers it can use\n/model picks the model of a new chat\n/chat switches to the chat look\ny and n answer a question, and so do the arrows and Enter' },
   '/new': () => go(crypto.randomUUID()),
   '/chats': () => leechLook.menu(true),
-  '/hands': () => { leechLook.menu(true); $('add').hidden = false; $('link').focus() },
+  '/hands': () => { leechLook.menu(true); guide() },
   '/model': () => { if (state.set_up) note = 'A chat keeps its model. Start one with /new to pick another.'; else { $('model').focus(); try { $('model').showPicker() } catch {} } }, // some browsers can't open it from here
   '/chat': () => leechLook.show('chat'),
 }

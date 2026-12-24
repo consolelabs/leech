@@ -17,8 +17,6 @@ nav.top .go,nav.top .go:hover{color:#0a0a0a;padding:9px 18px}
 .tabs{display:flex;flex-wrap:wrap;gap:4px 22px;margin:0 0 16px}
 .tabs button{padding:8px 0;color:var(--soft);border-bottom:1px solid #4a4242;text-transform:uppercase;letter-spacing:.03em}
 .tabs button[aria-pressed=true]{color:var(--ink);border-bottom:3px solid var(--red)}
-.code{display:flex;gap:16px;align-items:flex-start;background:var(--up);padding:16px 20px}
-.code pre{flex:1}.code button{color:var(--soft);padding:4px 0;margin:-4px 0}.code button:hover{color:var(--ink)}
 .go-row{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center;margin-top:24px}
 
 .sec{display:grid;grid-template-columns:260px minmax(0,1fr);gap:24px clamp(32px,6vw,90px);padding-block:clamp(48px,7vw,96px)}

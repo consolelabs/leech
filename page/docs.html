@@ -42,11 +42,10 @@
 <h2>In the browser</h2>
 <p><a href="app">Open the app</a> and type. The free model needs no key and no account. To let it work on your files, <a href="#hands">connect a hand</a>.</p>
 <h2>In the terminal</h2>
-<p>You need <code>blood</code>, <code>wasm-ld</code> and <code>curl</code>.</p>
-<div class="code"><pre>git clone https://github.com/consolelabs/leech
-cd leech
-./build.sh
-./dist/leech ~/some/folder</pre><button data-copy>copy</button></div>
+<p>On macOS 15 or newer with Apple silicon, or on Linux:</p>
+<div class="code"><pre>curl -fsSL https://leech.console.so/install | sh</pre><button data-copy>copy</button></div>
+<p>This puts <code>leech</code> and <code>leech-hand</code> in <code>~/.leech/bin</code> and adds that folder to your PATH. Run it again to update. Then open a new terminal:</p>
+<div class="code"><pre>leech ~/some/folder</pre><button data-copy>copy</button></div>
 <p>Type <code>/help</code> to see what it can do. Add <code>-c</code> to go on with the last chat in that folder.</p>
 <h2>Two looks</h2>
 <p>The switch at the top of the app picks between <b>Chat</b> and <b>CLI</b>. Both show the same chat, and switching interrupts nothing. In the CLI look, <code>y</code> and <code>n</code> answer a question while the message box is empty, and <code>/help</code> lists the commands.</p>
@@ -96,8 +95,10 @@ cd leech
 
 <section id="hands">
 <h1>Hands</h1>
-<p>A hand is a small program that runs approved calls on a computer. Start one for the folder you want to work in:</p>
-<div class="code"><pre>./dist/leech-hand --origin <span id="origin">https://leech.console.so</span> ~/some/folder</pre><button data-copy>copy</button></div>
+<p>A hand is a small program that runs approved calls on a computer. Install it once:</p>
+<div class="code"><pre>curl -fsSL https://leech.console.so/install | sh</pre><button data-copy>copy</button></div>
+<p>Then open a new terminal, and start it for the folder you want to work in:</p>
+<div class="code"><pre>leech-hand --origin <span class="origin">https://leech.console.so</span> ~/some/folder</pre><button data-copy>copy</button></div>
 <ol>
 <li>Copy the link it prints.</li>
 <li>In the app, choose <b>Add hand</b> and paste it.</li>
@@ -106,7 +107,7 @@ cd leech
 </ol>
 <h2>A second folder</h2>
 <p>Give it its own name and port.</p>
-<div class="code"><pre>./dist/leech-hand --name notes --port 8378 ~/notes</pre><button data-copy>copy</button></div>
+<div class="code"><pre>leech-hand --origin <span class="origin">https://leech.console.so</span> --name notes --port 8378 ~/notes</pre><button data-copy>copy</button></div>
 <h2>Write your own</h2>
 <p>A hand is an HTTP server on <code>127.0.0.1</code>, in any language.</p>
 <div class="tw"><table>

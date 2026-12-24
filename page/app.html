@@ -31,10 +31,6 @@
     <h2>Hands</h2>
     <div id="hands"></div>
     <button id="more" class="dash">Add hand</button>
-    <form id="add" hidden>
-      <input id="link" type="password" autocomplete="off" aria-label="Link from the hand" placeholder="Paste the hand's link">
-      <button class="btn">Add</button>
-    </form>
   </div>
 </aside>
 <div id="main">
@@ -69,6 +65,22 @@
     <div id="line"></div>
   </footer>
 </div>
+<dialog id="guide" aria-labelledby="guide-name">
+  <header><h2 id="guide-name">Add a hand</h2><button id="shut">Close</button></header>
+  <p class="soft">A hand is a small program that lets leech work in a folder on your computer. It asks you before every step.</p>
+  <h3>1. Install it, the first time only</h3>
+  <p class="soft">In a terminal, on macOS with Apple silicon or on Linux. It adds the commands leech and leech-hand.</p>
+  <div class="code"><pre>curl -fsSL https://leech.console.so/install | sh</pre><button data-copy>copy</button></div>
+  <h3>2. Start it</h3>
+  <p class="soft">In a new terminal. Put the folder you want to work in at the end, and leave the terminal open.</p>
+  <div class="code"><pre id="start"></pre><button data-copy>copy</button></div>
+  <h3>3. Paste the link it prints</h3>
+  <form id="add">
+    <input id="link" type="password" autocomplete="off" aria-label="Link from the hand" placeholder="http://127.0.0.1:…">
+    <button class="btn">Add</button>
+  </form>
+  <p class="soft">If the browser asks whether this site may reach your computer, allow it. A chat that has already started can't use a new hand, so start a new one. <a href="https://leech.console.so/docs#hands" target="_blank" rel="noreferrer">More about hands</a></p>
+</dialog>
 <script type="module" src="app.js"></script>
 </body>
 </html>

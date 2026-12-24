@@ -43,7 +43,18 @@ hand, and only after you approve each one. There's a terminal version too.
 
 **Right now:** [open the app](https://leech.console.so/app). Free models, no key and no account.
 
-To run it yourself, you need `blood`, `wasm-ld` (set `BLOOD_WASM_LD` to its path if it isn't found), `curl`, and one of the
+**In the terminal:** install it on macOS 15 or newer with Apple silicon, or on Linux. Then open a new terminal, run
+`leech ~/some/folder`, and type `/help` to see what it can do.
+
+```sh
+curl -fsSL https://leech.console.so/install | sh
+```
+
+This puts `leech` and `leech-hand` in `~/.leech/bin` and adds that folder to your PATH. Run it again to update.
+
+### Build it yourself
+
+You need `blood`, `wasm-ld` (set `BLOOD_WASM_LD` to its path if it isn't found), `curl`, and one of the
 [models below](#models).
 
 ```sh
@@ -57,7 +68,7 @@ git clone https://github.com/consolelabs/leech && cd leech
 ./dist/leech-hand ~/some/folder dist
 ```
 
-**In the terminal:** run this, and type `/help` to see what it can do.
+**In the terminal:** run this.
 
 ```sh
 ./dist/leech ~/some/folder
@@ -178,6 +189,11 @@ When a chat passes 150,000 tokens (`shorten_at`), or 24,000 on a free model, the
 its next reply. That is one more request to pay for. The summary replaces everything up to the model's latest reply, which
 stays word for word along with what came after it. If the model can't write one, the chat goes on whole and asks again
 once it has grown by another third.
+
+## Releases
+
+Pushing a tag such as `v0.2.0` makes GitHub build and test `leech` and `leech-hand` for macOS and Linux, and publish them for
+[`page/install`](page/install) to download. See [`release.yml`](.github/workflows/release.yml).
 
 ## Tests
 

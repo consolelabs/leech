@@ -197,7 +197,12 @@ try {
   const otherLink = await new Promise(r => other.stderr.on('data', d => { const m = String(d).match(/http:\S+/); if (m) r(m[0]) }))
   await page('location.hash = ' + JSON.stringify(token))
   const add = link => page('document.querySelector("#more").click(); document.querySelector("#link").value = ' + JSON.stringify(link) + '; document.querySelector("#add").requestSubmit()')
+  // The guide's command leaves the first hand its name and port.
+  await click('Add hand')
+  assert.match(await page('document.querySelector("#start").textContent'), /^leech-hand --origin http:\/\/127\.0\.0\.1:8377 --name laptop-2 --port 8378 ~\/some\/folder$/)
+  await click('Close')
   await add(otherLink)
+  assert.ok(await page('!document.querySelector("#guide").open'))
   await shows('(new chats only)')
   await click('New chat')
   await until('new chat', () => page('document.querySelector("#log").children.length === 0 && document.body.innerText.includes("clock")').catch(() => false))

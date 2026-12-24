@@ -1,0 +1,90 @@
+#!/bin/sh
+# Installs leech and leech-hand: curl -fsSL https://leech.console.so/install | sh
+# Puts both in ~/.leech/bin and adds that folder to your PATH. Run it again to update.
+set -eu
+
+REPO=https://github.com/consolelabs/leech
+usage() {
+  cat <<'EOF'
+Installs leech and leech-hand in ~/.leech/bin.
+
+  --version 0.2.0    Install that version, not the newest
+  --no-modify-path   Leave your shell's settings alone
+EOF
+}
+die() { echo "leech: $*" >&2; exit 1; }
+
+# Everything is in functions, so a download that breaks off halfway runs nothing.
+main() {
+  version='' touch_path=yes
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --version) [ $# -gt 1 ] || die '--version needs a version, such as 0.2.0'; version=${2#v}; shift ;;
+      --no-modify-path) touch_path=no ;;
+      -h | --help) usage; exit ;;
+      *) die "there's no option $1. Try --help." ;;
+    esac
+    shift
+  done
+  case $version in *[!0-9A-Za-z.-]*) die "$version isn't a version" ;; esac
+
+  case $(uname -sm) in
+    'Darwin arm64') target=macos-arm64 ;;
+    'Darwin x86_64') # an Apple chip says this under Rosetta
+      [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = 1 ] || die "there's no version for Macs with an Intel chip"
+      target=macos-arm64 ;;
+    'Linux x86_64') target=linux-x64 ;;
+    'Linux aarch64' | 'Linux arm64') target=linux-arm64 ;;
+    *) die "there's no version for $(uname -sm). It runs on macOS and Linux; on Windows, use WSL." ;;
+  esac
+  if [ $target = macos-arm64 ] && [ "$(sw_vers -productVersion | cut -d. -f1)" -lt 15 ]; then die 'it needs macOS 15 or newer'; fi
+  command -v curl >/dev/null || die 'it needs curl'
+  if command -v sha256sum >/dev/null; then sum=sha256sum; else sum='shasum -a 256'; fi
+
+  from=${LEECH_FROM:-$REPO/releases/${version:+download/v$version}}
+  [ -n "${LEECH_FROM:-}$version" ] || from=$REPO/releases/latest/download
+  file=leech-$target.tar.gz bin=$HOME/.leech/bin
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  echo "Downloading leech for $target"
+  for f in $file SHA256SUMS; do
+    curl -fsSL --retry 2 -o "$tmp/$f" "$from/$f" || die "couldn't download $from/$f"
+  done
+  want=$(awk -v f=$file '$2 == f { print $1 }' "$tmp/SHA256SUMS")
+  got=$($sum "$tmp/$file" | cut -d' ' -f1)
+  [ -n "$want" ] && [ "$want" = "$got" ] || die "the download doesn't match its checksum. Nothing was installed."
+  tar -xzf "$tmp/$file" -C "$tmp"
+  mkdir -p "$bin"
+  # Moved into place, so a leech that's running isn't changed under its feet.
+  for f in leech leech-hand; do
+    cp "$tmp/$f" "$bin/.$f.new"
+    chmod 755 "$bin/.$f.new"
+    mv -f "$bin/.$f.new" "$bin/$f"
+  done
+  echo "Installed leech and leech-hand in $bin"
+
+  again=''
+  case ":$PATH:" in *":$bin:"*) ;; *) [ $touch_path = no ] && by_hand || add_to_path ;; esac
+  echo
+  echo "To start${again:+, open a new terminal, or run: export PATH=\"\$HOME/.leech/bin:\$PATH\"}"
+  echo '  cd some/folder'
+  echo '  leech'
+}
+
+by_hand() { again=yes; echo 'Add ~/.leech/bin to your PATH to run them by name.'; }
+
+add_to_path() {
+  again=yes line='export PATH="$HOME/.leech/bin:$PATH"'
+  case $(basename "${SHELL:-sh}") in
+    zsh) rc=${ZDOTDIR:-$HOME}/.zshrc ;;
+    bash) # a new terminal reads .bashrc on Linux, and .bash_profile or else .profile on a Mac
+      rc=$HOME/.bashrc
+      if [ $target = macos-arm64 ]; then rc=$HOME/.bash_profile; [ -f "$rc" ] || [ ! -f "$HOME/.profile" ] || rc=$HOME/.profile; fi ;;
+    fish) rc=${XDG_CONFIG_HOME:-$HOME/.config}/fish/config.fish line='fish_add_path "$HOME/.leech/bin"' ;;
+    *) rc=$HOME/.profile ;;
+  esac
+  if grep -qsF "$line" "$rc"; then return; fi
+  if mkdir -p "$(dirname "$rc")" 2>/dev/null && printf '\n# leech\n%s\n' "$line" 2>/dev/null >>"$rc"; then echo "Added it to your PATH in $rc"; else by_hand; fi
+}
+
+main "$@"

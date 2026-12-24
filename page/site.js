@@ -21,7 +21,7 @@ function docs() {
     for (const l of links) l.ariaCurrent = l.hash === '#' + at.id ? 'page' : null
     document.title = at.querySelector('h1').textContent + ' · leech docs'
   }
-  $('origin').textContent = location.origin
+  for (const o of document.querySelectorAll('.origin')) o.textContent = location.origin
   onhashchange = () => { show(); scrollTo(0, 0) }
   show()
   $('find').oninput = () => {
@@ -37,7 +37,7 @@ function landing() {
     all.forEach((b, i) => { b.onclick = () => { for (const other of all) other.ariaPressed = String(other === b); act(i) } })
     act(0)
   }
-  tabs('itabs', i => { $('icode').textContent = i ? 'git clone https://github.com/consolelabs/leech\ncd leech && ./build.sh\n./dist/leech ~/some/folder' : location.origin + '/app' })
+  tabs('itabs', i => { $('icode').textContent = i ? 'curl -fsSL https://leech.console.so/install | sh' : location.origin + '/app'; $('inext').textContent = i ? 'then open a new terminal and type leech. macOS on Apple silicon, and Linux.' : 'nothing to install.' })
   tabs('ftabs', i => { $('face').dataset.look = i ? 'cli' : 'chat'; $('faceto').href = 'app?look=' + $('face').dataset.look })
   // From bench/README.md
   const pi = 'pi-durable, SQLite', jsonl = 'pi-durable, JSONL', results = [

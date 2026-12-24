@@ -1,0 +1,53 @@
+# Pushing a tag such as v0.2.0 builds leech and leech-hand for each system and publishes them, for page/install to download.
+# Started by hand, it builds and tests them and publishes nothing.
+name: release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { on: macos-15, name: macos-arm64, target: '' }
+          - { on: ubuntu-24.04, name: linux-x64, target: '--target x86_64-unknown-linux-musl' }
+          - { on: ubuntu-24.04-arm, name: linux-arm64, target: '--target aarch64-unknown-linux-musl' }
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      # The Linux ones contain their C library, so they run on any Linux.
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq clang lld musl-tools
+      - run: |
+          curl -fsSL -o "$RUNNER_TEMP/blood.sh" https://github.com/anomalyco/blood/raw/v0.0.19/tools/install/install.sh
+          sh "$RUNNER_TEMP/blood.sh" --version 0.0.19
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: |
+          mkdir -p dist
+          blood pkg fetch
+          blood build leech.cli.main ${{ matrix.target }} --release -o dist/leech
+          blood build leech.hand.main ${{ matrix.target }} --release -o dist/leech-hand
+      - run: python3 test/terminal.py
+      - run: tar -czf leech-${{ matrix.name }}.tar.gz -C dist leech leech-hand
+      - uses: actions/upload-artifact@v4
+        with: { name: 'leech-${{ matrix.name }}', path: '*.tar.gz', if-no-files-found: error }
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { merge-multiple: true }
+      - run: |
+          sha256sum *.tar.gz > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" *.tar.gz SHA256SUMS --title "$GITHUB_REF_NAME" --generate-notes --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}
