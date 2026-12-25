@@ -4,3 +4,7 @@ dist/
 .wrangler/
 .dev.vars
 .vercel/
+
+# Agent instructions are in .agents/AGENTS.md. Copies or links in the root are your own.
+/AGENTS.md
+/CLAUDE.md
