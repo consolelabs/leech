@@ -1,0 +1,20 @@
+/// `leech.desktop`: leech in a window of its own.
+Package {
+    name: "leech.desktop"
+    version: "0.1.0"
+    entry: "leech.desktop.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "leech" }
+        Dep { name: "leech.host", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "leech.hand", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "clot", source: .Git { url: "https://github.com/consolelabs/clot", tag: "v0.1.0", path: "core" } }
+        Dep { name: "clot.file", source: .Git { url: "https://github.com/consolelabs/clot", tag: "v0.1.0", path: "file" }, caps: [.Fs] }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Blood }
+        Dep { name: "md", source: .Blood }
+        Dep { name: "syntax", source: .Blood }
+    ]
+}

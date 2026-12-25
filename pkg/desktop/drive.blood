@@ -1,0 +1,75 @@
+/// Runs the app without a screen, for test/desktop.py: each line of the file it gets is something a person would do.
+namespace leech.desktop
+
+fn key_named(name: str) -> ui.KeyIn {
+    match name { "enter" => .Enter, "escape" => .Escape, "up" => .Up, "down" => .Down, "left" => .Left, "right" => .Right, "back" => .Backspace, "tab" => .Tab, _ => .Char { ch: name.byte(0).to_u32() } }
+}
+
+fn drive(home: str, args: Vec<str>) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Net, std.sys.Stdio, ui.desktop.CredentialHost, ui.desktop.Host } {
+    let r = if args.contains("live") { ui.app.Runner.open<Win, Msg>() } else { ui.app.Runner.open_headless<Win, Msg>(if args.contains("2x") { .Retina2x } else { .Scale1x }) }
+    defer r.close()
+    fonts(mut r, assets())
+    let e = Engine.new(home)
+    let a = App {}
+    if args.contains("small") { a.w = 760.0; a.h = 520.0 }
+    begin(mut e, mut a)
+    if !args.contains("opening") { a.opening = .None }
+    r.set_idle_wait_ms(1)
+    let _ = r.next(mut a, shell, draw, on)
+    let lines = std.text.from_utf8_lossy(std.sys.Fs.read(args[0]) ?? []).split("\n")
+    for line in lines {
+        let space = line.find(" ") ?? line.len()
+        let what = line[0..space].clone()
+        let rest = if space < line.len() { line[space + 1..line.len()].clone().replace("\\n", "\n") } else { "" }
+        if what.is_empty() { continue }
+        let win: Win = if a.opening is .Some(_) && a.opening_time() < leech.desktop.scene.SWALLOWED { .Over } else if a.step is .Some(_) { .Card } else { .Main }
+        let m: Option<Msg> = match what {
+            "type" => .Some(.Text { text: rest.clone() }), "send" => .Some(.Send), "yes" => .Some(.Yes), "always" => .Some(.Always), "no" => .Some(.No), "stop" => .Some(.Stop), "again" => .Some(.Again), "giveup" => .Some(.GiveUp),
+            "new" => .Some(.New), "next" => .Some(.Next), "back" => .Some(.Back), "company" => .Some(.Company { id: rest.clone() }), "keytext" => .Some(.KeyText { text: rest.clone() }), "savekey" => .Some(.SaveKey), "replay" => .Some(.Replay), "quit" => .Some(.Quit), "skip" => .Some(.Skip),
+            "settings" => .Some(.Settings), "signin" => .Some(.SignIn), "models" => .Some(.Show { list: .Models }), "actions" => .Some(.Show { list: .Actions }), "query" => .Some(.Query { text: rest.clone() }), "go" => .Some(.Go), "down" => .Some(.Down), "escape" => .Some(.Escape),
+            "key" => .Some(.Key { key: key_named(rest), cmd: false, shift: false, opt: false, ctrl: false }), "fold" => .Some(.Side), "wheel" => .Some(.Wheel { dy: 0.0 - (rest.parse_u64() ?? 0).to_f32() }), _ => .None,
+        }
+        if m is .Some(x) { let _ = r.send(mut a, win, x.clone(), on) }
+        if what == "focus" { a.typing = true; a.focused = true }
+        if what == "folder" { a.wish(.Look { folder: rest.clone() }) }
+        if what == "use" { a.wish(.Choose { company: rest.split(" ")[0].clone(), model: if rest.split(" ").len() > 1 { rest.split(" ")[1].clone() } else { "" } }) }
+        if what == "open" { for f in a.folders.view_of() { for c in f.chats { if c.title.starts_with(rest) { a.wishes.push(.Open { folder: f.path.clone(), id: c.id.clone() }) } } } }
+        if what == "visit" && e.login is .Some(l) { let _ = try leech.hand.sh(r#"open "$1" >/dev/null 2>&1 &"#, [l.url()]) }
+        if what == "delete" { for f in a.folders.view_of() { for c in f.chats { if c.title.starts_with(rest) { a.wishes.push(.Delete { folder: f.path.clone(), id: c.id.clone() }) } } } }
+        if what == "unfold" { a.opened.push(rest.parse_u64() ?? 0); a.stale = true }
+        if what == "watch" { let turns: u64 = 0; let until = std.sys.Clock.now() + (rest.parse_u64() ?? 0) * 1_000_000; while std.sys.Clock.now() < until { turns = turns + 1; let _ = r.next(mut a, shell, draw, on); turn(mut e, mut a, mut r) }; std.sys.Stdio.eprintln("$turns turns, screen ${a.screen_w}x${a.screen_h} at ${a.screen_x},${a.screen_y}") }
+        if what == "at" { a.opening = .Some(std.sys.Clock.now() - (rest.parse_u64() ?? 0) * 1_000_000); if a.step is .None { a.step = .Some(.Hello) } }
+        if what == "pick" { a.from = .Some(Spot { line: 0, col: 0 }); a.to = .Some(Spot { line: rest.parse_u64() ?? 0, col: 30 }) }
+        // These go in where the system's own clicks and keys do, so they also try the drawing's idea of where things are.
+        if what == "click" { let at = rest.split(" "); let h = r.window_handle(win); let x = (at[0].parse_u64() ?? 0).to_i64() * 16; let y = (at[1].parse_u64() ?? 0).to_i64() * 16; for k in [ui.engine.EV_MOVE, ui.engine.EV_DOWN, ui.engine.EV_UP] { let _ = ui.WindowHost.post_event(h, k.to_u64(), 0, x, y) } }
+        if what == "keys" { for b in std.bytes.of_str(rest) { let _ = ui.WindowHost.post_event(r.window_handle(win), ui.engine.EV_TEXT.to_u64(), 0, 0, b.to_i64()) } }
+        if what == "tap" || what == "cmd" {
+            let code: i64 = match rest { "enter" => 13, "escape" => 27, "up" => 63232, "down" => 63233, "left" => 63234, "back" => 127, _ => rest.byte(0).to_i64() }
+            let _ = ui.WindowHost.post_event(r.window_handle(win), ui.engine.EV_KEY.to_u64(), if what == "cmd" { 1 } else { 0 }, code, 0)
+        }
+        let begun = std.sys.Clock.now()
+        loop {
+            let _ = r.next(mut a, shell, draw, on)
+            let t = a.opening
+            turn(mut e, mut a, mut r)
+            if what == "at" { a.opening = t }
+            let done = if what == "wait" { if rest == "idle" { a.mood == .Idle } else if rest == "waits" { a.mood == .Waits } else if rest == "trouble" { a.mood == .Trouble } else if rest == "signed" { !a.signing } else if rest == "card" { a.step is .Some(_) && a.opening is .None } else { a.page.text(Spot { line: 0, col: 0 }, Spot { line: 1000000, col: 0 }).contains(rest) } } else { true }
+            let spent = std.sys.Clock.now() - begun
+            if done && spent > 60_000_000 { break }
+            if spent > 20_000_000_000 { std.sys.Stdio.eprintln("gave up on: $line"); e.close(); return 1 }
+            std.sys.Clock.sleep(std.time.millis(10))
+        }
+        if what == "say" { std.sys.Stdio.eprintln(a.page.text(Spot { line: 0, col: 0 }, Spot { line: 1000000, col: 0 })) }
+        if what == "state" { std.sys.Stdio.eprintln("${a.mood} ${a.company} ${a.model} always=${a.always} step=${a.step is .Some(_)} chats=${if a.folders.is_empty() { 0 } else { a.folders[0].chats.len() }} problem=${a.problem} toast=${a.toast}") }
+        if what == "shot" {
+            let shown: Win = if rest.contains("over") || a.step is .Some(_) && a.opening is .Some(_) && a.opening_time() < leech.desktop.scene.SWALLOWED { .Over } else if a.step is .Some(_) { .Card } else { .Main }
+            r.invalidate_all()
+            for _ in 0..3u64 { let _ = r.next(mut a, shell, draw, on) }
+            let ok = false
+            let _ = r.with_window(shown, |mut w| { ok = w.screenshot(rest) })
+            std.sys.Stdio.eprintln("shot $ok $rest")
+        }
+    }
+    e.close()
+    0
+}

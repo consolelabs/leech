@@ -1,0 +1,551 @@
+/// leech in a terminal: the same agent as the page, with its rows in files, its requests sent by curl,
+/// and approved commands run in the folder it was started in. The look follows OpenCode's.
+namespace leech.cli
+
+@derive(cli.Command)
+struct Args {
+    @cli.Command(short: "c", long: "continue", help: "Go on with this folder's last chat")
+    resume: bool,
+    @cli.Command(help: "Company to talk to, such as claude, openai or ollama", default: "")
+    provider: str,
+    @cli.Command(short: "m", help: "Model for new chats", default: "")
+    model: str,
+    @cli.Command(help: "Folder of JSON files, one for each extra tool", default: "")
+    tools: str,
+    @cli.Command(positional: true, help: "Folder to work in. The current one if left out")
+    folder: Vec<str>,
+}
+
+/// What stays the same from chat to chat.
+struct App {
+    host: leech.host.Host,
+    room: leech.host.Room,
+    /// Run commands without asking, until leech is closed.
+    always: bool,
+    width: u64,
+    height: u64,
+    sized: u64,
+    color: bool,
+    keys: Keys,
+}
+
+@derive(Eq, Show)
+enum Next { Stay, Quit, New, Open { id: str } }
+
+@derive(Eq, Show)
+struct Item { label: str, value: str }
+
+/// A list to pick from. What's typed narrows it.
+@derive(Eq, Show)
+struct Picker { chats: bool, items: Vec<Item>, at: u64 }
+
+linear struct Chat {
+    talk: leech.host.Talk,
+    /// How many of the shown entries are printed, and whether the next one's first half is.
+    printed: u64,
+    headed: bool,
+    /// How many of them are notes about summaries. A refusal takes those back.
+    notes: u64,
+    draft: leech.host.Draft,
+    history: u64,
+    picker: Option<Picker>,
+    button: u64,
+    quitting: bool,
+    /// Where the cursor is in the part of the screen that gets redrawn, and how wide its lines are.
+    row: u64,
+    drawn: Vec<u64>,
+    last: str,
+}
+
+priv fn open(a: App, id: str) -> Chat needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, clot.Error, clot.file.Unusable, leech.Error } {
+    let system = "You are leech, an agent in a terminal on the user's computer, working in the folder ${a.room.folder}. Look things up with your tools rather than guess. Keep answers short and plain, since they're read in a terminal."
+    let talk = leech.host.open(a.room, id, leech.host.Words { system, key: "Try /key", sign_in: "Try /login again" })?
+    talk.always = a.always
+    let many = talk.leech.shown().len()
+    let notes = talk.notes()
+    Chat { talk: move talk, printed: if many > 40 { many - 40 } else { 0 }, headed: false, notes, draft: leech.host.Draft { text: "", at: 0 }, history: 0, picker: .None, button: 0, quitting: false, row: 0, drawn: [], last: "" }
+}
+
+fn Chat.close(move c: Chat) needs { std.sys.Fs, std.sys.Process } {
+    let Chat { talk, .. } = move c
+    talk.close()
+}
+
+// ---- what a person does
+
+priv const HELP: str = "/model   pick a company and a model, or name one: /model openai/gpt-6.3-astra\n/key     type an API key, kept until you close leech\n/login   use your ChatGPT plan        /logout  stop using it\n/new     start a new chat             /chats   open an older one\n/quit    close leech\n\nctrl-j   new line        esc  stop        ctrl-c twice  close\n\nKeys are also read from the environment, such as ANTHROPIC_API_KEY."
+
+priv fn Chat.on_key(mut c: Chat, mut a: App, key: leech.host.Key) -> Next needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Stdio, std.sys.Net } fails { std.sys.IoError, std.os.Errno, clot.Error, clot.file.Unusable, leech.Error } {
+    let sure = c.quitting
+    c.quitting = false
+    if key != .Other { c.talk.note = "" }
+    if c.picker is .Some(_) { return c.pick(mut a, key) }
+    if key == .Stop {
+        if c.talk.busy() { c.talk.stop()?; return .Stay }
+        if !c.draft.text.is_empty() { c.draft.set(""); return .Stay }
+        if sure { return .Quit }
+        c.quitting = true
+        return .Stay
+    }
+    if key == .Eof { return if c.draft.text.is_empty() { .Quit } else { .Stay } }
+    if c.talk.waits_for_yes() { c.decide(mut a, key)?; return .Stay }
+    if key == .Escape { if c.talk.busy() || !c.talk.problem.is_empty() { c.talk.stop()? }; return .Stay }
+    if key == .Enter { return c.enter(mut a)? }
+    if key == .Up || key == .Down { c.recall(key == .Up); return .Stay }
+    let _ = c.draft.edit(key)
+    .Stay
+}
+
+/// Yes, always, no.
+priv fn Chat.decide(mut c: Chat, mut a: App, key: leech.host.Key) needs { std.sys.Fs } fails { std.sys.IoError, clot.Error, clot.file.Unusable, leech.Error } {
+    let choice: Option<u64> = .None
+    match key {
+        .Left => { c.button = (c.button + 2) % 3 }
+        .Right => { c.button = (c.button + 1) % 3 }
+        .Enter => { choice = .Some(c.button) }
+        .Escape => { choice = .Some(2) }
+        .Text { text } => { if text == "y" { choice = .Some(0) } else if text == "a" { choice = .Some(1) } else if text == "n" { choice = .Some(2) } }
+        _ => {}
+    }
+    let .Some(n) = choice else { return }
+    c.button = 0
+    if n == 1 { a.always = true }
+    c.talk.decide(n != 2, n == 1)?
+}
+
+/// Up and Down go through what was said before, once they leave the text.
+priv fn Chat.recall(mut c: Chat, up: bool) {
+    let (_, row, _) = in_rows(c.draft, 1000, false)
+    let rows = c.draft.text.split("\n").len()
+    if up && row > 0 { c.draft.at = c.draft.line_start() - 1; return }
+    if !up && row + 1 < rows { c.draft.at = c.draft.line_end() + 1; return }
+    let mine: Vec<str> = []
+    for s in c.talk.leech.shown() { if s is .User { text } { mine.push(text.clone()) } }
+    if up && c.history < mine.len() { c.history = c.history + 1 }
+    else if !up && c.history > 0 { c.history = c.history - 1 }
+    else { return }
+    c.draft.set(if c.history == 0 { "" } else { mine[mine.len() - c.history].clone() })
+}
+
+priv fn Chat.enter(mut c: Chat, mut a: App) -> Next needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Stdio, std.sys.Net } fails { std.sys.IoError, std.os.Errno, clot.Error, clot.file.Unusable, leech.Error } {
+    let text = c.draft.text.trim()
+    let p = a.host.company(c.talk)
+    let known = text.starts_with("/") && !text.contains("\n")
+    let word = text.split(" ")[0].clone()
+    let command = false
+    for w in ["/new", "/chats", "/model", "/key", "/login", "/logout", "/help", "/quit", "/exit"] { if word == w { command = true } }
+    if known && command {
+        if c.talk.busy() && word != "/quit" && word != "/exit" { c.talk.note = "Stop this first, with esc."; return .Stay }
+        c.draft.set("")
+        let rest = text[word.len()..text.len()].trim()
+        if word == "/quit" || word == "/exit" { return .Quit }
+        if word == "/new" { return .New }
+        if word == "/help" { c.print(a, block("  ", "  ", HELP, DIM, a.width))?; return .Stay }
+        if word == "/chats" { c.picker = .Some(Picker { chats: true, items: a.chats()?, at: 0 }); return .Stay }
+        if word == "/key" { a.host.type_key(p.id, ""); c.talk.problem = ""; return .Stay }
+        if word == "/logout" { a.host.sign_out(); c.talk.note = "Signed out of ChatGPT."; return .Stay }
+        if word == "/login" { return c.login(mut a)? }
+        if rest.is_empty() { c.picker = .Some(Picker { chats: false, items: a.models()?, at: 0 }); return .Stay }
+        return c.choose(mut a, rest)
+    }
+    if a.host.asks_key(p) {
+        if text.is_empty() { return .Stay }
+        if text.contains(" ") || text.contains("\n") { c.talk.note = "That isn't a key. ${p.name} needs one before you can ask."; return .Stay }
+        a.host.type_key(p.id, text)
+        c.draft.set("")
+        c.talk.problem = ""
+        return .Stay
+    }
+    if c.talk.leech.phase() == .Idle && !text.is_empty() {
+        let asked = try { c.talk.say(mut a.host, text)?; c.history = 0; true } catch { leech.Error.NoModel => false, _ => ? }
+        if asked { c.draft.set("") } else { c.talk.note = "Pick a model first, with /model." }
+        return .Stay
+    }
+    if !c.talk.problem.is_empty() { c.talk.problem = "" }
+    else if !text.is_empty() { c.talk.note = "Still working on the last message. Esc stops it." }
+    .Stay
+}
+
+/// Switches to a model, named as `company/model` or just `model`. A chat keeps the model it started
+/// with, so one that has begun is left for a new one.
+priv fn Chat.choose(mut c: Chat, mut a: App, name: str) -> Next {
+    a.host.choose(name, a.host.company(c.talk).id)
+    if c.talk.leech.is_set_up() { .New } else { .Stay }
+}
+
+/// Every company with its suggestions, and what Ollama has if it's running.
+priv fn App.models(a: App) -> Vec<Item> needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+    let out: Vec<Item> = []
+    for p in leech.host.companies() {
+        let names = p.models.clone()
+        let from = a.host.list_at(p)
+        if !from.is_empty() {
+            let more = leech.host.listed(leech.host.fetch(a.room.asks("side"), from, a.host.list_headers(p), "", "application/json")?)
+            if !more.is_empty() { names = more }
+        }
+        for n in names { out.push(Item { label: "$n  ${p.name}", value: "${p.id}/$n" }) }
+    }
+    out
+}
+
+/// This folder's chats, newest first.
+priv fn App.chats(a: App) -> Vec<Item> needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let out: Vec<Item> = []
+    for k in a.room.chats()? { out.push(Item { label: "${k.title}  ${leech.host.ago(leech.host.now(), k.at)}", value: k.id.clone() }) }
+    out
+}
+
+priv fn lower(text: str) -> str {
+    let out = std.bytes.of_str(text)
+    for i in 0..out.len() { if out[i] >= 'A' && out[i] <= 'Z' { out[i] = out[i] + 32 } }
+    std.text.from_utf8_lossy(out)
+}
+
+fn Picker.found(p: Picker, words: str) -> Vec<Item> {
+    let out: Vec<Item> = []
+    for i in p.items {
+        let all = true
+        for w in words.split(" ") { if !w.is_empty() && !lower(i.label).contains(lower(w)) { all = false } }
+        if all { out.push(Item { label: i.label.clone(), value: i.value.clone() }) }
+    }
+    out
+}
+
+priv fn Chat.pick(mut c: Chat, mut a: App, key: leech.host.Key) -> Next {
+    let .Some(p) = c.picker.clone() else { return .Stay }
+    let found = p.found(c.draft.text)
+    if key == .Escape || key == .Stop { c.picker = .None; c.draft.set(""); return .Stay }
+    if key == .Up || key == .Down {
+        let n = found.len()
+        if n > 0 { c.picker = .Some(Picker { chats: p.chats, items: p.items, at: if key == .Up { (p.at + n - 1) % n } else { (p.at + 1) % n } }) }
+        return .Stay
+    }
+    if key == .Enter {
+        let typed = c.draft.text.trim()
+        let value = if p.at < found.len() { found[p.at].value.clone() } else if !p.chats { typed } else { "" }
+        if value.is_empty() { return .Stay }
+        c.picker = .None
+        c.draft.set("")
+        return if p.chats { .Open { id: value } } else { c.choose(mut a, value) }
+    }
+    if c.draft.edit(key) { c.picker = .Some(Picker { chats: p.chats, items: p.items, at: 0 }) }
+    .Stay
+}
+
+/// Opens ChatGPT in the browser and waits for it to send the person back to this computer.
+priv fn Chat.login(mut c: Chat, mut a: App) -> Next needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Stdio, std.sys.Net } fails { std.sys.IoError, std.os.Errno } {
+    let l = leech.host.sign_in(a.host, a.room.asks("side"))?
+    defer l.close()
+    c.print(a, block("  ", "  ", "Sign in to ChatGPT in your browser. If it didn't open, go to:", "", a.width))?
+    c.print(a, ["", l.url(), "", paint(leech.host.cells("  esc cancel", DIM))])?
+    let _ = leech.hand.sh(r#"(open "$1" || xdg-open "$1") >/dev/null 2>&1 &"#, [l.url()])?
+    let done = false
+    while !done {
+        if a.typed_escape()? { c.talk.note = "Not signed in."; return .Stay }
+        done = try { l.step(mut a.host)? } catch { leech.host.SignIn { reason } => { c.talk.problem = ""; c.talk.note = reason.clone(); return .Stay }, _ => ? }
+    }
+    c.talk.problem = ""
+    c.talk.note = "Signed in with ChatGPT."
+    if a.host.company(c.talk).id != "openai" { return c.choose(mut a, "openai") }
+    .Stay
+}
+
+priv fn App.typed_escape(mut a: App) -> bool needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let bytes = std.bytes.Bytes.new()
+    let idle = std.sys.Stdio.read_in(mut bytes)? == 0
+    a.keys.push(bytes.view_of())
+    while a.keys.next(idle) is .Some(k) { if k == .Escape || k == .Stop { return true } }
+    false
+}
+
+// ---- drawing
+
+/// One side of an edit, marked line by line. Tabs are drawn, since an edit may only change those.
+priv fn side(mark: str, text: str, look: str, width: u64) -> Vec<str> { block("    $mark", "    $mark", text.replace("\t", "⇥ "), look, width) }
+
+/// A call as it will run, whole, so nothing is approved unseen.
+priv fn call_lines(name: str, input: str, width: u64) -> Vec<str> {
+    let tool = leech.host.tool_of(name)
+    let command: Option<str> = if tool == "shell" { leech.host.command_of(input) } else { .None }
+    if command is .Some(text) { return block("  $ ", "    ", text, "", width) }
+    if tool == "edit_file" && leech.host.edit_of(input) is .Some(e) {
+        let out = block("  ✎ ", "    ", if e.old.is_empty() { "${e.path} (new file)" } else { e.path.clone() }, "", width)
+        if !e.old.is_empty() { for l in side("- ", e.old, RED, width) { out.push(l.clone()) } }
+        if !e.new.is_empty() { for l in side("+ ", e.new, CODE, width) { out.push(l.clone()) } }
+        return out
+    }
+    block("  ⚙ ", "    ", "$tool $input", "", width)
+}
+
+/// Results are for the model. A person sees how they begin.
+priv fn answer_lines(answer: leech.Answer, width: u64) -> Vec<str> {
+    let all = block("    ", "    ", answer.text.trim_end(), if answer.is_error { RED } else { DIM }, width)
+    if all.len() <= 12 { return all }
+    let out = all[0..10].to_vec()
+    out.push(paint(leech.host.cells("    … ${all.len() - 10} more lines", DIM)))
+    out
+}
+
+/// Entries that are finished, for good. They scroll away like any other output.
+priv fn Chat.finished(mut c: Chat, width: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let notes = c.talk.notes()
+    if notes < c.notes { c.printed = c.printed - (c.notes - notes) }
+    c.notes = notes
+    let shown = c.talk.leech.shown().to_vec()
+    while c.printed < shown.len() {
+        let lines: Vec<str> = []
+        let wait = false
+        match shown[c.printed] {
+            .User { text } => { lines = block("› ", "  ", text, BOLD, width) }
+            .Text { text } => { lines = markdown(text.trim(), width) }
+            .Thinking { text } => { lines = block("  ", "  ", text.trim(), THOUGHT, width) }
+            .Stopped { reason } => { lines = block("  ", "  ", reason, DIM, width) }
+            .Shortened => { lines = block("  ", "  ", "This chat got long, so the model now works from a summary of the older messages.", DIM, width) }
+            .Tool { name, input, answer, .. } => {
+                if !c.headed { out.push(""); for l in call_lines(name, input, width) { out.push(l.clone()) } }
+                if answer is .Some(said) { for l in answer_lines(said, width) { out.push(l.clone()) } } else { wait = true }
+                c.headed = wait
+            }
+        }
+        if wait { break }
+        if !lines.is_empty() { out.push(""); for l in lines { out.push(l.clone()) } }
+        c.printed = c.printed + 1
+    }
+    out
+}
+
+/// The name, as it starts.
+priv const NAME: [str; 3] = ["█   █▀▀ █▀▀ █▀▀ █ █", "█   █▀▀ █▀▀ █   █▀█", "▀▀▀ ▀▀▀ ▀▀▀ ▀▀▀ ▀ ▀"]
+priv const SPIN: [str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+
+priv fn join(parts: [Vec<leech.host.Cell>]) -> Vec<leech.host.Cell> {
+    let out: Vec<leech.host.Cell> = []
+    for p in parts {
+        if p.is_empty() { continue }
+        if !out.is_empty() { for x in leech.host.cells(" · ", DIM) { out.push(x.clone()) } }
+        for x in p { out.push(x.clone()) }
+    }
+    out
+}
+
+/// The part that's redrawn: what's being written, the question or the prompt, and the status line.
+/// With it, the cursor's row and column.
+priv fn Chat.live(c: Chat, a: App) -> (Vec<str>, u64, u64) needs { std.sys.Fs, std.sys.Env } {
+    let width = a.width
+    let p = a.host.company(c.talk)
+    let out: Vec<str> = [""]
+    let room = if a.height > 16 { a.height - 12 } else { 4 }
+    if !c.talk.partial.is_empty() {
+        let all = markdown(c.talk.partial.trim(), width)
+        let from = if all.len() > room { all.len() - room } else { 0 }
+        for l in all[from..] { out.push(l.clone()) }
+        out.push("")
+    }
+    if !c.talk.problem.is_empty() { for l in block("  ", "  ", c.talk.problem, RED, width) { out.push(l.clone()) }; out.push("") }
+    let bar = leech.host.Cell { text: "┃ ", width: 2, look: if a.always { YELLOW } else { BLOOD } }
+    let row: u64 = 0
+    let col: u64 = 0
+    let status: Vec<leech.host.Cell> = []
+    let model = join([leech.host.cells(if c.talk.leech.is_set_up() { c.talk.leech.model() } else if a.host.choice.model.is_empty() { "no model" } else { a.host.choice.model.clone() }, ""), leech.host.cells(p.name, DIM), leech.host.cells(tilde(a.room.folder), DIM)])
+    if c.talk.waits_for_yes() && c.picker is .None {
+        let (asks, does) = leech.host.question(c.talk)
+        if c.talk.unsure is .Some(_) {
+            for l in block("  ", "  ", "This chat says you approved this before, but there's no record of it here. If it ran somewhere else, it would run twice.", RED, width) { out.push(l.clone()) }
+            out.push("")
+        }
+        out.push(paint(join([leech.host.cells("△ $asks", YELLOW)])))
+        out.push("")
+        let line: Vec<leech.host.Cell> = [leech.host.Cell { text: " ", width: 1, look: "" }]
+        let names = [does, "Always", "Don't"]
+        for i in 0..3 {
+            for x in leech.host.cells(" ${names[i]} ", if c.button == i { CHOSEN } else { DIM }) { line.push(x.clone()) }
+            line.push(leech.host.Cell { text: " ", width: 1, look: "" })
+        }
+        row = out.len()
+        out.push(paint(line))
+        out.push("")
+        status = join([leech.host.cells("⇆ select", DIM), leech.host.cells("y yes", DIM), leech.host.cells("n no", DIM), leech.host.cells("always lasts until you close leech", DIM)])
+    } else {
+        if c.picker is .Some(k) {
+            let found = k.found(c.draft.text)
+            let from = if k.at >= 8 { k.at - 7 } else { 0 }
+            for i in from..std.num.min(found.len(), from + 8) {
+                let text = cut(leech.host.cells(" ${found[i].label} ", if i == k.at { CHOSEN } else { "" }), width - 2)
+                out.push("  ${paint(text)}")
+            }
+            if found.is_empty() { out.push(paint(leech.host.cells(if k.chats { "  No chats here yet" } else { "  Enter uses that name as it is" }, DIM))) }
+            out.push("")
+            status = join([leech.host.cells("↑↓ select", DIM), leech.host.cells("enter open", DIM), leech.host.cells("esc cancel", DIM)])
+        }
+        let secret = c.picker is .None && a.host.asks_key(p) && !c.draft.text.starts_with("/")
+        let (rows, r, x) = in_rows(c.draft, if width > 12 { width - 3 } else { 10 }, secret)
+        let from = if r >= 8 { r - 7 } else { 0 }
+        let start = out.len()
+        for i in from..std.num.min(rows.len(), from + 8) { out.push("${paint([bar.clone()])}${rows[i]}") }
+        if c.draft.text.is_empty() {
+            let hint = if c.picker is .Some(_) { "Type to search" } else if secret { "${p.name} API key, kept until you close leech${if p.chatgpt { ", or /login" } else { "" }}" } else { "Ask for something, or /help" }
+            out[start] = "${paint([bar.clone()])}${paint(cut(leech.host.cells(hint, DIM), if width > 12 { width - 3 } else { 10 }))}"
+        }
+        row = start + r - from
+        col = 2 + x
+        if c.picker is .None {
+            let spin = if c.talk.busy() { leech.host.cells(SPIN[c.talk.ticks % 10], RED) } else { [] }
+            let doing: Vec<leech.host.Cell> = if c.quitting { leech.host.cells("ctrl-c again to close", YELLOW) } else if !c.talk.note.is_empty() { leech.host.cells(c.talk.note, YELLOW) }
+                else if c.talk.busy() && c.talk.leech.shortening() { leech.host.cells("shortening the chat", "") } else if c.talk.busy() { leech.host.cells("esc stop", DIM) } else if !c.talk.problem.is_empty() { leech.host.cells("enter try again", DIM) } else { [] }
+            if !spin.is_empty() { for x in spin { status.push(x.clone()) }; status.push(leech.host.Cell { text: " ", width: 1, look: "" }) }
+            for x in join([doing, model]) { status.push(x.clone()) }
+        }
+    }
+    out.push(paint(cut(status, width)))
+    (out, row, col)
+}
+
+priv fn tilde(path: str) -> str { let parts = path.split("/"); parts[parts.len() - 1].clone() }
+
+/// Prints `above` for good, and the live part under it in place of the old one.
+priv fn Chat.print(mut c: Chat, a: App, above: Vec<str>) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let (lines, row, col) = c.live(a)
+    let out = ""
+    // A window that got narrower has wrapped what was drawn, so the way back up is longer.
+    let up: u64 = 0
+    for i in 0..std.num.min(c.row, c.drawn.len()) { up = up + 1 + (if c.drawn[i] > 0 { (c.drawn[i] - 1) / (a.width + 1) } else { 0 }) }
+    if up > 0 { out.push("\u{1b}[${up}A") }
+    out.push("\r\u{1b}[J")
+    for l in above { out.push(l); out.push("\n") }
+    for i in 0..lines.len() { if i > 0 { out.push("\n") }; out.push(lines[i]) }
+    let below = lines.len() - 1 - row
+    if below > 0 { out.push("\u{1b}[${below}A") }
+    out.push("\r")
+    if col > 0 { out.push("\u{1b}[${col}C") }
+    if above.is_empty() && out == c.last { return }
+    c.last = out.clone()
+    c.row = row
+    c.drawn = []
+    for l in lines { c.drawn.push(columns(l)) }
+    let text = if a.color { out } else { bare(out) }
+    std.sys.Stdio.write_out(std.bytes.of_str("\u{1b}[?2026h\u{1b}[?25l$text\u{1b}[?25h\u{1b}[?2026l"))?
+}
+
+/// Without styles, for NO_COLOR.
+priv fn bare(text: str) -> str {
+    let out = ""
+    let parts = text.split("\u{1b}[")
+    for i in 0..parts.len() {
+        if i == 0 { out.push(parts[0]); continue }
+        let n: u64 = 0
+        while n < parts[i].len() && (parts[i].byte(n) < 0x40 || parts[i].byte(n) > 0x7E) { n = n + 1 }
+        if n < parts[i].len() && parts[i].byte(n) == 'm' { out.push(parts[i][n + 1..parts[i].len()]) } else { out.push("\u{1b}["); out.push(parts[i]) }
+    }
+    out
+}
+
+priv fn App.measure(mut a: App) needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let t = std.sys.Clock.now()
+    if a.sized != 0 && t < a.sized + 1_000_000_000 { return }
+    a.sized = t
+    let parts = leech.hand.sh("stty size </dev/tty", [])?.trim().split(" ")
+    if parts.len() != 2 { return }
+    let rows = parts[0].parse_u64() ?? 24
+    let cols = parts[1].parse_u64() ?? 80
+    a.height = if rows > 0 { rows } else { 24 }
+    // One column is left free, so that no line ever wraps by itself.
+    a.width = if cols > 20 { cols - 1 } else { 19 }
+}
+
+priv fn Chat.run(mut c: Chat, mut a: App) -> Next needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Stdio, std.sys.Net } fails { std.sys.IoError, std.os.Errno, clot.Error, clot.file.Unusable, leech.Error } {
+    loop {
+        a.measure()?
+        let done = c.finished(a.width)
+        c.print(a, done)?
+        // This waits for a key, but no longer than a tenth of a second.
+        let bytes = std.bytes.Bytes.new()
+        let idle = std.sys.Stdio.read_in(mut bytes)? == 0
+        a.keys.push(bytes.view_of())
+        while a.keys.next(idle) is .Some(key) {
+            let next = c.on_key(mut a, key)?
+            if next != .Stay { return next }
+        }
+        c.talk.step(a.host)?
+    }
+}
+
+priv fn one(mut a: App, id: str) -> Next needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Stdio, std.sys.Net } fails { std.sys.IoError, std.os.Errno, clot.Error, clot.file.Unusable, leech.Error } {
+    let c = open(a, id)?
+    defer c.close()
+    if c.talk.leech.is_set_up() { a.room.save_last(id)? }
+    c.run(mut a)?
+}
+
+/// Chats, one after another, until someone has had enough.
+priv fn talk(mut a: App, first: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Stdio, std.sys.Net } fails { std.sys.IoError, std.os.Errno, clot.Error, clot.file.Unusable, leech.Error } {
+    let id = first.clone()
+    loop {
+        let next = one(mut a, id)?
+        // Nothing was said, so there's nothing to keep.
+        let kept = a.room.tidy(id)?
+        std.sys.Stdio.write_out(std.bytes.of_str("\r\u{1b}[J"))?
+        match next {
+            .Open { id: other } => { id = other.clone() }
+            .New => { id = leech.host.fresh_id()?; std.sys.Stdio.write_out(std.bytes.of_str("\n\n"))? }
+            _ => {
+                if kept { std.sys.Stdio.write_out(std.bytes.of_str("Go on with this chat: leech -c\n"))? }
+                return
+            }
+        }
+    }
+}
+
+priv fn restore(saved: str) needs { std.sys.Process, std.sys.Stdio } {
+    std.sys.Stdio.write_out(std.bytes.of_str("\r\u{1b}[J\u{1b}[?2004l\u{1b}[?25h")) ?? ()
+    let _ = leech.hand.sh("stty \"$1\" </dev/tty", [saved.clone()]) ?? ""
+}
+
+pub fn main() -> u8 needs { std.sys.Env } fails { std.sys.IoError, std.os.Errno, clot.Error, clot.file.Unusable, leech.Error } {
+    provide { std.sys.Host } {
+        let parsed = try cli.parse<Args>(std.os.args())
+        let args = match move parsed { .Ok(a) => a, .Err(u) => { return cli.report(u) } }
+        if args.folder.len() > 1 { std.sys.Stdio.eprintln("usage: leech [-c] [--provider COMPANY] [-m MODEL] [--tools DIR] [FOLDER]"); return 2 }
+        if !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1) { std.sys.Stdio.eprintln("leech needs a terminal."); return 2 }
+        let folder = std.sys.Fs.resolve(if args.folder.is_empty() { "." } else { args.folder[0].clone() })?
+        let more: Vec<leech.hand.Offer> = []
+        if !args.tools.is_empty() {
+            let read: Option<Vec<leech.hand.Offer>> = try leech.hand.read_tools(args.tools)
+            let .Some(list) = read else { std.sys.Stdio.eprintln("A file in ${args.tools} isn't a tool leech can use. See the README."); return 2 }
+            for o in list { more.push(o.clone()) }
+        }
+        let room = try { leech.host.enter(folder, more)? } catch { leech.host.Linked { path } => { std.sys.Stdio.eprintln("$path is a link, so leech won't use it. Remove it first."); return 2 }, _ => ? }
+        let host = leech.host.Host { home: "${std.sys.Env.var("HOME") ?? "."}/.leech", choice: leech.host.Choice { provider: "", model: "" }, typed: [] }
+        let a = App { host, room, always: false, width: 79, height: 24, sized: 0, color: (std.sys.Env.var("NO_COLOR") ?? "").is_empty(), keys: Keys.new() }
+        a.host.choice = a.host.first_choice()
+        if !args.provider.is_empty() {
+            let .Some(p) = leech.host.company_named(args.provider) else { std.sys.Stdio.eprintln("There's no company called ${args.provider}."); return 2 }
+            a.host.choice = leech.host.Choice { provider: p.id.clone(), model: if p.models.is_empty() { "" } else { p.models[0].clone() } }
+        }
+        if !args.model.is_empty() { a.host.choice.model = args.model.clone() }
+        let id = leech.host.fresh_id()?
+        if args.resume {
+            let chats = a.chats()?
+            if chats.is_empty() { std.sys.Stdio.eprintln("There's no chat in this folder yet."); return 2 }
+            id = chats[0].value.clone()
+            let last = a.room.last()
+            for x in chats { if x.value == last { id = last.clone() } }
+        }
+        let saved = leech.hand.sh("stty -g </dev/tty", [])?.trim()
+        let _ = leech.hand.sh("stty -echo -icanon -isig -iexten -ixon -icrnl min 0 time 1 </dev/tty", [])?
+        a.measure()?
+        let title = ""
+        let beside = ["  $folder", "  type /help for commands", "  y and n answer questions"]
+        for i in 0..3 {
+            let line = leech.host.cells("  ${NAME[i]}", BLOOD)
+            for x in leech.host.cells(beside[i], DIM) { line.push(x.clone()) }
+            if i > 0 { title.push("\n") }
+            title.push(paint(cut(line, a.width)))
+        }
+        std.sys.Stdio.write_out(std.bytes.of_str("\u{1b}[?2004h\n${if a.color { title } else { bare(title) }}\n"))?
+        defer restore(saved)
+        let busy = try { talk(mut a, id)?; false } catch { clot.file.Unusable.Busy => true, _ => ? }
+        if busy { std.sys.Stdio.eprintln("This chat is open in another leech."); return 1 }
+    }
+    0
+}

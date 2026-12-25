@@ -15,11 +15,13 @@ flowchart LR
 
 | Folder | What it is |
 | --- | --- |
-| [`core`](../core) | The agent. It does no I/O: it says what to do next and the host does it. |
-| [`web`](../web) | `core` as WebAssembly. |
+| [`pkg/core`](../pkg/core) | The agent. It does no I/O: it says what to do next and the host does it. |
+| [`pkg/web`](../pkg/web) | `core` as WebAssembly. |
 | [`page`](../page) | The website. `app.html` and `app.js` are the app: they move bytes between `core`, IndexedDB, the model and the hands. `index.html` and `docs.html` are the landing page and the docs. |
-| [`hand`](../hand) | Runs commands, reads and edits files, serves the page, and sends requests for companies that turn browsers away. |
-| [`cli`](../cli) | The terminal version: `core` with rows in files, requests sent by `curl`, and the hand's code to run commands. |
+| [`pkg/hand`](../pkg/hand) | Runs commands, reads and edits files, serves the page, and sends requests for companies that turn browsers away. |
+| [`pkg/host`](../pkg/host) | What the terminal version and the desktop app share: `core` with rows in files, requests sent by `curl`, and the hand's code to run commands. |
+| [`pkg/cli`](../pkg/cli) | The terminal version. |
+| [`pkg/desktop`](../pkg/desktop) | The desktop app for macOS, drawn by Blood's own `ui` library. |
 | [`deploy`](../deploy) | The Cloudflare site with the free models. |
 | [`bench`](../bench) | The benchmark. |
 
@@ -75,7 +77,7 @@ In `Tools`, each open call says what it needs:
 
 ## Models from different companies
 
-[`core/providers.blood`](../core/providers.blood) lists the companies as data: an address, headers, suggested models, and one
+[`pkg/core/providers.blood`](../pkg/core/providers.blood) lists the companies as data: an address, headers, suggested models, and one
 of four formats. The chat's first row saves which company, model and format it uses, so a later change to the list doesn't
 change old chats.
 
@@ -86,7 +88,7 @@ change old chats.
 | `Responses` | OpenAI, a ChatGPT plan, and `gpt-6-luna` as a free model |
 | `Chat` | GLM, Ollama, the other free models, and most others |
 
-[`wire.blood`](../core/wire.blood) writes requests, and `stream.blood` and `stream_openai.blood` read replies. A reply goes
+[`wire.blood`](../pkg/core/wire.blood) writes requests, and `stream.blood` and `stream_openai.blood` read replies. A reply goes
 back to its company exactly as it came, thinking included.
 
 ## Shortening a long chat
@@ -122,6 +124,22 @@ flowchart LR
 - **A reply is used whole or not at all.** If it's cut off or broken, the same request is sent again.
 - **Hands remember call IDs on disk.** The same call sent twice runs once.
 
+## The desktop app
+
+[`app.blood`](../pkg/desktop/app.blood) holds everything on the screen, and changes it when something is pressed or typed.
+What has to happen outside, such as sending a message or saving a key, it leaves as a wish.
+[`engine.blood`](../pkg/desktop/engine.blood) carries the wishes out between two frames and copies what came of them back.
+Several chats can work at once, since each one is a `Talk` from `pkg/host` that never makes the window wait.
+
+[`page.blood`](../pkg/desktop/page.blood) lays a chat out as lines on a grid of columns, so all of it can be selected. An
+entry that hasn't changed keeps its lines. The leech is triangles worked out for each frame in
+[`art.blood`](../pkg/desktop/art.blood), with no pictures or video.
+
+Keys go into the Mac's Keychain. `~/.leech/desktop.json` only has the folders and which companies have a key.
+
+Finder starts apps without the PATH and keys that a shell sets up, so [`launch.sh`](../pkg/desktop/launch.sh) asks your
+shell for them first, and goes on without them after 5 seconds.
+
 ## Put it somewhere else
 
 Write a host for `core`:
@@ -132,4 +150,4 @@ Write a host for `core`:
 3. Pass what came back to `reply`, `approve` or `finish`. Store the row you get, then call `saved`.
 
 [bench/bench.blood](../bench/bench.blood) is a small one that stores rows in a folder with `clot.file`, and
-[cli/cli.blood](../cli/cli.blood) is a whole one.
+[pkg/host/host.blood](../pkg/host/host.blood) is a whole one, which the terminal version and the desktop app both use.

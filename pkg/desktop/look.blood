@@ -1,0 +1,64 @@
+/// Colors, type and shapes. docs/design-system.md describes them.
+namespace leech.desktop
+
+const REGULAR: u8 = 16
+const STRONG: u8 = 17
+const TITLE: u8 = 18
+/// Text is laid out in columns: the font's letters are all six tenths as wide as they are tall.
+const PT: f32 = 13.5
+const COL: f32 = 8.1
+const LINE: f32 = 22.0
+
+fn rgb(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
+
+const BG: u32 = 0x0a0a0a
+const SIDE: u32 = 0x0d0b0b
+const UP: u32 = 0x141212
+const CARD: u32 = 0x100e0e
+const LIT: u32 = 0x1f1919
+const INK: u32 = 0xf4f1ee
+const SOFT: u32 = 0xa19a97
+const HOT: u32 = 0xff4a5f
+const RED: u32 = 0xdc1f3a
+const FILL: u32 = 0xee3049
+const BONE: u32 = 0xedece7
+const ADD: u32 = 0xcfe0b6
+const WARN: u32 = 0xffb35c
+const EDGE: u32 = 0x7a6a6a
+const RULE: u32 = 0x2b2626
+const MINE: u32 = 0x3a0d17
+const PICKED: u32 = 0x2a1015
+
+fn mono(pt: f32) -> ui.Font { ui.Font.sized(pt, REGULAR) }
+fn strong(pt: f32) -> ui.Font { ui.Font.sized(pt, STRONG) }
+fn title(pt: f32) -> ui.Font { ui.Font.sized(pt, TITLE) }
+
+/// What a piece of text in a chat is, and so its color. Cells carry these names.
+fn shade(look: str) -> (u32, bool) {
+    if look == "bold" { return (INK, true) }
+    if look == "soft" || look == "comment" || look.starts_with("fold:") || look.starts_with("copy:") { return (SOFT, false) }
+    if look == "hot" || look == "keyword" || look.starts_with("link:") { return (HOT, false) }
+    if look == "code" || look == "add" || look == "string" { return (ADD, false) }
+    if look == "number" { return (WARN, false) }
+    if look == "type" { return (0xe8b9a6, false) }
+    if look == "call" { return (BONE, true) }
+    (INK, false)
+}
+
+fn words(color: u32, font: ui.Font) -> ui.Style { ui.Style { color: .Some(rgb(color)), font } }
+
+/// A button that does the main thing, one that doesn't, and one that's only words.
+fn main_button() -> ui.Style {
+    ui.Style { pad: ui.Insets.xy(16.0, 8.0), radius: 3.0, bg: .Some(rgb(FILL)), hover_bg: .Some(rgb(BONE)), pressed_bg: .Some(rgb(BONE)), color: .Some(rgb(BG)), hover_color: .Some(rgb(BG)), pressed_color: .Some(rgb(BG)), font: ui.Font.aligned(13.0, STRONG, .Center) }
+}
+fn other_button() -> ui.Style {
+    ui.Style { pad: ui.Insets.xy(16.0, 8.0), radius: 3.0, bg: .Some(rgb(0x332b2b)), hover_bg: .Some(rgb(0x4a3d3d)), pressed_bg: .Some(rgb(0x4a3d3d)), color: .Some(rgb(INK)), font: ui.Font.aligned(13.0, REGULAR, .Center) }
+}
+fn quiet_button() -> ui.Style {
+    ui.Style { pad: ui.Insets.xy(10.0, 6.0), radius: 3.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(rgb(LIT)), pressed_bg: .Some(rgb(LIT)), color: .Some(rgb(SOFT)), hover_color: .Some(rgb(INK)), font: ui.Font.aligned(12.5, REGULAR, .Center) }
+}
+/// One line of a list that can be pressed.
+fn row_button(on: bool) -> ui.Style {
+    ui.Style { pad: ui.Insets.xy(12.0, 7.0), radius: 3.0, bg: .Some(if on { rgb(PICKED) } else { ui.Color.clear() }), hover_bg: .Some(rgb(if on { PICKED } else { LIT })), pressed_bg: .Some(rgb(PICKED)), color: .Some(rgb(INK)), font: mono(13.0) }
+}
+fn box_style(bg: u32, border: u32) -> ui.Style { ui.Style { bg: .Some(rgb(bg)), border: .Some(rgb(border)), border_w: 1.0, radius: 4.0 } }

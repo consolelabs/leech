@@ -1,6 +1,6 @@
 // One chat in leech.wasm, and its rows in IndexedDB. Used by the page and by the benchmark.
 
-// Same numbers as in web/web.blood.
+// Same numbers as in pkg/web/web.blood.
 export const OP = { load: 0, saved: 1, state: 2, setUp: 3, say: 4, request: 5, streamStart: 6, streamPush: 7, streamBroken: 8, reply: 9, approve: 10, finish: 11, providers: 12, way: 13 }
 const utf8 = new TextEncoder(), text = new TextDecoder()
 

@@ -73,7 +73,7 @@ ssh -L 8379:127.0.0.1:8379 server ./leech-hand --name server --port 8379 /srv
 
 OpenCode only answers programs, not web pages. Started with `--relay`, a hand sends the page's requests there with `curl`.
 The key passes through the hand, but isn't saved and doesn't show up in the list of running programs. It goes nowhere else:
-a hand only relays to companies marked `relay` in `core/providers.blood`.
+a hand only relays to companies marked `relay` in `pkg/core/providers.blood`.
 
 ### Write your own
 

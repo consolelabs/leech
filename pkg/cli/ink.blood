@@ -1,0 +1,136 @@
+/// Text as lines for a terminal: styled, wrapped, and safe to print.
+namespace leech.cli
+
+const PLAIN: str = ""
+const BOLD: str = "1"
+const DIM: str = "2"
+const THOUGHT: str = "2;3"
+const RED: str = "38;5;203"
+const YELLOW: str = "38;5;215"
+/// Darker than RED, for what isn't text, and the button that Enter presses.
+const BLOOD: str = "38;5;160"
+const CHOSEN: str = "38;5;16;48;5;203"
+const CODE: str = "38;5;150"
+
+fn paint(cells: [leech.host.Cell]) -> str {
+    let out = ""
+    let now = ""
+    for c in cells {
+        if c.look != now {
+            if !now.is_empty() { out.push("\u{1b}[0m") }
+            if !c.look.is_empty() { out.push("\u{1b}[${c.look}m") }
+            now = c.look.clone()
+        }
+        out.push(c.text)
+    }
+    if !now.is_empty() { out.push("\u{1b}[0m") }
+    out
+}
+
+/// Wraps at spaces where it can. `first` goes before the first line, and as many spaces before the rest.
+fn wrap(first: Vec<leech.host.Cell>, text: Vec<leech.host.Cell>, width: u64) -> Vec<str> {
+    let indent = leech.host.span(first)
+    let room = if width > indent + 10 { width - indent } else { 10 }
+    let out: Vec<str> = []
+    let from: u64 = 0
+    loop {
+        let (end, next) = leech.host.fit(text, from, room)
+        let line: Vec<leech.host.Cell> = []
+        if out.is_empty() { for c in first { line.push(c.clone()) } }
+        else { for _ in 0..indent { line.push(leech.host.Cell { text: " ", width: 1, look: "" }) } }
+        for c in text[from..end] { line.push(c.clone()) }
+        out.push(paint(line))
+        if next >= text.len() { return out }
+        from = next
+    }
+}
+
+/// Every line of `text` in one style.
+fn block(first: str, rest: str, text: str, look: str, width: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.split("\n") {
+        let lead = if out.is_empty() { first.clone() } else { rest.clone() }
+        for l in wrap(leech.host.cells(lead, look), leech.host.cells(line, look), width) { out.push(l.clone()) }
+    }
+    out
+}
+
+/// The parts of Markdown that models use most. Anything else is shown as it was written.
+fn markdown(text: str, width: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let code = false
+    for raw in text.split("\n") {
+        let line = raw.trim_end()
+        if line.trim_start().starts_with("```") { code = !code; continue }
+        if code { for l in wrap(leech.host.cells("    ", ""), leech.host.cells(line, CODE), width) { out.push(l.clone()) }; continue }
+        let start = line.trim_start()
+        let lead = "  ${line[0..line.len() - start.len()]}"
+        if start.starts_with("#") {
+            let title = start.clone()
+            while title.starts_with("#") { title = title[1..title.len()].clone() }
+            for l in wrap(leech.host.cells(lead, ""), leech.host.cells(title.trim(), BOLD), width) { out.push(l.clone()) }
+            continue
+        }
+        if start.starts_with("- ") || start.starts_with("* ") {
+            for l in wrap(leech.host.cells("$lead• ", ""), inline(start[2..start.len()].clone()), width) { out.push(l.clone()) }
+            continue
+        }
+        for l in wrap(leech.host.cells(lead, ""), inline(start.clone()), width) { out.push(l.clone()) }
+    }
+    out
+}
+
+/// `**bold**` and `code` in backticks.
+priv fn inline(text: str) -> Vec<leech.host.Cell> {
+    let out: Vec<leech.host.Cell> = []
+    let rest = text.clone()
+    while !rest.is_empty() {
+        let bold = leech.host.seek(rest, "**")
+        let code = leech.host.seek(rest, "`")
+        let is_code = code is .Some(c) && (bold is .None || c < (bold ?? 0))
+        let mark = if is_code { "`" } else { "**" }
+        let open = if is_code { code } else { bold }
+        let close: Option<u64> = if open is .Some(o) { leech.host.seek(rest[o + mark.len()..rest.len()].clone(), mark) } else { .None }
+        if open is .Some(o) && close is .Some(c) && c > 0 {
+            let from = o + mark.len()
+            for x in leech.host.cells(rest[0..o].clone(), "") { out.push(x.clone()) }
+            for x in leech.host.cells(rest[from..from + c].clone(), if is_code { CODE } else { BOLD }) { out.push(x.clone()) }
+            rest = rest[from + c + mark.len()..rest.len()].clone()
+        } else {
+            for x in leech.host.cells(rest, "") { out.push(x.clone()) }
+            return out
+        }
+    }
+    out
+}
+
+/// `text` cut to `width` columns.
+fn cut(text: Vec<leech.host.Cell>, width: u64) -> Vec<leech.host.Cell> {
+    if leech.host.span(text) <= width { return text.clone() }
+    let out: Vec<leech.host.Cell> = []
+    let used: u64 = 0
+    for c in text {
+        if used + c.width + 1 > width { break }
+        used = used + c.width
+        out.push(c.clone())
+    }
+    out.push(leech.host.Cell { text: "…", width: 1, look: DIM })
+    out
+}
+
+/// How many columns a painted line takes.
+fn columns(line: str) -> u64 {
+    let n: u64 = 0
+    let at: u64 = 0
+    while at < line.len() {
+        if line.byte(at) == 27 {
+            while at < line.len() && line.byte(at) != 'm' { at = at + 1 }
+            at = at + 1
+            continue
+        }
+        let c = std.text.cluster_at(line, at)
+        n = n + c.width
+        at = c.end
+    }
+    n
+}

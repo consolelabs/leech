@@ -1,0 +1,8 @@
+/// `leech.cli`: a chat in the terminal, with a shell and file tools for the folder it's started in.
+Package {
+    name: "leech.cli"
+    version: "0.1.0"
+    entry: "leech.cli.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    deps: [Dep { name: "leech" }, Dep { name: "leech.host", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }, Dep { name: "leech.hand", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }, Dep { name: "clot", source: .Git { url: "https://github.com/consolelabs/clot", tag: "v0.1.0", path: "core" } }, Dep { name: "clot.file", source: .Git { url: "https://github.com/consolelabs/clot", tag: "v0.1.0", path: "file" }, caps: [.Fs] }]
+}

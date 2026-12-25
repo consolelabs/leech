@@ -1,0 +1,365 @@
+/// The leech, drawn as a lit 3D mesh in plain Blood and handed to the window as triangles.
+/// Everything here is a pure function of a pose or of the seconds since the scene began, so any
+/// moment of the opening can be drawn and looked at on its own.
+///
+/// The camera sits at the origin and looks along +z. x runs right and y runs down, as on a screen.
+/// A thing one unit tall at z = 1 fills the height of the view.
+namespace leech.desktop.art
+
+const NEAR: f32 = 0.05
+const TAU: f32 = 6.2831855
+
+@derive(Copy)
+pub struct V3 { x: f32, y: f32, z: f32 }
+
+pub fn v3(x: f32, y: f32, z: f32) -> V3 { V3 { x, y, z } }
+fn plus(a: V3, b: V3) -> V3 { V3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z } }
+fn minus(a: V3, b: V3) -> V3 { V3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z } }
+fn times(a: V3, k: f32) -> V3 { V3 { x: a.x * k, y: a.y * k, z: a.z * k } }
+fn dot(a: V3, b: V3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+fn cross(a: V3, b: V3) -> V3 { V3 { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x } }
+fn unit(a: V3) -> V3 {
+    let n = std.f32.sqrt(dot(a, a))
+    if n > 0.000001 { times(a, 1.0 / n) } else { v3(0.0, 0.0, -1.0) }
+}
+fn blend(a: V3, b: V3, u: f32) -> V3 { plus(times(a, 1.0 - u), times(b, u)) }
+
+pub fn mix(a: f32, b: f32, u: f32) -> f32 { a + (b - a) * u }
+pub fn clamp01(x: f32) -> f32 { if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x } }
+/// 0 before `from`, 1 after `to`, and a smooth ramp between.
+pub fn ramp(t: f32, from: f32, to: f32) -> f32 {
+    let u = clamp01((t - from) / (to - from))
+    u * u * (3.0 - 2.0 * u)
+}
+
+/// A number from 0 to 1 that is always the same for `i`.
+@overflow(wrap)
+pub fn chance(i: u64) -> f32 {
+    let x = (i + 1u64) * 0x9e3779b97f4a7c15u64
+    x = (x ^ (x >> 29u64)) * 0xbf58476d1ce4e5b9u64
+    x = x ^ (x >> 32u64)
+    (x & 0xffffu64).to_f32() / 65535.0
+}
+
+/// How the leech is held. `tail`, `low`, `high` and `head` are the points of the curve its body follows.
+@derive(Copy)
+pub struct Pose {
+    tail: V3
+    low: V3
+    high: V3
+    head: V3
+    /// Where the mouth points.
+    face: V3
+    /// Half its width at the thickest.
+    girth: f32
+    /// 0 shut, 1 as wide as it goes.
+    open: f32
+    /// Seconds, for the ripple along the body and in the throat.
+    time: f32
+    /// How much body and how many teeth to draw: 1 for the whole screen, less for a small picture.
+    detail: f32 = 1.0
+}
+
+/// The view the mesh is drawn into.
+@derive(Copy)
+pub struct Lens { cx: f32, cy: f32, scale: f32, fade: f32 = 1.0 }
+
+@derive(Copy)
+priv struct Spot { p: V3, n: V3, ink: V3, wet: f32 }
+
+/// Triangles waiting to be put in order, farthest first.
+pub struct Heap {
+    tris: Vec<ui.engine.TriInst> = []
+    order: Vec<u64> = []
+}
+
+fn half(r: f32, g: f32, b: f32, a: f32) -> simd<f16, 4> {
+    std.simd.f16x4.from_array([(r * a).to_f16(), (g * a).to_f16(), (b * a).to_f16(), a.to_f16()])
+}
+
+fn put(mut heap: Heap, layer: u64, z: f32, a: simd<f32, 2>, b: simd<f32, 2>, c: simd<f32, 2>, ia: simd<f16, 4>, ib: simd<f16, 4>, ic: simd<f16, 4>, flags: u32) {
+    let far = 60.0 - std.f32.min(std.f32.max(z, 0.0), 59.0)
+    let at = heap.tris.len()
+    heap.order.push((layer << 56u64) | ((far * 100000.0).to_u64() << 24u64) | at)
+    heap.tris.push(ui.engine.TriInst {
+        a, b, c
+        ink_a: ia, ink_b: ib, ink_c: ic
+        meta: std.simd.u32x4.from_array([ui.engine.NO_CLIP, flags, 0u32, 0u32])
+    })
+}
+
+/// The triangles in drawing order.
+pub fn Heap.sorted(mut heap: Heap) -> Vec<ui.engine.TriInst> {
+    std.slice.sort_u64(mut heap.order)
+    let out: Vec<ui.engine.TriInst> = Vec.with_capacity(heap.tris.len())
+    for i in 0..heap.order.len() { out.push(heap.tris[heap.order[i] & 0xffffffu64]) }
+    out
+}
+
+fn seen(l: Lens, p: V3) -> simd<f32, 2> {
+    let z = if p.z < NEAR { NEAR } else { p.z }
+    let k = l.scale / z
+    std.simd.f32x2.from_array([l.cx + p.x * k, l.cy + p.y * k])
+}
+
+/// The light: one cold lamp above and to the left, a red glow from below, and a wet shine.
+fn lit(l: Lens, s: Spot) -> simd<f16, 4> {
+    let eye = unit(times(s.p, -1.0))
+    let lamp = v3(-0.42, -0.72, -0.55)
+    let glow = v3(0.35, 0.90, 0.10)
+    let day = std.f32.max(dot(s.n, lamp), 0.0)
+    let under = std.f32.max(dot(s.n, glow), 0.0)
+    let edge = 1.0 - std.f32.max(dot(s.n, eye), 0.0)
+    let shine = std.f32.max(dot(s.n, unit(plus(lamp, eye))), 0.0)
+    let s2 = shine * shine
+    let s4 = s2 * s2
+    let s8 = s4 * s4
+    let s32 = s8 * s8 * s8 * s8
+    let gloss = s32 * s4 * 0.75 * s.wet + s8 * 0.035 * s.wet
+    let rim = edge * edge * edge
+    let k = 0.05 + day * 1.15
+    half(
+        clamp01(s.ink.x * k + under * 0.10 + rim * 0.13 + gloss),
+        clamp01(s.ink.y * k + under * 0.002 + rim * 0.004 + gloss * 0.66),
+        clamp01(s.ink.z * k + under * 0.004 + rim * 0.008 + gloss * 0.66),
+        l.fade,
+    )
+}
+
+/// Draws a sheet of `rows` by `cols` spots whose columns join up in a ring. Only the side that
+/// faces the camera is drawn. `hole`, when given, hides what cannot be seen through the mouth.
+fn sheet(mut heap: Heap, l: Lens, layer: u64, spots: [Spot], rows: u64, cols: u64, hole: Option<Hole>) {
+    let at: Vec<simd<f32, 2>> = Vec.with_capacity(spots.len)
+    let ink: Vec<simd<f16, 4>> = Vec.with_capacity(spots.len)
+    for i in 0..spots.len {
+        at.push(seen(l, spots[i].p))
+        ink.push(lit(l, spots[i]))
+    }
+    let front: Vec<bool> = Vec.with_capacity(rows * cols)
+    for r in 0..rows - 1u64 {
+        for c in 0..cols {
+            let d = (c + 1u64) % cols
+            let a = spots[r * cols + c]
+            let b = spots[(r + 1u64) * cols + d]
+            let mid = times(plus(a.p, b.p), 0.5)
+            let n = plus(a.n, b.n)
+            let shown = dot(n, mid) < 0.0 && (a.p.z > NEAR || b.p.z > NEAR)
+            if shown && hole is .Some(o) { shown = o.shows(mid) }
+            front.push(shown)
+        }
+    }
+    for r in 0..rows - 1u64 {
+        for c in 0..cols {
+            if !front[r * cols + c] { continue }
+            let d = (c + 1u64) % cols
+            let i00 = r * cols + c
+            let i01 = r * cols + d
+            let i10 = i00 + cols
+            let i11 = i01 + cols
+            let z = (spots[i00].p.z + spots[i11].p.z) * 0.5
+            // An edge shared with a drawn neighbour is cut sharp so no seam shows; an outline stays soft.
+            let up = r > 0u64 && front[(r - 1u64) * cols + c]
+            let down = r + 2u64 < rows && front[(r + 1u64) * cols + c]
+            let next = front[r * cols + d]
+            let prev = front[r * cols + (c + cols - 1u64) % cols]
+            let one = ui.engine.TRI_SHARP_CA | (if up { ui.engine.TRI_SHARP_AB } else { 0u32 }) | (if next { ui.engine.TRI_SHARP_BC } else { 0u32 })
+            let two = ui.engine.TRI_SHARP_AB | (if down { ui.engine.TRI_SHARP_BC } else { 0u32 }) | (if prev { ui.engine.TRI_SHARP_CA } else { 0u32 })
+            put(mut heap, layer, z, at[i00], at[i01], at[i11], ink[i00], ink[i01], ink[i11], one)
+            put(mut heap, layer, z, at[i00], at[i11], at[i10], ink[i00], ink[i11], ink[i10], two)
+        }
+    }
+}
+
+/// The open mouth as a window: what is behind it can be seen only through its ring.
+@derive(Copy)
+struct Hole { at: V3, face: V3, r: f32 }
+
+fn Hole.shows(o: Hole, p: V3) -> bool {
+    let toward = dot(o.at, o.face)
+    // The camera is past the lips: everything in the throat is in view.
+    if toward > -NEAR { return true }
+    let along = dot(p, o.face)
+    if along > -0.000001 { return false }
+    let hit = times(p, toward / along)
+    let off = minus(hit, o.at)
+    dot(off, off) < o.r * o.r * 1.02
+}
+
+fn curve(p: Pose, u: f32) -> V3 {
+    let v = 1.0 - u
+    let a = times(p.tail, v * v * v)
+    let b = times(p.low, 3.0 * v * v * u)
+    let c = times(p.high, 3.0 * v * u * u)
+    let d = times(p.head, u * u * u)
+    let on = plus(plus(a, b), plus(c, d))
+    // A slow ripple that dies out towards the head, which has to hold still to look at you.
+    let sway = std.f32.sin(u * 7.0 - p.time * 3.1) * p.girth * 0.30 * (1.0 - u) * u * 3.0
+    plus(on, v3(sway, 0.0, sway * 0.4))
+}
+
+/// How thick the body is at `u`, from tail (0) to head (1), as a share of the girth.
+fn thick(u: f32) -> f32 {
+    let tail = std.f32.sqrt(clamp01(u / 0.34))
+    let neck = 1.0 - 0.52 * ramp(u, 0.40, 0.93)
+    tail * neck
+}
+
+const FLESH: V3 = V3 { x: 0.33, y: 0.006, z: 0.016 }
+const BACK: V3 = V3 { x: 0.050, y: 0.002, z: 0.005 }
+const GUM: V3 = V3 { x: 0.42, y: 0.012, z: 0.024 }
+const BONE: V3 = V3 { x: 0.70, y: 0.55, z: 0.33 }
+
+/// Adds the whole leech to `heap`.
+pub fn leech(mut heap: Heap, l: Lens, p: Pose) {
+    let face = unit(p.face)
+    let lips = p.girth * mix(0.50, 1.55, p.open)
+    let toward = dot(p.head, face) < 0.0
+    let gulp = if toward { 3u64 } else { 1u64 }
+    // Once the lips are past the camera the body is behind you.
+    if p.head.z > 0.12 { body(mut heap, l, p, face, lips) }
+    mouth(mut heap, l, p, face, lips, gulp)
+}
+
+fn body(mut heap: Heap, l: Lens, p: Pose, face: V3, lips: f32) {
+    let rings = (30.0 * p.detail).to_u64() + 6u64
+    let per = 4u64
+    let rows = rings * per + 1u64
+    let cols = (22.0 * p.detail).to_u64() + 8u64
+    let spots: Vec<Spot> = Vec.with_capacity(rows * cols)
+    let side = v3(1.0, 0.0, 0.0)
+    let last = curve(p, 0.0)
+    for r in 0..rows {
+        let u = r.to_f32() / (rows - 1u64).to_f32()
+        let at = curve(p, u)
+        let way = if r == 0u64 { unit(minus(curve(p, 0.01), at)) } else { unit(minus(at, last)) }
+        // The last stretch bends round to where the mouth points.
+        let turn = ramp(u, 0.86, 1.0)
+        way = unit(blend(way, face, turn))
+        last = at
+        side = unit(minus(side, times(way, dot(side, way))))
+        let up = cross(way, side)
+        let phase = (r % per).to_f32() / per.to_f32()
+        let crease = std.f32.abs(std.f32.cos(phase * TAU * 0.5))
+        let deep = crease * crease * crease * crease
+        let flare = ramp(u, 0.90, 1.0)
+        let bump = 1.0 + 0.030 * std.f32.sin(u * 53.0 + p.time * 2.0) + 0.05 * (chance(r / per) - 0.5)
+        let wide = mix(p.girth * thick(u), lips * 1.02, flare * flare) * bump * (1.0 - 0.075 * deep)
+        for c in 0..cols {
+            let (sn, cs) = std.f32.sin_cos(c.to_f32() / cols.to_f32() * TAU)
+            // A little flat, as leeches are.
+            let n = plus(times(side, cs), times(up, sn * 0.86))
+            // Dark along the back, blotched all over.
+            let blot = std.f32.sin(u * 61.0 + cs * 3.0) * std.f32.sin(sn * 5.0 + u * 23.0) + 0.7 * (chance(r / per * 131u64 + c * 7u64) - 0.5)
+            let dark = clamp01(0.5 - n.y * 0.55) * 0.70 + clamp01(blot) * 0.55
+            let ink = times(blend(FLESH, BACK, clamp01(dark)), 1.0 - 0.80 * deep)
+            let lean = times(way, (if phase > 0.0 && phase < 0.5 { -0.45 } else if phase > 0.5 { 0.45 } else { 0.0 }))
+            spots.push(Spot { p: plus(at, times(n, wide)), n: unit(plus(n, lean)), ink, wet: (1.0 - deep) * (0.55 + 0.45 * chance(r * 17u64 + c)) })
+        }
+    }
+    sheet(mut heap, l, 2u64, spots.view_of(), rows, cols, .None)
+}
+
+fn mouth(mut heap: Heap, l: Lens, p: Pose, face: V3, lips: f32, layer: u64) {
+    let side = unit(cross(v3(0.0, 1.0, 0.001), face))
+    let up = cross(face, side)
+    let hole = Hole { at: p.head, face, r: lips }
+    let cols = (94.0 * p.detail).to_u64() + 10u64
+
+    // The throat: a tube running back from the lips, its rings squeezing inwards.
+    let deep = (26.0 * p.detail).to_u64() + 5u64
+    let long = lips * 7.0
+    let wall: Vec<Spot> = Vec.with_capacity(deep * cols)
+    for r in 0..deep {
+        let u = r.to_f32() / (deep - 1u64).to_f32()
+        let d = u * u * 0.55 + u * 0.45
+        let wide = lips * gullet(p, d)
+        let dim = std.f32.exp(-d * 5.2)
+        for c in 0..cols {
+            let turn = c.to_f32() / cols.to_f32() * TAU
+            let (sn, cs) = std.f32.sin_cos(turn)
+            let fold = 1.0 + 0.05 * std.f32.sin(turn * 9.0 + d * 14.0)
+            let out = plus(times(side, cs), times(up, sn))
+            let ridge = 0.65 + 0.35 * std.f32.sin(d * 60.0 - p.time * 7.0)
+            wall.push(Spot {
+                p: plus(plus(p.head, times(face, -d * long)), times(out, wide * fold))
+                n: unit(plus(times(out, -1.0), times(face, 0.35)))
+                ink: times(GUM, dim * ridge)
+                wet: dim * ridge * 0.8
+            })
+        }
+    }
+    sheet(mut heap, l, layer, wall.view_of(), deep, cols, .Some(hole))
+
+    // The lips: a thick wet ring, with enough corners in each of its 26 knots to look round.
+    let round = 10u64
+    let cols = if p.detail > 0.6 { 234u64 } else { cols }
+    let ring: Vec<Spot> = Vec.with_capacity((round + 1u64) * cols)
+    for r in 0..round + 1u64 {
+        // Runs from the outside of the ring, over its front, to the inside.
+        let (sn, cs) = std.f32.sin_cos(r.to_f32() / round.to_f32() * TAU * 0.62 - 0.35)
+        for c in 0..cols {
+            let turn = c.to_f32() / cols.to_f32() * TAU
+            let (s2, c2) = std.f32.sin_cos(turn)
+            let out = plus(times(side, c2), times(up, s2))
+            let knot = 1.0 + 0.16 * std.f32.sin(turn * 26.0) + 0.09 * std.f32.sin(turn * 7.0 + p.time * 2.0)
+            let n = unit(plus(times(out, cs), times(face, sn)))
+            let fat = lips * 0.17 * knot
+            ring.push(Spot {
+                p: plus(plus(p.head, times(out, lips * 1.02)), times(n, fat))
+                n, ink: times(blend(FLESH, GUM, 0.5 + 0.5 * sn), 0.10 + 0.78 * knot * knot), wet: 1.0
+            })
+        }
+    }
+    sheet(mut heap, l, layer + 1u64, ring.view_of(), round + 1u64, cols, .None)
+
+    let show = ramp(p.open, 0.08, 0.75)
+    if show <= 0.01 { return }
+    let rows = if p.detail > 0.6 { 9u64 } else { 3u64 }
+    for k in 0..rows {
+        let d = 0.012 + k.to_f32() * 0.052 + (k * k).to_f32() * 0.0028
+        let many = (if p.detail > 0.6 { 30u64 } else { 15u64 }) - k * (if p.detail > 0.6 { 2u64 } else { 2u64 })
+        let twist = k.to_f32() * 0.37 + std.f32.sin(p.time * 1.7 + k.to_f32()) * 0.05
+        for i in 0..many {
+            let luck = chance(k * 97u64 + i)
+            let turn = (i.to_f32() + 0.5 * luck) / many.to_f32() * TAU + twist
+            let (sn, cs) = std.f32.sin_cos(turn)
+            let out = plus(times(side, cs), times(up, sn))
+            let root = plus(plus(p.head, times(face, -d * long)), times(out, lips * gullet(p, d) * 1.03))
+            if !hole.shows(root) { continue }
+            let size = lips * (0.26 + 0.30 * luck * luck + (if k == 0u64 { 0.10 } else { 0.0 })) * show * (1.0 - k.to_f32() * 0.03)
+            tooth(mut heap, l, layer + (if k == 0u64 { 1u64 } else { 0u64 }), root, out, face, size, lips * (0.038 + 0.030 * luck), std.f32.exp(-d * 3.4), luck)
+        }
+    }
+}
+
+/// How wide the throat is at depth `d` (0 the lips, 1 the far end), as a share of the lips.
+fn gullet(p: Pose, d: f32) -> f32 {
+    let squeeze = 0.06 * std.f32.sin(d * 34.0 - p.time * 5.0) * clamp01(d * 8.0)
+    1.0 - 0.38 * ramp(d, 0.0, 0.5) + squeeze
+}
+
+/// One hooked tooth: stands on the wall, leans out of the mouth, and curls back in at its tip.
+fn tooth(mut heap: Heap, l: Lens, layer: u64, root: V3, out: V3, face: V3, size: f32, base: f32, dim: f32, luck: f32) {
+    let around = cross(out, face)
+    let sides = 6u64
+    let steps = 4u64
+    let spots: Vec<Spot> = Vec.with_capacity(sides * (steps + 1u64))
+    for s in 0..steps + 1u64 {
+        let u = s.to_f32() / steps.to_f32()
+        let inward = times(out, -size * u)
+        let lean = times(face, size * 0.95 * (u - u * u * 0.72))
+        let at = plus(root, plus(inward, lean))
+        let way = unit(plus(times(out, -1.0), times(face, 0.95 * (1.0 - 1.44 * u))))
+        let across = cross(way, around)
+        let wide = base * (1.0 - u * 0.94) * (1.0 + 0.25 * u * (1.0 - u))
+        // Clean bone in the middle, blood at the gum, and a red tip on some.
+        let gore = clamp01(1.15 - u * 2.1) + (if luck > 0.62 { ramp(u, 0.55, 1.0) * 0.85 } else { 0.0 })
+        let ink = times(blend(BONE, v3(0.34, 0.004, 0.010), clamp01(gore)), dim)
+        for c in 0..sides {
+            let (sn, cs) = std.f32.sin_cos(c.to_f32() / sides.to_f32() * TAU)
+            let n = plus(times(around, cs), times(across, sn))
+            spots.push(Spot { p: plus(at, times(n, wide)), n, ink, wet: dim * 1.1 })
+        }
+    }
+    sheet(mut heap, l, layer, spots.view_of(), steps + 1u64, sides, .None)
+}

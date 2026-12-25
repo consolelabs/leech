@@ -1,0 +1,471 @@
+/// A chat as lines on a grid of columns. Everything in it can be selected, so it's drawn from these lines
+/// and nothing else.
+namespace leech.desktop
+
+/// Text of one look. `look` is a name [[shade]] knows, or says what pressing it does.
+struct Run { col: u64, wide: u64, text: str, look: str }
+
+struct Line {
+    left: u64,
+    runs: Vec<Run>,
+    /// Goes on from the line above, which was too long for the page.
+    soft: bool,
+}
+
+@derive(Copy, Eq, Show)
+enum Fill { Mine, Card, Asks, Code, Old, New }
+
+/// A colored box behind some lines.
+@derive(Copy)
+struct Block { fill: Fill, from: u64, to: u64, left: u64, wide: u64 }
+
+/// One entry of a chat, laid out.
+struct Part { stamp: u64, lines: Vec<Line>, blocks: Vec<Block>, copies: Vec<str> }
+
+/// A chat, laid out. Entries that haven't changed keep their lines.
+struct Page {
+    parts: Vec<Part> = [],
+    /// The first line of each part, and one more for the end.
+    starts: Vec<u64> = [0],
+    cols: u64 = 0,
+}
+
+@derive(Copy, Eq, Show)
+struct Spot { line: u64, col: u64 }
+
+fn Page.count(p: Page) -> u64 { p.starts[p.starts.len() - 1] }
+
+/// Which part a line is in.
+fn Page.part_at(p: Page, line: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = p.parts.len()
+    while lo + 1 < hi { let mid = (lo + hi) / 2; if p.starts[mid] <= line { lo = mid } else { hi = mid } }
+    lo
+}
+
+// ---- lines
+
+priv fn append(mut to: Vec<leech.host.Cell>, more: Vec<leech.host.Cell>) { for c in more { to.push(c.clone()) } }
+
+fn cells(text: str, look: str) -> Vec<leech.host.Cell> { leech.host.cells(text, look) }
+
+/// Cells in as few runs as will do. Anything but plain letters gets a run of its own, since another font
+/// may draw it wider than a column.
+fn runs(cells: [leech.host.Cell]) -> Vec<Run> {
+    let out: Vec<Run> = []
+    let col: u64 = 0
+    let plain = false
+    for c in cells {
+        let simple = c.text.len() == 1
+        let n = out.len()
+        if n > 0 && plain && simple && out[n - 1].look == c.look {
+            out[n - 1].text.push(c.text)
+            out[n - 1].wide = out[n - 1].wide + c.width
+        } else { out.push(Run { col, wide: c.width, text: c.text.clone(), look: c.look.clone() }) }
+        plain = simple
+        col = col + c.width
+    }
+    out
+}
+
+fn Part.new(stamp: u64) -> Part { Part { stamp, lines: [], blocks: [], copies: [] } }
+
+/// Adds `text` wrapped to `cols`, after `first` on its first line and as much room on the others.
+priv fn Part.put(mut p: Part, left: u64, first: Vec<leech.host.Cell>, text: Vec<leech.host.Cell>, cols: u64) {
+    let indent = leech.host.span(first)
+    let room = if cols > left + indent + 8 { cols - left - indent } else { 8 }
+    let from: u64 = 0
+    let begun = false
+    loop {
+        let (end, next) = leech.host.fit(text, from, room)
+        let line: Vec<leech.host.Cell> = []
+        if !begun { append(mut line, first) } else { append(mut line, cells(" ".repeat(indent), "")) }
+        for c in text[from..end] { line.push(c.clone()) }
+        p.lines.push(Line { left, runs: runs(line), soft: begun })
+        begun = true
+        if next >= text.len() { return }
+        from = next
+    }
+}
+
+priv fn Part.plain(mut p: Part, left: u64, text: str, look: str, cols: u64) {
+    for l in text.split("\n") { p.put(left, [], cells(l, look), cols) }
+}
+
+priv fn Part.gap(mut p: Part) { p.lines.push(Line { left: 0, runs: [], soft: false }) }
+
+/// Words at both ends of one line.
+priv fn Part.ends(mut p: Part, left: u64, cols: u64, start: Vec<leech.host.Cell>, end: Vec<leech.host.Cell>) {
+    let line = start.clone()
+    let room = if cols > left { cols - left } else { 0 }
+    let last = leech.host.span(end)
+    let used: u64 = 0
+    let cut: Vec<leech.host.Cell> = []
+    for c in line { if used + c.width + last + 2 > room { break }; used = used + c.width; cut.push(c.clone()) }
+    if room > used + last { append(mut cut, cells(" ".repeat(room - used - last), "")) }
+    append(mut cut, end)
+    p.lines.push(Line { left, runs: runs(cut), soft: false })
+}
+
+// ---- Markdown
+
+priv fn tone(t: syntax.Tone) -> str {
+    match t {
+        .Keyword => "keyword", .StringLit => "string", .Comment => "comment", .Number | .Constant => "number", .Type => "type",
+        .Function => "call", .Addition => "add", .Deletion => "hot", _ => "",
+    }
+}
+
+priv fn inline_look(bold: u64, link: str) -> str { if !link.is_empty() { "link:$link" } else if bold > 0 { "bold" } else { "" } }
+
+/// The text of one paragraph as it's read. Links carry where they go.
+priv struct Flow { out: Vec<Vec<leech.host.Cell>>, bold: u64, link: str }
+
+priv fn Flow.take(mut f: Flow, i: md.Inline) {
+    let n = f.out.len() - 1
+    match i {
+        .Text { text: t } => { let look = inline_look(f.bold, f.link); append(mut f.out[n], cells(std.text.from_utf8_lossy(t), look)) }
+        .Code { text: t } => append(mut f.out[n], cells(std.text.from_utf8_lossy(t), "code")),
+        .Html { text: t } => append(mut f.out[n], cells(std.text.from_utf8_lossy(t), "soft")),
+        .Autolink { text: t, .. } => { let u = std.text.from_utf8_lossy(t); append(mut f.out[n], cells(u, "link:$u")) }
+        .Open { tag } => { if tag is .Strong { f.bold = f.bold + 1 } }
+        .Close { tag } => { if tag is .Strong && f.bold > 0 { f.bold = f.bold - 1 } }
+        .Link { dest, .. } => { f.link = std.text.from_utf8_lossy(dest) }
+        .EndLink => { f.link = "" }
+        .Image { .. } => append(mut f.out[n], cells("▣ ", "soft")),
+        .EndImage => {}
+        .Break { kind } => { if kind is .Hard { f.out.push([]) } else { append(mut f.out[n], cells(" ", "")) } }
+    }
+}
+
+priv fn inline(mut sc: md.Inlines, text: [u8], cell: bool, strong: bool) -> Vec<Vec<leech.host.Cell>> {
+    let f = Flow { out: [[]], bold: if strong { 1 } else { 0 }, link: "" }
+    if cell { sc.parse_cell(text, |i| { f.take(i) }) } else { sc.parse(text, |i| { f.take(i) }) }
+    f.out.clone()
+}
+
+/// A table on the grid. Columns that don't fit are made narrower, and what's in them wraps.
+priv fn Part.table(mut p: Part, left: u64, rows: Vec<Vec<Vec<leech.host.Cell>>>, cols: u64) {
+    let n: u64 = 0
+    for r in rows { if r.len() > n { n = r.len() } }
+    if n == 0 { return }
+    let wide = Vec.filled<u64>(n, 3)
+    for r in rows { for i in 0..r.len() { let w = leech.host.span(r[i]); if w > wide[i] { wide[i] = w } } }
+    loop {
+        let sum: u64 = (n - 1) * 3
+        let most: u64 = 0
+        for i in 0..n { sum = sum + wide[i]; if wide[i] > wide[most] { most = i } }
+        if left + sum <= cols || wide[most] <= 6 { break }
+        wide[most] = wide[most] - 1
+    }
+    for at in 0..rows.len() {
+        let from = Vec.filled<u64>(n, 0)
+        let more = true
+        while more {
+            more = false
+            let line: Vec<leech.host.Cell> = []
+            for i in 0..n {
+                if i > 0 { append(mut line, cells(" │ ", "soft")) }
+                let used: u64 = 0
+                if i < rows[at].len() && from[i] < rows[at][i].len() {
+                    let (end, next) = leech.host.fit(rows[at][i], from[i], wide[i])
+                    for c in rows[at][i][from[i]..end] { line.push(c.clone()); used = used + c.width }
+                    from[i] = next
+                    if next < rows[at][i].len() { more = true }
+                }
+                if i + 1 < n && wide[i] > used { append(mut line, cells(" ".repeat(wide[i] - used), "")) }
+            }
+            p.lines.push(Line { left, runs: runs(line), soft: false })
+        }
+        if at == 0 {
+            let line = ""
+            for i in 0..n { if i > 0 { line.push("─┼─") }; line.push("─".repeat(wide[i])) }
+            p.lines.push(Line { left, runs: runs(cells(line, "soft")), soft: false })
+        }
+    }
+}
+
+/// Code as it is, colored if its language is known, with a way to copy it.
+priv fn Part.code(mut p: Part, left: u64, language: str, text: str, cols: u64) {
+    let from = p.lines.len()
+    let body = text.trim_end()
+    p.copies.push(body.clone())
+    p.ends(left + 2, cols - 2, cells(if language.is_empty() { "code" } else { language.clone() }, "soft"), cells("Copy", "copy:${p.copies.len() - 1}"))
+    let lexer = syntax.start(language)
+    for l in body.split("\n") {
+        let spans: Vec<syntax.Span> = []
+        syntax.lex_line(mut lexer, l, mut spans)
+        let line: Vec<leech.host.Cell> = []
+        for s in spans { append(mut line, cells(l[s.start..s.end].clone(), tone(s.tone))) }
+        p.put(left + 2, [], line, cols - 2)
+    }
+    p.blocks.push(Block { fill: .Code, from, to: p.lines.len(), left, wide: cols - left })
+}
+
+priv struct Bullets { count: u64, next: u64, ordered: bool, loose: bool }
+
+/// What a model writes. The parser is Blood's own, so this only decides how each kind of block looks.
+priv fn Part.markdown(mut p: Part, text: str, cols: u64) {
+    let lists: Vec<Bullets> = []
+    let quotes: u64 = 0
+    let mark = ""
+    let begun = false
+    md.parse_events(text, .Gfm, |batch, mut inlines| {
+        for i in 0..batch.events.len() {
+            let left = quotes * 2 + lists.len() * 2
+            let tight = md.is_tight_para(batch.events, i)
+            let block = batch.events[i]
+            let content = block is .Heading { .. } || block is .Para { .. } || block is .Rule || block is .Code { .. } || block is .Raw { .. } || block is .Table { .. }
+            if content && begun && !tight && mark.is_empty() { p.gap() }
+            if content { begun = true }
+            let from = p.lines.len()
+            match block {
+                .Quote { count } => { quotes = quotes + count }
+                .EndQuote { count } => { quotes = if quotes > count { quotes - count } else { 0 } }
+                .EndList { count, .. } => { for _ in 0..count { let _ = lists.try_pop() }; mark = "" }
+                .EndItem => { mark = "" }
+                .Item { kind, position, task } => {
+                    if position is .First { fit } {
+                        if !lists.is_empty() || !begun { } else { p.gap() }
+                        lists.push(Bullets { count: 0, next: if kind is .Ordered { start } { start } else { 1 }, ordered: kind is .Ordered { .. }, loose: fit is .Loose })
+                    }
+                    let n = lists.len() - 1
+                    if lists[n].loose && lists[n].count > 0 { p.gap() }
+                    lists[n].count = lists[n].count + 1
+                    mark = if task is .Checked { "☑ " } else if task is .Unchecked { "☐ " } else if lists[n].ordered { "${lists[n].next}. " } else { "• " }
+                    lists[n].next = lists[n].next + 1
+                }
+                .Heading { text: t, .. } => { for l in inline(mut inlines, t.slice(batch.text), false, true) { p.put(left, cells(mark, "hot"), l, cols); mark = "" } }
+                .Para { text: t, .. } => {
+                    // A list's mark takes the two columns its text is indented by, or more if its number is long.
+                    let at = if mark.is_empty() { left } else { left - 2 }
+                    for l in inline(mut inlines, t.slice(batch.text), false, false) { p.put(at, cells(mark, "hot"), l, cols); if !mark.is_empty() { at = left; mark = "" } }
+                }
+                .Rule => p.put(left, [], cells("─".repeat(if cols > left { std.num.min(cols - left, 40) } else { 1 }), "soft"), cols),
+                .Code { info, text: t } => {
+                    let words = std.text.from_utf8_lossy(info.slice(batch.text)).trim()
+                    p.code(left, words.split(" ")[0].clone(), std.text.from_utf8_lossy(t.slice(batch.text)), cols)
+                    mark = ""
+                }
+                .Raw { text: t } => p.plain(left, std.text.from_utf8_lossy(t.slice(batch.text)).trim_end(), "soft", cols),
+                .Table { text: t, layout } => {
+                    let table = t.slice(batch.text)
+                    let rows: Vec<Vec<Vec<leech.host.Cell>>> = [[]]
+                    for c in layout.start..layout.end { rows[0].push(inline(mut inlines, batch.columns[c].cell.slice(table), true, true)[0].clone()) }
+                    let at = layout.body
+                    while at < table.len() {
+                        let end = std.bytes.find_byte(table, at, table.len(), 10u8)
+                        let spans: Vec<md.Span> = []
+                        md.split_table_row(table[at..end], mut spans)
+                        let row: Vec<Vec<leech.host.Cell>> = []
+                        for s in spans { row.push(inline(mut inlines, s.slice(table[at..end]), true, false)[0].clone()) }
+                        rows.push(row)
+                        at = end + 1
+                    }
+                    p.table(left, rows, cols)
+                }
+            }
+            if quotes > 0 && content { for n in from..p.lines.len() { p.lines[n].left = p.lines[n].left; p.lines[n].quote(quotes) } }
+        }
+    })
+}
+
+/// Bars in front of quoted text.
+priv fn Line.quote(mut l: Line, depth: u64) {
+    if l.left < 2 { return }
+    let shift = l.left
+    for r in mut l.runs { r.col = r.col + shift }
+    let bars: Vec<Run> = []
+    for i in 0..depth { if i * 2 < shift { bars.push(Run { col: i * 2, wide: 1, text: "┃", look: "hot" }) } }
+    for r in l.runs { bars.push(Run { col: r.col, wide: r.wide, text: r.text.clone(), look: r.look.clone() }) }
+    l.runs = bars
+    l.left = 0
+}
+
+// ---- entries
+
+/// How an entry stands besides what's in it.
+@derive(Copy)
+struct How { open: bool, waits: bool, runs: bool }
+
+/// Lines of one side of an edit. Tabs are drawn, since an edit may only change those.
+priv fn Part.side(mut p: Part, mark: str, text: str, look: str, fill: Fill, cols: u64) {
+    let from = p.lines.len()
+    for l in text.split("\n") { p.put(2, cells(mark, look), cells(l.replace("\t", "⇥ "), look), cols - 2) }
+    p.blocks.push(Block { fill, from, to: p.lines.len(), left: 1, wide: cols - 2 })
+}
+
+/// What the model is told after a no.
+const REFUSED: str = "The user chose not to run this."
+
+/// How many lines of a result are shown before someone asks for the rest.
+const SHORT: u64 = 10
+
+fn lay(s: leech.Shown, at: u64, state: How, cols: u64, stamp: u64) -> Part {
+    let p = Part.new(stamp)
+    match s {
+        .User { text } => {
+            // Short messages are as wide as they need to be, on the right.
+            let most = if cols > 40 { cols * 4 / 5 } else { cols }
+            let wide: u64 = 0
+            for l in text.split("\n") { let n = leech.host.span(cells(l, "")); if n > wide { wide = n } }
+            let room = std.num.min(wide + 4, most)
+            let left = cols - room
+            for l in text.trim_end().split("\n") { p.put(left + 2, [], cells(l, ""), left + room - 2) }
+            p.blocks.push(Block { fill: .Mine, from: 0, to: p.lines.len(), left, wide: room })
+        }
+        .Text { text } => p.markdown(text.trim(), cols),
+        .Thinking { text } => {
+            if state.open {
+                p.put(0, [], cells("▾ Thinking", "fold:$at"), cols)
+                p.plain(2, text.trim(), "soft", cols)
+            } else { p.put(0, [], cells("▸ Thinking", "fold:$at"), cols) }
+        }
+        .Stopped { reason } => p.plain(0, reason, "soft", cols),
+        .Shortened => p.plain(0, "This chat got long, so the model now works from a summary of the older messages.", "soft", cols),
+        .Tool { name, input, answer, .. } => {
+            let tool = leech.host.tool_of(name)
+            let done = if state.waits { cells("waits for you", "hot") } else if answer is .Some(a) { if a.text == REFUSED { cells("not run", "soft") } else if a.is_error { cells("didn't work", "hot") } else { cells("done", "soft") } } else if state.runs { cells("running", "hot") } else { cells("next", "soft") }
+            p.ends(2, cols - 2, cells(tool, "soft"), done)
+            let command: Option<str> = if tool == "shell" { leech.host.command_of(input) } else { .None }
+            if command is .Some(text) {
+                p.copies.push(text.clone())
+                let first = true
+                for l in text.split("\n") { p.put(2, cells(if first { "$ " } else { "  " }, "hot"), cells(l, ""), cols - 2); first = false }
+            } else if tool == "edit_file" && leech.host.edit_of(input) is .Some(e) {
+                p.put(2, cells("✎ ", "hot"), cells(if e.old.is_empty() { "${e.path} (new file)" } else { e.path.clone() }, ""), cols - 2)
+                if !e.old.is_empty() { p.side("- ", e.old, "hot", .Old, cols) }
+                if !e.new.is_empty() { p.side("+ ", e.new, "add", .New, cols) }
+            } else { p.put(2, [], cells(input, ""), cols - 2) }
+            if answer is .Some(a) && !a.text.trim().is_empty() {
+                let look = if a.is_error && a.text != REFUSED { "hot" } else { "soft" }
+                let from = p.lines.len()
+                p.plain(2, a.text.trim_end(), look, cols - 2)
+                let extra = p.lines.len() - from
+                if extra > SHORT + 2 {
+                    if !state.open {
+                        while p.lines.len() > from + SHORT { let _ = p.lines.try_pop() }
+                        p.put(2, [], cells("▸ ${extra - SHORT} more lines", "fold:$at"), cols - 2)
+                    } else { p.put(2, [], cells("▴ Show less", "fold:$at"), cols - 2) }
+                }
+            }
+            p.blocks.insert(0, Block { fill: if state.waits { .Asks } else { .Card }, from: 0, to: p.lines.len(), left: 0, wide: cols }) ?? ()
+        }
+    }
+    p.gap()
+    p
+}
+
+@overflow(wrap)
+priv fn hash(from: u64, text: str) -> u64 {
+    let h = from
+    for b in std.bytes.of_str(text) { h = (h ^ b.to_u64()) * 1099511628211 }
+    h
+}
+
+@overflow(wrap)
+fn stamp(s: leech.Shown, state: How, cols: u64) -> u64 {
+    let h: u64 = 14695981039346656037 + cols * 8 + (if state.open { 1 } else { 0 }) + (if state.waits { 2 } else { 0 }) + (if state.runs { 4 } else { 0 })
+    match s {
+        .User { text } => hash(h ^ 1, text),
+        .Text { text } => hash(h ^ 2, text),
+        .Thinking { text } => hash(h ^ 3, text),
+        .Stopped { reason } => hash(h ^ 4, reason),
+        .Shortened => hash(h ^ 5, "-"),
+        .Tool { input, answer, name, .. } => { let x = hash(hash(h ^ 6, name), input); if answer is .Some(a) { hash(x + 1, a.text) } else { x } }
+    }
+}
+
+priv fn Page.set(mut p: Page, n: u64, s: leech.Shown, state: How, cols: u64) {
+    let mark = stamp(s, state, cols)
+    if n < p.parts.len() { if p.parts[n].stamp != mark { p.parts[n] = lay(s, n, state, cols, mark) } } else { p.parts.push(lay(s, n, state, cols, mark)) }
+}
+
+/// Lays out what changed. `open` are the entries whose rest is shown.
+fn Page.update(mut p: Page, shown: [leech.Shown], partial: str, open: Vec<u64>, waits: Option<u64>, running: Option<u64>, cols: u64) {
+    let n: u64 = 0
+    for s in shown {
+        let call: Option<u64> = if s is .Tool { call: c, answer: .None, .. } { .Some(c) } else { .None }
+        p.set(n, s, How { open: open.contains(n), waits: call is .Some(_) && call == waits, runs: call is .Some(_) && call == running }, cols)
+        n = n + 1
+    }
+    if !partial.trim().is_empty() { p.set(n, .Text { text: partial.clone() }, How { open: false, waits: false, runs: false }, cols); n = n + 1 }
+    while p.parts.len() > n { let _ = p.parts.try_pop() }
+    p.cols = cols
+    let starts: Vec<u64> = [0]
+    let at: u64 = 0
+    for x in p.parts { at = at + x.lines.len(); starts.push(at) }
+    p.starts = starts
+}
+
+// ---- pressing and selecting
+
+/// The run at a place, if there's one.
+fn Page.look_at(p: Page, at: Spot) -> str {
+    if at.line >= p.count() { return "" }
+    let part = p.part_at(at.line)
+    let l = p.parts[part].lines[at.line - p.starts[part]].view_look(at.col)
+    if l.starts_with("copy:") { "copy:$part:${l[5..l.len()]}" } else { l }
+}
+
+priv fn Line.view_look(l: Line, col: u64) -> str {
+    for r in l.runs { if col >= l.left + r.col && col < l.left + r.col + r.wide { return r.look.clone() } }
+    ""
+}
+
+/// The text from column `from` up to `to`.
+priv fn Line.between(l: Line, from: u64, to: u64) -> str {
+    let out = ""
+    let col = l.left
+    for r in l.runs {
+        while col < l.left + r.col { if col >= from && col < to && !out.is_empty() { out.push(" ") }; col = col + 1 }
+        let at: u64 = 0
+        while at < r.text.len() {
+            let c = std.text.cluster_at(r.text, at)
+            if col >= from && col < to { out.push(r.text[at..c.end]) }
+            col = col + std.num.max(c.width, 1)
+            at = c.end
+        }
+    }
+    out
+}
+
+/// What's between two places, as it was before it was wrapped.
+fn Page.text(p: Page, a: Spot, b: Spot) -> str {
+    let (from, to) = if a.line < b.line || a.line == b.line && a.col <= b.col { (a, b) } else { (b, a) }
+    let out = ""
+    for n in from.line..std.num.min(to.line + 1, p.count()) {
+        let part = p.part_at(n)
+        let i = n - p.starts[part]
+        let start = if n == from.line { from.col } else { 0 }
+        let end = if n == to.line { to.col } else { 100000 }
+        let piece = p.parts[part].lines[i].between(start, end)
+        if n > from.line { out.push(if p.parts[part].lines[i].soft { " " } else { "\n" }) }
+        out.push(piece.trim_end())
+    }
+    out
+}
+
+/// The word at a place, for a double click.
+fn Page.word(p: Page, at: Spot) -> (Spot, Spot) {
+    if at.line >= p.count() { return (at, at) }
+    let part = p.part_at(at.line)
+    let l = p.parts[part].lines[at.line - p.starts[part]].between(0, 100000)
+    let left = p.parts[part].lines[at.line - p.starts[part]].left
+    let _ = left
+    let col = left
+    let from = at.col
+    let to = at.col
+    let begun: Option<u64> = .None
+    let i: u64 = 0
+    while i < l.len() {
+        let c = std.text.cluster_at(l, i)
+        let b = l.byte(i)
+        let part_of = b > 127 || std.text.is_ascii_alnum(b) || b == '_' || b == '-' || b == '.' || b == '/'
+        if part_of { if begun is .None { begun = .Some(col) } } else { if begun is .Some(s) && s <= at.col && col > at.col { return (Spot { line: at.line, col: s }, Spot { line: at.line, col }) }; begun = .None }
+        col = col + std.num.max(c.width, 1)
+        i = c.end
+    }
+    if begun is .Some(s) && s <= at.col && col > at.col { from = s; to = col }
+    (Spot { line: at.line, col: from }, Spot { line: at.line, col: to })
+}

@@ -1,0 +1,189 @@
+/// The opening: the screen goes dark, the leech climbs up from the bottom edge, looks about, finds
+/// you, and swallows the screen. Then the blood runs down and the first question is there.
+namespace leech.desktop.scene
+
+/// When the screen is all throat, so windows can be changed behind it.
+pub const SWALLOWED: f32 = 4.45
+/// When the last of the blood has gone.
+pub const OVER: f32 = 6.30
+
+fn flat(mut out: Vec<ui.engine.TriInst>, x0: f32, y0: f32, x1: f32, y1: f32, top: [f32; 4], bottom: [f32; 4]) {
+    let hi = ink(top)
+    let lo = ink(bottom)
+    let a = std.simd.f32x2.from_array([x0, y0])
+    let b = std.simd.f32x2.from_array([x1, y0])
+    let c = std.simd.f32x2.from_array([x1, y1])
+    let d = std.simd.f32x2.from_array([x0, y1])
+    let all = ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA
+    let meta = std.simd.u32x4.from_array([ui.engine.NO_CLIP, all, 0u32, 0u32])
+    out.push(ui.engine.TriInst { a, b, c, ink_a: hi, ink_b: hi, ink_c: lo, meta })
+    out.push(ui.engine.TriInst { a, b: c, c: d, ink_a: hi, ink_b: lo, ink_c: lo, meta })
+}
+
+fn ink(c: [f32; 4]) -> simd<f16, 4> {
+    std.simd.f16x4.from_array([(c[0] * c[3]).to_f16(), (c[1] * c[3]).to_f16(), (c[2] * c[3]).to_f16(), c[3].to_f16()])
+}
+
+/// Where the leech is and what it is doing `t` seconds in.
+pub fn pose(t: f32) -> leech.desktop.art.Pose {
+    let up = leech.desktop.art.ramp(t, 0.35, 1.75)
+    let look = 1.0 - leech.desktop.art.ramp(t, 1.95, 2.45)
+    let rear = leech.desktop.art.ramp(t, 2.55, 3.10)
+    let jump = leech.desktop.art.clamp01((t - 3.28) / 0.52)
+    let lunge = jump * jump * jump
+    let down = leech.desktop.art.clamp01((t - 3.80) / 0.80)
+    let sway = std.f32.sin((t - 0.35) * 3.6) * look * up
+    let shake = std.f32.sin(t * 61.0) * 0.012 * rear * (1.0 - lunge)
+    let hx = leech.desktop.art.mix(sway * 0.62 + 0.10 * (1.0 - rear) + shake, 0.0, lunge)
+    let hy = leech.desktop.art.mix(leech.desktop.art.mix(1.75, -0.30 - 0.10 * rear, up) + std.f32.cos(t * 2.3) * 0.04 * look, 0.0, lunge)
+    let hz = leech.desktop.art.mix(2.10 + 0.55 * rear, 0.02, lunge) - down * 3.6
+    let yaw = sway * 1.25
+    let fx = std.f32.sin(yaw)
+    let fz = -std.f32.cos(yaw)
+    // It looks down its body while it climbs, then straight at you.
+    let nod = -0.75 * (1.0 - leech.desktop.art.ramp(t, 1.2, 2.3))
+    // The mouth keeps aiming at the eye behind the glass, not past it.
+    let aim = leech.desktop.art.ramp(t, 2.1, 2.6)
+    let fy = leech.desktop.art.mix(nod, -hy / std.f32.max(hz, 0.6), aim * (1.0 - lunge))
+    let ax = leech.desktop.art.mix(fx, -hx / std.f32.max(hz, 0.6), aim * (1.0 - lunge))
+    let open = 0.10 + 0.06 * std.f32.sin(t * 5.0) * look + 0.22 * leech.desktop.art.ramp(t, 2.45, 2.8) + 0.72 * leech.desktop.art.ramp(t, 2.85, 3.30)
+    leech.desktop.art.Pose {
+        tail: leech.desktop.art.v3(-0.75, 2.35, 3.1)
+        low: leech.desktop.art.v3(-0.95 - sway * 0.2, 1.05 + (1.0 - up) * 1.6, 3.0)
+        high: leech.desktop.art.v3(hx * 0.5 + 0.55 - 0.30 * rear, hy + 1.05 - 0.45 * rear, std.f32.max(hz, 0.4) + 0.75 + 0.5 * rear)
+        head: leech.desktop.art.v3(hx, hy, hz)
+        face: leech.desktop.art.v3(ax, fy, fz)
+        girth: 0.36
+        open: leech.desktop.art.clamp01(open)
+        time: t
+    }
+}
+
+/// Every triangle of the opening `t` seconds in, for a screen of `w` by `h` points.
+pub fn draw(t: f32, w: f32, h: f32) -> Vec<ui.engine.TriInst> {
+    let out: Vec<ui.engine.TriInst> = []
+    let gone = leech.desktop.art.ramp(t, SWALLOWED, SWALLOWED + 0.10)
+    if t < SWALLOWED + 0.12 {
+        backdrop(mut out, t, w, h)
+        // Past the lips there is nothing behind the throat but dark.
+        if t > 3.78 { flat(mut out, 0.0, 0.0, w, h, [0.006, 0.0, 0.001, 1.0], [0.006, 0.0, 0.001, 1.0]) }
+        let heap = leech.desktop.art.Heap {}
+        leech.desktop.art.leech(mut heap, leech.desktop.art.Lens { cx: w * 0.5, cy: h * 0.5, scale: h }, pose(t))
+        out.append_move(heap.sorted())
+        spray(mut out, t, w, h)
+        let throat = leech.desktop.art.ramp(t, 4.10, SWALLOWED)
+        flat(mut out, 0.0, 0.0, w, h, [0.012, 0.0, 0.001, throat], [0.018, 0.0, 0.001, throat])
+    }
+    if gone > 0.0 { curtain(mut out, t, w, h) }
+    out
+}
+
+/// The dark over the desktop, the red coming up from the bottom, and the black edges.
+fn backdrop(mut out: Vec<ui.engine.TriInst>, t: f32, w: f32, h: f32) {
+    let dim = leech.desktop.art.ramp(t, 0.0, 0.7)
+    let beat = 0.85 + 0.15 * std.f32.sin(t * 5.2)
+    flat(mut out, 0.0, 0.0, w, h, [0.004, 0.0, 0.001, 0.66 * dim], [0.010, 0.0, 0.002, 0.80 * dim])
+    let rise = leech.desktop.art.ramp(t, 0.1, 1.2) * beat
+    // A red light under the bottom edge, where it comes from.
+    pool(mut out, w * 0.5, h * 1.10, w * 0.62, h * 0.62, [0.30, 0.002, 0.008, 0.80 * rise])
+    pool(mut out, w * 0.5, h * 1.04, w * 0.34, h * 0.26, [0.75, 0.010, 0.020, 0.75 * rise])
+}
+
+/// A soft round light: full in the middle, nothing at the rim.
+fn pool(mut out: Vec<ui.engine.TriInst>, x: f32, y: f32, rx: f32, ry: f32, c: [f32; 4]) {
+    let sides = 72u64
+    let steps = 7u64
+    let all = ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA
+    let meta = std.simd.u32x4.from_array([ui.engine.NO_CLIP, all, 0u32, 0u32])
+    for s in 0..steps {
+        let near = s.to_f32() / steps.to_f32()
+        let far = (s + 1u64).to_f32() / steps.to_f32()
+        let hi = ink([c[0], c[1], c[2], c[3] * fall(near)])
+        let lo = ink([c[0], c[1], c[2], c[3] * fall(far)])
+        for i in 0..sides {
+            let (s0, c0) = std.f32.sin_cos(i.to_f32() / sides.to_f32() * 6.2831855)
+            let (s1, c1) = std.f32.sin_cos((i + 1u64).to_f32() / sides.to_f32() * 6.2831855)
+            let a = std.simd.f32x2.from_array([x + c0 * rx * near, y + s0 * ry * near])
+            let b = std.simd.f32x2.from_array([x + c1 * rx * near, y + s1 * ry * near])
+            let e = std.simd.f32x2.from_array([x + c1 * rx * far, y + s1 * ry * far])
+            let g = std.simd.f32x2.from_array([x + c0 * rx * far, y + s0 * ry * far])
+            out.push(ui.engine.TriInst { a, b, c: e, ink_a: hi, ink_b: hi, ink_c: lo, meta })
+            out.push(ui.engine.TriInst { a, b: e, c: g, ink_a: hi, ink_b: lo, ink_c: lo, meta })
+        }
+    }
+}
+
+fn fall(u: f32) -> f32 { let v = 1.0 - u * u; v * v }
+
+/// Drops thrown at the glass when it jumps.
+fn spray(mut out: Vec<ui.engine.TriInst>, t: f32, w: f32, h: f32) {
+    let u = leech.desktop.art.clamp01((t - 3.34) / 0.62)
+    if u <= 0.0 || u >= 1.0 { return }
+    for i in 0..54u64 {
+        let turn = leech.desktop.art.chance(i * 3u64) * 6.2831855
+        let fast = 0.25 + 0.95 * leech.desktop.art.chance(i * 3u64 + 1u64)
+        let far = u * u * fast * h * 1.1
+        let (sn, cs) = std.f32.sin_cos(turn)
+        let x = w * 0.5 + cs * (far + h * 0.10)
+        let y = h * 0.5 + sn * (far + h * 0.10)
+        let r = (2.0 + 15.0 * leech.desktop.art.chance(i * 3u64 + 2u64)) * (0.3 + u * 1.4)
+        drop(mut out, x, y, r, r * (1.0 + u * 1.6), turn, 1.0 - u * u * u)
+    }
+}
+
+/// One wet drop, stretched along `turn`.
+fn drop(mut out: Vec<ui.engine.TriInst>, x: f32, y: f32, r: f32, long: f32, turn: f32, a: f32) {
+    let (sn, cs) = std.f32.sin_cos(turn)
+    let dark = ink([0.22, 0.002, 0.006, a])
+    let wet = ink([0.62, 0.03, 0.05, a])
+    let sides = 12u64
+    let meta = std.simd.u32x4.from_array([ui.engine.NO_CLIP, ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_CA, 0u32, 0u32])
+    let mid = std.simd.f32x2.from_array([x - r * 0.25, y - r * 0.30])
+    let last = std.simd.f32x2.from_array([x + cs * long, y + sn * long])
+    for i in 0..sides {
+        let (s, c) = std.f32.sin_cos((i + 1u64).to_f32() / sides.to_f32() * 6.2831855)
+        let px = c * long
+        let py = s * r * (1.0 - 0.25 * c)
+        let next = std.simd.f32x2.from_array([x + px * cs - py * sn, y + px * sn + py * cs])
+        out.push(ui.engine.TriInst { a: mid, b: last, c: next, ink_a: wet, ink_b: dark, ink_c: dark, meta })
+        last = next
+    }
+}
+
+/// How far down the top of the blood is at `x` (0 to 1), as a share of the height.
+fn level(t: f32, x: f32) -> f32 {
+    let slow = 0.5 + 0.5 * std.f32.sin(x * 9.0 + 0.6)
+    let mid = 0.5 + 0.5 * std.f32.sin(x * 31.0 + 2.1)
+    let fine = 0.5 + 0.5 * std.f32.sin(x * 83.0 + 4.0)
+    let late = 0.30 * slow * mid + 0.55 * mid * fine * fine * fine + 0.12 * fine
+    let u = leech.desktop.art.clamp01((t - SWALLOWED - 0.16 - late * 0.75) / 1.12)
+    u * u * 1.12 - 0.02
+}
+
+/// The blood running down off the glass.
+fn curtain(mut out: Vec<ui.engine.TriInst>, t: f32, w: f32, h: f32) {
+    let cols = 220u64
+    for i in 0..cols {
+        let a = i.to_f32() / cols.to_f32()
+        let b = (i + 1u64).to_f32() / cols.to_f32()
+        let ya = level(t, a) * h
+        let yb = level(t, b) * h
+        if ya >= h && yb >= h { continue }
+        let band = h * 0.05
+        let edge = ink([0.42, 0.006, 0.014, 1.0])
+        let mid = ink([0.070, 0.001, 0.003, 1.0])
+        let low = ink([0.018, 0.0, 0.001, 1.0])
+        let all = ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA
+        let soft = ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA
+        let p0 = std.simd.f32x2.from_array([a * w, ya])
+        let p1 = std.simd.f32x2.from_array([b * w, yb])
+        let p2 = std.simd.f32x2.from_array([b * w, yb + band])
+        let p3 = std.simd.f32x2.from_array([a * w, ya + band])
+        let p4 = std.simd.f32x2.from_array([b * w, std.f32.max(yb + band, h)])
+        let p5 = std.simd.f32x2.from_array([a * w, std.f32.max(ya + band, h)])
+        out.push(ui.engine.TriInst { a: p0, b: p1, c: p2, ink_a: edge, ink_b: edge, ink_c: mid, meta: std.simd.u32x4.from_array([ui.engine.NO_CLIP, soft, 0u32, 0u32]) })
+        out.push(ui.engine.TriInst { a: p0, b: p2, c: p3, ink_a: edge, ink_b: mid, ink_c: mid, meta: std.simd.u32x4.from_array([ui.engine.NO_CLIP, all, 0u32, 0u32]) })
+        out.push(ui.engine.TriInst { a: p3, b: p2, c: p4, ink_a: mid, ink_b: mid, ink_c: low, meta: std.simd.u32x4.from_array([ui.engine.NO_CLIP, all, 0u32, 0u32]) })
+        out.push(ui.engine.TriInst { a: p3, b: p4, c: p5, ink_a: mid, ink_b: low, ink_c: low, meta: std.simd.u32x4.from_array([ui.engine.NO_CLIP, all, 0u32, 0u32]) })
+    }
+}

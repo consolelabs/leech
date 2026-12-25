@@ -1,0 +1,97 @@
+/// Writing a message: what keys mean, and what they do to the text.
+namespace leech.host
+
+@derive(Eq, Show)
+pub enum Key {
+    Text { text: str },
+    Enter, NewLine, Escape,
+    Left, Right, Up, Down, Home, End, WordLeft, WordRight,
+    Back, Delete, CutWord, CutLeft, CutRight,
+    /// Ctrl-C and Ctrl-D.
+    Stop, Eof,
+    Other,
+}
+
+/// The text being written, where in it the cursor is, and where a selection that ends there begins.
+pub struct Draft { pub text: str, pub at: u64, pub mark: Option<u64> = .None }
+
+pub fn Draft.set(mut d: Draft, text: str) { d.text = text.clone(); d.at = text.len(); d.mark = .None }
+pub fn Draft.insert(mut d: Draft, text: str) {
+    let _ = d.cut_picked()
+    d.text = "${d.text[0..d.at]}$text${d.text[d.at..d.text.len()]}"
+    d.at = d.at + text.len()
+}
+
+pub fn Draft.before(d: Draft) -> u64 {
+    let at: u64 = 0
+    let last: u64 = 0
+    while at < d.at { last = at; at = std.text.cluster_at(d.text, at).end }
+    last
+}
+pub fn Draft.after(d: Draft) -> u64 { if d.at < d.text.len() { std.text.cluster_at(d.text, d.at).end } else { d.at } }
+pub fn Draft.line_start(d: Draft) -> u64 { let i = d.at; while i > 0 && d.text.byte(i - 1) != 10 { i = i - 1 }; i }
+pub fn Draft.line_end(d: Draft) -> u64 { let i = d.at; while i < d.text.len() && d.text.byte(i) != 10 { i = i + 1 }; i }
+fn Draft.word_left(d: Draft) -> u64 {
+    let i = d.at
+    while i > 0 && d.text.byte(i - 1) <= 32 { i = i - 1 }
+    while i > 0 && d.text.byte(i - 1) > 32 { i = i - 1 }
+    i
+}
+fn Draft.word_right(d: Draft) -> u64 {
+    let i = d.at
+    while i < d.text.len() && d.text.byte(i) <= 32 { i = i + 1 }
+    while i < d.text.len() && d.text.byte(i) > 32 { i = i + 1 }
+    i
+}
+fn Draft.cut(mut d: Draft, from: u64, to: u64) { d.text = "${d.text[0..from]}${d.text[to..d.text.len()]}"; d.at = from }
+
+/// The selected part, from where to where.
+pub fn Draft.picked(d: Draft) -> Option<(u64, u64)> {
+    let .Some(m) = d.mark else { return .None }
+    if m == d.at || m > d.text.len() { return .None }
+    .Some((std.num.min(m, d.at), std.num.max(m, d.at)))
+}
+
+fn Draft.cut_picked(mut d: Draft) -> bool {
+    let picked = d.picked()
+    d.mark = .None
+    let .Some((from, to)) = picked else { return false }
+    d.cut(from, to)
+    true
+}
+
+/// Moves the cursor and takes the selection with it.
+pub fn Draft.stretch(mut d: Draft, key: Key) {
+    let from = d.mark ?? d.at
+    d.mark = .None
+    let _ = d.edit(key)
+    d.mark = .Some(from)
+}
+
+/// Does what `key` says. False if it isn't about editing.
+pub fn Draft.edit(mut d: Draft, key: Key) -> bool {
+    if d.picked() is .Some((from, to)) {
+        if key == .Left { d.at = from; d.mark = .None; return true }
+        if key == .Right { d.at = to; d.mark = .None; return true }
+        if key == .Back || key == .Delete || key == .CutWord || key == .CutLeft || key == .CutRight { return d.cut_picked() }
+    }
+    if !(key is .Text { .. }) && key != .NewLine { d.mark = .None }
+    match key {
+        .Text { text } => d.insert(text),
+        .NewLine => d.insert("\n"),
+        .Left => { d.at = d.before() }
+        .Right => { d.at = d.after() }
+        .Home => { d.at = d.line_start() }
+        .End => { d.at = d.line_end() }
+        .WordLeft => { d.at = d.word_left() }
+        .WordRight => { d.at = d.word_right() }
+        .Back => { let from = d.before(); let to = d.at; d.cut(from, to) }
+        .Delete => { let from = d.at; let to = d.after(); d.cut(from, to) }
+        .CutWord => { let from = d.word_left(); let to = d.at; d.cut(from, to) }
+        .CutLeft => { let from = d.line_start(); let to = d.at; d.cut(from, to) }
+        .CutRight => { let from = d.at; let to = d.line_end(); d.cut(from, to) }
+        _ => { return false }
+    }
+    true
+}
+

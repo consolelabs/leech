@@ -6,7 +6,7 @@ Bloody, a little scary, and easy to read. It takes after [blood-lang.org](https:
 | --- | --- |
 | [`page/style.css`](../page/style.css) | Colors, type, buttons, and the app in both looks |
 | [`page/site.css`](../page/site.css) | The landing page and the docs |
-| [`cli/ink.blood`](../cli/ink.blood) | The terminal version's colors |
+| [`pkg/cli/ink.blood`](../pkg/cli/ink.blood) | The terminal version's colors |
 
 ## Principles
 
@@ -82,6 +82,22 @@ color.
 
 `NO_COLOR` turns off all styles. Control codes in a reply or in a command's output are removed, and characters that hide or
 reorder text are shown by their code, so what you approve is what you see.
+
+## Desktop
+
+The Mac app has the colors and type of the chat look. Its values are in [`look.blood`](../pkg/desktop/look.blood).
+
+| Part | How it looks |
+| --- | --- |
+| Opening | The leech over the whole screen, with your desktop darkened behind it and a red glow. It rises, looks at you, opens its mouth and lunges until you're inside. Then the steps appear on a card. A click skips it |
+| Steps | One question each, with a title in Anton: *It found you*, *Who does it drink from?*, *Open a vein*, *Where does it live?*, *It's hungry* |
+| The leech | Drawn from triangles, never from a picture. Small in the steps and in an empty chat, where its mouth follows the pointer |
+| Chat | Plex Mono on a grid of columns, so everything can be selected, tables included |
+| Question | A red bar over the message box, with the thing it's about outlined in red |
+| **Always** | "Runs without asking" at the top and a yellow message box |
+
+The opening is the one place where the joke comes first. The steps still say plainly what happens: where a key goes, and
+that leech asks before it does anything. With reduced motion there's no opening and the leech holds still.
 
 ## Words
 

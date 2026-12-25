@@ -27,7 +27,7 @@ Refresh the page while `leech` is working and it picks up where it left off. It'
 [Blood](https://blood-lang.org) on top of [clot](https://github.com/consolelabs/clot).
 
 The agent's logic runs in the tab as WebAssembly. Commands run on your computer through a small program called the
-hand, and only after you approve each one. There's a terminal version too.
+hand, and only after you approve each one. There's a terminal version and a Mac app too.
 
 | 1. It asks first | 2. Refreshed while the command runs | 3. It picks up the result |
 | --- | --- | --- |
@@ -74,8 +74,36 @@ git clone https://github.com/consolelabs/leech && cd leech
 ./dist/leech ~/some/folder
 ```
 
-To go on with the last chat in that folder, add `-c`. The browser and the terminal keep separate chats. If leech ever
+To go on with the last chat in that folder, add `-c`. The terminal and the Mac app share their chats; the browser keeps its own. If leech ever
 crashes and your terminal stops showing what you type, run `stty sane`.
+
+**As a Mac app:** `./build.sh` also makes `dist/Leech.app`, for macOS 15 or newer. Move it to Applications, or open it from
+there.
+
+```sh
+open dist/Leech.app
+```
+
+<img src=".github/assets/opening.jpg" alt="The opening: a leech with its mouth full of teeth, over the whole screen">
+
+The first time, a leech comes out of the screen and then asks for a model, a key and a folder. To see it again, press ⌘K
+and pick "Play the opening again". If your Mac is set to reduce motion, it goes straight to the questions.
+
+<img src=".github/assets/desktop.png" alt="The Mac app, with an edit waiting for a yes">
+
+| Keys | What they do |
+| --- | --- |
+| ⌘N, ⌘O | New chat, open a folder |
+| ⌘K | Search chats and actions |
+| ⌘/ | Pick a model |
+| ⌘, | Settings and keys |
+| ⌘↩ | Say yes to what it asks |
+| Esc | Stop, or close what's open |
+| ⌘B, ⌘1 to ⌘9 | Show or hide the chats, go to a chat |
+| @ | Mention a file |
+
+The app is only signed for the Mac that built it. To give it to others, it would have to be signed and notarized with an
+Apple developer account, which isn't set up.
 
 **On the web:** put the page on Cloudflare, Vercel or another host with the [deploy guide](docs/deploy.md).
 
@@ -84,16 +112,16 @@ crashes and your terminal stops showing what you type, run `stty sane`.
 | Company | What you need | Notes |
 | --- | --- | --- |
 | Claude | API key | Anthropic doesn't let other apps use a Claude plan |
-| OpenAI | API key or ChatGPT plan | The plan works in the terminal and on a page from a hand |
+| OpenAI | API key or ChatGPT plan | The plan works in the terminal, in the Mac app and on a page from a hand |
 | DeepSeek, OpenRouter, GLM | API key | |
 | OpenCode Zen and Go | API key | In the browser, start the hand with `--relay` |
 | Ollama | Nothing | Runs on your computer. Pick a model that can use tools |
 | Free model | Nothing | GLM-4.7 Flash or eight others, on [a site you deploy to Cloudflare](docs/deploy.md#the-free-models) |
 
 You can type any model name, not only the suggested ones. A chat keeps the model it started with. To add a company that
-speaks one of the same formats, add an entry to [`core/providers.blood`](core/providers.blood).
+speaks one of the same formats, add an entry to [`pkg/core/providers.blood`](pkg/core/providers.blood).
 
-The terminal also reads keys from the environment: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`,
+The terminal and the Mac app also read keys from the environment: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`,
 `OPENROUTER_API_KEY`, `ZAI_API_KEY` and `OPENCODE_API_KEY`.
 
 ## Features
@@ -110,6 +138,7 @@ The terminal also reads keys from the environment: `ANTHROPIC_API_KEY`, `OPENAI_
 - [x] Claude, OpenAI, DeepSeek, OpenRouter, GLM, OpenCode and Ollama
 - [x] Your ChatGPT plan instead of an API key
 - [x] A terminal version, with chats that survive being killed
+- [x] A Mac app, with several chats working at once
 - [x] A site of your own, with free models for visitors
 - [x] Two looks for the same chat: an app and a command line
 
@@ -180,7 +209,7 @@ short chats faster too. These are the native numbers. In Chrome, opening takes a
 
 ## Settings
 
-The defaults are in `Setup` in `core/tools.blood`. Claude's first suggestion is `claude-opus-5-6`, which needs 30-day data
+The defaults are in `Setup` in `pkg/core/tools.blood`. Claude's first suggestion is `claude-opus-5-6`, which needs 30-day data
 retention; without that, use `claude-opus-5-5`. If Claude's safety filters decline a request, Anthropic
 retries it on another model (`fallbacks`). If that declines too, your last message is dropped from what
 Claude sees, because it would go on declining otherwise.
@@ -205,6 +234,7 @@ node test/providers.mjs  # the same, with stand-ins for the other companies
 node test/free.mjs       # the site and its free models, in Cloudflare's local server
 node test/wasm.mjs       # many chats opened and closed in leech.wasm
 python3 test/terminal.py # the terminal version, in a real terminal
+python3 test/desktop.py  # the Mac app without a screen, with real clicks and keys
 ```
 
 ## License

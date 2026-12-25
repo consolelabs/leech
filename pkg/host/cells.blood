@@ -1,0 +1,64 @@
+/// Text from models and commands, made safe to show.
+namespace leech.host
+
+/// One character as a person sees it, how many columns it takes, and its style, which each app names its own way.
+pub struct Cell { pub text: str, pub width: u64, pub look: str }
+
+/// Models and commands can put anything in their text. Escape codes could move the cursor or fake a
+/// question, so none get through, and characters that reorder or hide text are spelled out.
+pub fn cells(text: str, look: str) -> Vec<Cell> {
+    let out: Vec<Cell> = []
+    let at: u64 = 0
+    while at < text.len() {
+        let c = std.text.cluster_at(text, at)
+        let part = text[at..c.end].clone()
+        at = c.end
+        if part == "\t" { for _ in 0..2 { out.push(Cell { text: " ", width: 1, look: look.clone() }) }; continue }
+        let shown = part.clone()
+        let width = c.width
+        let first = true
+        for ch in part.chars() {
+            let control = ch < 32 || ch >= 127 && ch < 160
+            let hidden = ch >= 0x202A && ch <= 0x202E || ch >= 0x2066 && ch <= 0x2069 || first && (ch >= 0x200B && ch <= 0x200F || ch == 0x2060 || ch == 0xFEFF)
+            first = false
+            if control { shown = ""; width = 0; break }
+            if hidden { shown = "<${hex(ch)}>"; width = shown.len(); break }
+        }
+        if !shown.is_empty() { out.push(Cell { text: shown, width, look: look.clone() }) }
+    }
+    out
+}
+
+priv fn hex(ch: u32) -> str {
+    let digits = "0123456789ABCDEF"
+    let out = "U+"
+    for shift in [12u32, 8u32, 4u32, 0u32] { let d = (ch >> shift & 15).to_u64(); out.push(digits[d..d + 1]) }
+    out
+}
+
+pub fn span(cells: [Cell]) -> u64 {
+    let n: u64 = 0
+    for c in cells { n = n + c.width }
+    n
+}
+
+/// Where `what` first is in `text`.
+pub fn seek(text: str, what: str) -> Option<u64> { let at = try text.find(what); if at is .Ok(n) { .Some(n) } else { .None } }
+
+/// How many of `text` from `from` on fit in `room` columns, breaking at a space where it can, and where the
+/// next line starts.
+pub fn fit(text: [Cell], from: u64, room: u64) -> (u64, u64) {
+    let end = from
+    let used: u64 = 0
+    let space: Option<u64> = .None
+    while end < text.len() && used + text[end].width <= room {
+        if text[end].text == " " { space = .Some(end) }
+        used = used + text[end].width
+        end = end + 1
+    }
+    if end < text.len() && end == from { end = from + 1 }
+    let next = end
+    if end < text.len() && text[end].text != " " && space is .Some(s) && s > from { end = s; next = s + 1 }
+    else if end < text.len() && text[end].text == " " { next = end + 1 }
+    (end, next)
+}

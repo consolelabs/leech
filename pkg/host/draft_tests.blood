@@ -1,0 +1,15 @@
+namespace leech.host
+
+test "a selection is replaced, dropped or stretched" {
+    let d = Draft { text: "bite the hand", at: 13 }
+    d.stretch(.WordLeft)
+    assert d.picked() == .Some((9, 13))
+    assert d.edit(.Text { text: "leg" })
+    assert d.text == "bite the leg" && d.at == 12 && d.picked() is .None
+    d.stretch(.Home)
+    assert d.edit(.Right)
+    assert d.at == 12 && d.picked() is .None
+    d.stretch(.Home)
+    assert d.edit(.Back)
+    assert d.text.is_empty() && d.at == 0
+}

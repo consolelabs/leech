@@ -1,0 +1,658 @@
+/// What the windows show, and what pressing things changes. Nothing here touches files or the network: it
+/// leaves [[Wish]]es, and engine.blood carries them out.
+namespace leech.desktop
+
+@derive(Copy, Eq, Show)
+pub enum Win { Main, Dim, Card, Over }
+
+@derive(Copy, Eq, Show)
+enum Mood { Idle, Busy, Waits, Trouble }
+
+@derive(Eq, Show)
+struct Chat { id: str, title: str, at: u64, mood: Mood }
+
+struct Folder { path: str, chats: Vec<Chat>, shut: bool }
+
+/// How a company can be used now.
+@derive(Copy, Eq, Show)
+enum Ready { No, Free, Kept, Shell, Plan }
+
+struct Company { id: str, name: str, keys: str, env: str, chatgpt: bool, ready: Ready, models: Vec<str> }
+
+/// A list to pick from, with a box to search it.
+@derive(Copy, Eq, Show)
+enum List { Actions, Models, Files }
+
+struct Item { label: str, side: str, msg: Msg }
+
+struct Question { asks: str, does: str }
+
+/// The steps before the first chat.
+@derive(Copy, Eq, Show)
+enum Step { Hello, Company, Key, Folder, Done }
+
+/// What the app asks its engine to do.
+@derive(Eq, Show)
+enum Wish {
+    Open { folder: str, id: str },
+    New { folder: str },
+    Look { folder: str },
+    Leave { folder: str },
+    PickFolder,
+    Say { text: str },
+    Stop,
+    Again,
+    Decide { yes: bool, always: bool },
+    CalmDown,
+    Delete { folder: str, id: str },
+    Choose { company: str, model: str },
+    List { company: str },
+    SaveKey { company: str, key: str },
+    ForgetKey { company: str },
+    SignIn,
+    StopSignIn,
+    SignOut,
+    Copy { text: str },
+    Paste,
+    PasteKey,
+    Url { url: str },
+    Reveal { path: str },
+    Welcomed,
+    Files,
+}
+
+@derive(Eq, Show)
+pub enum Msg {
+    Beat,
+    Sized { w: f32, h: f32, focused: bool },
+    // the chat
+    Wheel { dy: f32 },
+    Press { x: f32, y: f32, clicks: u32, far: bool },
+    Pull { x: f32, y: f32 },
+    Lift { x: f32, y: f32 },
+    Hover { x: f32, y: f32 },
+    Away,
+    // the message
+    Text { text: str },
+    Composing { text: str },
+    Key { key: ui.KeyIn, cmd: bool, shift: bool, opt: bool, ctrl: bool },
+    PressText { x: f32, y: f32, clicks: u32, far: bool },
+    PullText { x: f32, y: f32 },
+    LiftText,
+    Focused { on: bool },
+    Send,
+    Stop,
+    Escape,
+    Yes,
+    Always,
+    No,
+    Again,
+    GiveUp,
+    CalmDown,
+    // chats and folders
+    New,
+    NewIn { folder: str },
+    Open { folder: str, id: str },
+    Nth { n: u64 },
+    PickFolder,
+    Fold { folder: str },
+    Leave { folder: str },
+    AskDelete { folder: str, id: str },
+    Delete { folder: str, id: str },
+    KeepIt,
+    Side,
+    Bottom,
+    // picking
+    Show { list: List },
+    Query { text: str },
+    Up,
+    Down,
+    Go,
+    Take { n: u64 },
+    Use { company: str, model: str },
+    Mention { path: str },
+    // keys
+    Settings,
+    Company { id: str },
+    KeyText { text: str },
+    SaveKey,
+    ForgetKey { id: str },
+    SignIn,
+    SignOut,
+    Url { url: str },
+    Copied { text: str },
+    CopyReply,
+    Reveal,
+    // the opening
+    Replay,
+    Skip,
+    /// The main window is there, so typing can start.
+    Ready,
+    Next,
+    Back,
+    Quit,
+}
+
+pub struct App {
+    w: f32 = 1180.0,
+    h: f32 = 780.0,
+    focused: bool = true,
+    folders: Vec<Folder> = [],
+    /// The folder and chat that are open.
+    folder: str = "",
+    chat: str = "",
+    page: Page = Page {},
+    /// Entries whose rest is shown.
+    opened: Vec<u64> = [],
+    /// How far down the page is, unless it follows what's new.
+    scroll: f32 = 0.0,
+    follows: bool = true,
+    from: Option<Spot> = .None,
+    to: Option<Spot> = .None,
+    pulling: bool = false,
+    over: str = "",
+    mouse_x: f32 = 0.0,
+    mouse_y: f32 = 0.0,
+    draft: leech.host.Draft = leech.host.Draft { text: "", at: 0 },
+    composing: str = "",
+    typing: bool = false,
+    past: Vec<(str, u64)> = [],
+    undone: Vec<(str, u64)> = [],
+    /// What was said in this chat, for going back to with the arrows.
+    said: Vec<str> = [],
+    back: u64 = 0,
+    mood: Mood = .Idle,
+    question: Option<Question> = .None,
+    problem: str = "",
+    note: str = "",
+    always: bool = false,
+    /// The company and model of the open chat, or of the next one.
+    company: str = "",
+    model: str = "",
+    companies: Vec<Company> = [],
+    files: Vec<str> = [],
+    side: bool = true,
+    list: Option<List> = .None,
+    query: str = "",
+    at: u64 = 0,
+    settings: bool = false,
+    deleting: str = "",
+    /// The company whose key is being typed.
+    keyed: str = "",
+    key: str = "",
+    signing: bool = false,
+    /// A short word about what just happened, and until when it's shown.
+    toast: str = "",
+    toast_until: u64 = 0,
+    /// When the opening began. None once it's over.
+    opening: Option<u64> = .None,
+    step: Option<Step> = .None,
+    screen_x: f32 = 0.0,
+    screen_y: f32 = 0.0,
+    screen_w: f32 = 1440.0,
+    screen_h: f32 = 900.0,
+    calm: bool = false,
+    /// Whether it's known yet how big the screen is.
+    measured: bool = false,
+    welcomed: bool = false,
+    /// Whether the main window has been given the cursor since it opened.
+    placed: bool = false,
+    /// Something is going on that has to be looked in on.
+    works: bool = false,
+    now: u64 = 0,
+    ticks: u64 = 0,
+    stale: bool = true,
+    wishes: Vec<Wish> = [],
+}
+
+fn App.wish(mut a: App, w: Wish) { a.wishes.push(w.clone()) }
+fn App.say_so(mut a: App, text: str) { a.toast = text.clone(); a.toast_until = a.now + 2_600_000_000 }
+
+fn App.company_of(a: App, id: str) -> Option<u64> { for i in 0..a.companies.len() { if a.companies[i].id == id { return .Some(i) } }; .None }
+fn App.ready(a: App, id: str) -> bool { if a.company_of(id) is .Some(i) { a.companies[i].ready != .No } else { false } }
+fn App.name_of(a: App, id: str) -> str { if a.company_of(id) is .Some(i) { a.companies[i].name.clone() } else { id.clone() } }
+
+/// A folder by its last name.
+fn short(path: str) -> str { let parts = path.split("/"); if parts.len() > 0 && !parts[parts.len() - 1].is_empty() { parts[parts.len() - 1].clone() } else { path.clone() } }
+
+// ---- where things are
+
+/// Where the open chat's parts are. Drawing and pressing both go by it.
+@derive(Copy)
+struct Place { left: f32, wide: f32, cols: u64, inner: f32, page: f32, write: f32, rows: u64 }
+
+const TOP: f32 = 46.0
+const FOOT: f32 = 34.0
+const ASK: f32 = 58.0
+const SIDE_W: f32 = 264.0
+const ABOVE: f32 = 26.0
+
+fn App.place(a: App) -> Place {
+    let left = if a.side { SIDE_W } else { 0.0 }
+    let wide = std.f32.max(a.w - left, 200.0)
+    let room = std.f32.min(wide - 48.0, COL * 100.0)
+    let cols = std.num.max((room / COL).to_u64(), 24)
+    let inner = (wide - cols.to_f32() * COL) / 2.0
+    let rows = std.num.min(write_rows(a.draft.text, cols - 14).len(), 9)
+    let write = rows.to_f32() * LINE + 26.0
+    let bar = if a.question is .Some(_) || !a.problem.is_empty() { ASK } else { 0.0 }
+    Place { left, wide, cols, inner, page: std.f32.max(a.h - TOP - FOOT - write - bar - 8.0, 40.0), write, rows }
+}
+
+/// How far the page can go down.
+fn App.end(a: App) -> f32 { std.f32.max(a.page.count().to_f32() * LINE + ABOVE + 12.0 - a.place().page, 0.0) }
+fn App.top(a: App) -> f32 { let end = a.end(); if a.follows || a.scroll > end { end } else { a.scroll } }
+
+fn App.spot(a: App, x: f32, y: f32) -> Spot {
+    let p = a.place()
+    let line = (y + a.top() - ABOVE) / LINE
+    let col = (x - p.inner) / COL
+    let last = a.page.count()
+    if line < 0.0 { return Spot { line: 0, col: 0 } }
+    if line.to_u64() >= last { return Spot { line: if last > 0 { last - 1 } else { 0 }, col: 100000 } }
+    Spot { line: line.to_u64(), col: if col > 0.0 { col.to_u64() } else { 0 } }
+}
+
+// ---- the message, in rows
+
+/// Where each row of a message starts and ends. Rows break after spaces where they can.
+fn write_rows(text: str, cols: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let from: u64 = 0
+    let used: u64 = 0
+    let space: u64 = 0
+    let since: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let c = std.text.cluster_at(text, at)
+        if text.byte(at) == 10 { out.push((from, at)); from = c.end; at = c.end; used = 0; space = 0; since = 0; continue }
+        let wide = if text.byte(at) == 9 { 2u64 } else { c.width }
+        if used + wide > cols {
+            if space > from { out.push((from, space)); from = space; used = used - since } else { out.push((from, at)); from = at; used = 0 }
+            space = 0
+        }
+        used = used + wide
+        at = c.end
+        if text.byte(at - 1) == 32 { space = at; since = used }
+    }
+    out.push((from, text.len()))
+    out
+}
+
+fn columns(text: str) -> u64 {
+    let n: u64 = 0
+    let at: u64 = 0
+    while at < text.len() { let c = std.text.cluster_at(text, at); n = n + (if text.byte(at) == 9 { 2 } else { c.width }); at = c.end }
+    n
+}
+
+/// Which row and column a place in the text is at.
+fn write_spot(text: str, rows: Vec<(u64, u64)>, at: u64) -> (u64, u64) {
+    let row: u64 = 0
+    for i in 0..rows.len() { let (from, _) = rows[i]; if from <= at { row = i } }
+    let (from, _) = rows[row]
+    (row, columns(text[from..at].clone()))
+}
+
+fn write_at(text: str, rows: Vec<(u64, u64)>, row: u64, col: u64) -> u64 {
+    let (from, to) = rows[std.num.min(row, rows.len() - 1)]
+    let at = from
+    let n: u64 = 0
+    while at < to {
+        let c = std.text.cluster_at(text, at)
+        if n + c.width > col { break }
+        n = n + c.width
+        at = c.end
+    }
+    at
+}
+
+/// The row of the message that's on top when it's too long to show whole.
+fn App.write_top(a: App) -> u64 {
+    let p = a.place()
+    let rows = write_rows(a.draft.text, p.cols - 14)
+    let (row, _) = write_spot(a.draft.text, rows, a.draft.at)
+    if row >= p.rows { row + 1 - p.rows } else { 0 }
+}
+
+fn App.write_place(a: App, x: f32, y: f32) -> u64 {
+    let p = a.place()
+    let rows = write_rows(a.draft.text, p.cols - 14)
+    let row = std.f32.max(y / LINE, 0.0).to_u64() + a.write_top()
+    write_at(a.draft.text, rows, row, std.f32.max(x / COL + 0.5, 0.0).to_u64())
+}
+
+fn App.remember(mut a: App) {
+    let last = a.past.len()
+    if last > 0 { let (t, _) = a.past[last - 1].clone(); if t == a.draft.text { return } }
+    a.past.push((a.draft.text.clone(), a.draft.at))
+    if a.past.len() > 200 { let _ = a.past.try_remove(0) }
+    a.undone = []
+}
+
+fn App.edit(mut a: App, key: leech.host.Key, stretch: bool) {
+    let before = (a.draft.text.clone(), a.draft.at)
+    if stretch { a.draft.stretch(key) } else { let _ = a.draft.edit(key) }
+    let (was, _) = before
+    if was != a.draft.text {
+        // Letters of one word are undone together.
+        let one = if key is .Text { text } { text.len() == 1 && text != " " } else { false }
+        let same = one && !a.past.is_empty() && !was.is_empty() && was.byte(was.len() - 1) > 32
+        if !same { a.past.push(before) }
+        if a.past.len() > 200 { let _ = a.past.try_remove(0) }
+        a.undone = []
+    }
+    if a.list == .Some(.Files) { if a.mention() is .Some(q) { a.query = q; a.at = 0 } else { a.list = .None } }
+}
+
+/// The path being typed after an @, up to the cursor.
+fn App.mention(a: App) -> Option<str> {
+    let i = a.draft.at
+    while i > 0 && a.draft.text.byte(i - 1) > 32 {
+        i = i - 1
+        if a.draft.text.byte(i) == '@' && (i == 0 || a.draft.text.byte(i - 1) <= 32) { return .Some(a.draft.text[i + 1..a.draft.at].clone()) }
+    }
+    .None
+}
+
+/// Up and down between rows, and past them to what was said before.
+fn App.upright(mut a: App, up: bool, stretch: bool) {
+    let rows = write_rows(a.draft.text, a.place().cols - 14)
+    let (row, col) = write_spot(a.draft.text, rows, a.draft.at)
+    if up && row == 0 || !up && row + 1 == rows.len() {
+        if stretch { a.draft.stretch(if up { .Home } else { .End }); return }
+        if up && (a.draft.text.is_empty() || a.back > 0) && a.back < a.said.len() { a.back = a.back + 1; let t = a.said[a.said.len() - a.back].clone(); a.draft.set(t) }
+        else if !up && a.back > 0 { a.back = a.back - 1; let t = if a.back == 0 { "" } else { a.said[a.said.len() - a.back].clone() }; a.draft.set(t) }
+        return
+    }
+    let to = write_at(a.draft.text, rows, if up { row - 1 } else { row + 1 }, col)
+    if stretch { if a.draft.mark is .None { a.draft.mark = .Some(a.draft.at) } } else { a.draft.mark = .None }
+    a.draft.at = to
+}
+
+fn App.key(mut a: App, key: ui.KeyIn, cmd: bool, shift: bool, opt: bool, ctrl: bool, mut c: ui.Cmds<Msg>) {
+    let k: Option<leech.host.Key> = match key {
+        .Left => .Some(if cmd { .Home } else if opt { .WordLeft } else { .Left }),
+        .Right => .Some(if cmd { .End } else if opt { .WordRight } else { .Right }),
+        .Home => .Some(.Home), .End => .Some(.End),
+        .Backspace => .Some(if cmd { .CutLeft } else if opt { .CutWord } else { .Back }),
+        .Delete => .Some(.Delete),
+        _ => .None,
+    }
+    if k is .Some(x) { return a.edit(x, shift && (key is .Left || key is .Right || key is .Home || key is .End)) }
+    if a.list == .Some(.Files) {
+        if key is .Up { return a.move_by(false) }
+        if key is .Down { return a.move_by(true) }
+        if key is .Enter || key is .Tab { return a.go(mut c) }
+    }
+    if key is .Up { return if cmd { a.draft.mark = if shift { .Some(a.draft.mark ?? a.draft.at) } else { .None }; a.draft.at = 0 } else { a.upright(true, shift) } }
+    if key is .Down { return if cmd { a.draft.mark = if shift { .Some(a.draft.mark ?? a.draft.at) } else { .None }; a.draft.at = a.draft.text.len() } else { a.upright(false, shift) } }
+    if key is .Enter { if shift || opt || ctrl { a.edit(.NewLine, false) } else { a.send() }; return }
+    let .Char { ch } = key else { return }
+    let ch = if ch >= 'A' && ch <= 'Z' { ch + 32 } else { ch }
+    if ctrl {
+        if ch == 'a' { a.edit(.Home, shift) } else if ch == 'e' { a.edit(.End, shift) } else if ch == 'k' { a.edit(.CutRight, false) } else if ch == 'u' { a.edit(.CutLeft, false) } else if ch == 'w' { a.edit(.CutWord, false) } else if ch == 'j' { a.edit(.NewLine, false) }
+        return
+    }
+    if ch == 'a' { a.draft.mark = .Some(0); a.draft.at = a.draft.text.len() }
+    else if ch == 'v' { a.wish(.Paste) }
+    else if ch == 'c' || ch == 'x' { a.copy_picked(ch == 'x') }
+    else if ch == 'z' && !shift { if a.past.try_pop() is .Some((t, at)) { a.undone.push((a.draft.text.clone(), a.draft.at)); a.draft.set(t); a.draft.at = at } }
+    else if ch == 'z' { if a.undone.try_pop() is .Some((t, at)) { a.past.push((a.draft.text.clone(), a.draft.at)); a.draft.set(t); a.draft.at = at } }
+}
+
+/// Copies what's selected, in the message or in the chat.
+fn App.copy_picked(mut a: App, cut: bool) {
+    if a.draft.picked() is .Some((from, to)) {
+        a.wish(.Copy { text: a.draft.text[from..to].clone() })
+        if cut { a.edit(.Back, false) }
+        return
+    }
+    if a.from is .Some(x) && a.to is .Some(y) && x != y { let t = a.page.text(x, y); a.wish(.Copy { text: t }) }
+}
+
+fn App.send(mut a: App) {
+    let text = a.draft.text.trim()
+    if text.is_empty() || a.mood != .Idle { return }
+    if !a.ready(a.company) { a.keyed = a.company.clone(); a.key = ""; a.settings = true; return }
+    a.wish(.Say { text })
+    a.draft.set("")
+    a.past = []
+    a.back = 0
+    a.follows = true
+    a.from = .None
+}
+
+// ---- picking
+
+fn matches(text: str, query: str) -> bool {
+    let t = std.text.ascii_lower_str(text)
+    for w in std.text.ascii_lower_str(query).split(" ") { if !t.contains(w) { return false } }
+    true
+}
+
+/// What the open list offers for what's typed.
+fn App.items(a: App) -> Vec<Item> {
+    let out: Vec<Item> = []
+    let .Some(list) = a.list else { return out }
+    let all: Vec<Item> = []
+    match list {
+        .Files => { for f in a.files { all.push(Item { label: f.clone(), side: "", msg: .Mention { path: f.clone() } }) } }
+        .Models => {
+            for c in a.companies { if c.ready != .No { for m in c.models { all.push(Item { label: m.clone(), side: c.name.clone(), msg: .Use { company: c.id.clone(), model: m.clone() } }) } } }
+            for c in a.companies { if c.ready == .No { all.push(Item { label: c.name.clone(), side: "needs a key", msg: .Company { id: c.id.clone() } }) } }
+        }
+        .Actions => {
+            all = [
+                Item { label: "New chat", side: "⌘N", msg: .New }, Item { label: "Open a folder", side: "⌘O", msg: .PickFolder },
+                Item { label: "Pick a model", side: "⌘/", msg: .Show { list: .Models } }, Item { label: "Settings and keys", side: "⌘,", msg: .Settings },
+                Item { label: "Copy the last reply", side: "⇧⌘C", msg: .CopyReply }, Item { label: "Show the folder in Finder", side: "", msg: .Reveal },
+                Item { label: if a.side { "Hide the chats" } else { "Show the chats" }, side: "⌘B", msg: .Side }, Item { label: "Play the opening again", side: "", msg: .Replay },
+            ]
+            if a.always { all.push(Item { label: "Ask before running again", side: "", msg: .CalmDown }) }
+            for f in a.folders { for c in f.chats { all.push(Item { label: c.title.clone(), side: short(f.path), msg: .Open { folder: f.path.clone(), id: c.id.clone() } }) } }
+        }
+    }
+    for i in all { if out.len() < 200 && matches("${i.label} ${i.side}", a.query) { out.push(i.clone()) } }
+    // Any name can be a model's, listed or not.
+    if list == .Models && !a.query.trim().is_empty() {
+        let same = false
+        for i in out { if i.label == a.query.trim() { same = true } }
+        if !same { out.push(Item { label: a.query.trim(), side: "use this name", msg: .Use { company: a.company.clone(), model: a.query.trim() } }) }
+    }
+    out
+}
+
+fn App.move_by(mut a: App, down: bool) {
+    let n = a.items().len()
+    if n == 0 { a.at = 0; return }
+    a.at = if down { (a.at + 1) % n } else { (a.at + n - 1) % n }
+}
+
+fn App.go(mut a: App, mut c: ui.Cmds<Msg>) {
+    let items = a.items()
+    if a.at < items.len() { let m = items[a.at].msg.clone(); a.shut(); on(mut a, m, mut c) }
+}
+
+fn App.shut(mut a: App) { a.list = .None; a.query = ""; a.at = 0; a.settings = false; a.deleting = ""; if a.signing { a.wish(.StopSignIn) }; a.key = "" }
+
+fn text_box() -> ui.Id { ui.key("all").child("frame").child("main").child("foot").child("write").child("text") }
+fn query_box() -> ui.Id { ui.key("all").child("shade").child("sheet").child("query") }
+fn key_box(card: bool) -> ui.Id { if card { ui.key("card").child("body").child("key") } else { ui.key("all").child("shade").child("sheet").child("key") } }
+
+/// What a box that only shows dots stands for, after someone typed in it.
+fn unmask(shown: str, key: str) -> str {
+    let marks: Vec<str> = []
+    let at: u64 = 0
+    while at < shown.len() { let c = std.text.cluster_at(shown, at); marks.push(shown[at..c.end].clone()); at = c.end }
+    let before: u64 = 0
+    while before < marks.len() && marks[before] == "•" { before = before + 1 }
+    let after: u64 = 0
+    while after < marks.len() - before && marks[marks.len() - 1 - after] == "•" { after = after + 1 }
+    let typed = ""
+    for m in marks[before..marks.len() - after] { typed.push(m) }
+    let start = std.num.min(before, key.len())
+    let end = if after < key.len() - start { key.len() - after } else { start }
+    if typed.is_empty() { return key[0..start].clone() }
+    "${key[0..start]}$typed${key[end..key.len()]}"
+}
+
+fn flip(mut list: Vec<u64>, n: u64) {
+    let at = list.index_of(n) ?? list.len()
+    if at < list.len() { let _ = list.try_remove(at) } else { list.push(n) }
+}
+
+// ---- what pressing things does
+
+pub fn on(mut a: App, move msg: Msg, mut c: ui.Cmds<Msg>) {
+    match move msg {
+        .Beat => { a.ticks = a.ticks + 1 }
+        .Sized { w, h, focused } => { if a.w != w || a.h != h { a.w = w; a.h = h; a.stale = true }; a.focused = focused }
+        .Wheel { dy } => {
+            let end = a.end()
+            a.scroll = std.f32.min(std.f32.max(a.top() + dy, 0.0), end)
+            a.follows = a.scroll >= end - 1.0
+        }
+        .Press { x, y, clicks, far } => {
+            let s = a.spot(x, y)
+            if far && a.from is .Some(_) { a.to = .Some(s) }
+            else if clicks >= 3 { a.from = .Some(Spot { line: s.line, col: 0 }); a.to = .Some(Spot { line: s.line, col: 100000 }) }
+            else if clicks == 2 { let (p, q) = a.page.word(s); a.from = .Some(p); a.to = .Some(q) }
+            else { a.from = .Some(s); a.to = .Some(s) }
+            a.pulling = clicks < 2
+            a.draft.mark = .None
+        }
+        .Pull { x, y } => {
+            if !a.pulling { return }
+            // Going past an edge takes the page along.
+            let p = a.place()
+            if y < 0.0 { a.scroll = std.f32.max(a.top() - LINE, 0.0); a.follows = false }
+            if y > p.page { a.scroll = std.f32.min(a.top() + LINE, a.end()) }
+            a.to = .Some(a.spot(x + COL / 2.0, y))
+        }
+        .Lift { x, y } => {
+            let still = a.pulling && a.from == a.to
+            a.pulling = false
+            c.focus(text_box())
+            if !still { return }
+            a.from = .None
+            a.to = .None
+            let look = a.page.look_at(a.spot(x, y))
+            if look.starts_with("fold:") {
+                let n = look[5..look.len()].clone().parse_u64() ?? 0
+                a.scroll = a.top()
+                a.follows = false
+                flip(mut a.opened, n)
+                a.stale = true
+            } else if look.starts_with("link:") { a.wish(.Url { url: look[5..look.len()].clone() }) }
+            else if look.starts_with("copy:") {
+                let at = look.split(":")
+                let part = at[1].parse_u64() ?? 0
+                let n = at[2].parse_u64() ?? 0
+                if part < a.page.parts.len() && n < a.page.parts[part].copies.len() { let t = a.page.parts[part].copies[n].clone(); a.wish(.Copy { text: t }) }
+            }
+        }
+        .Hover { x, y } => { a.mouse_x = x; a.mouse_y = y; a.over = a.page.look_at(a.spot(x, y)) }
+        .Away => { a.over = "" }
+        .Text { text } => {
+            a.composing = ""
+            a.edit(.Text { text: text.clone() }, false)
+            if a.list is .None && a.mention() is .Some(q) { a.list = .Some(.Files); a.query = q; a.at = 0; a.wish(.Files) }
+        }
+        .Composing { text } => { a.composing = text }
+        .Key { key, cmd, shift, opt, ctrl } => a.key(key, cmd, shift, opt, ctrl, mut c),
+        .PressText { x, y, clicks, far } => {
+            let at = a.write_place(x, y)
+            a.from = .None
+            a.to = .None
+            if clicks >= 3 { a.draft.mark = .Some(0); a.draft.at = a.draft.text.len() }
+            else if clicks == 2 { a.draft.at = at; a.draft.mark = .None; let _ = a.draft.edit(.WordLeft); a.draft.stretch(.WordRight) }
+            else if far { a.draft.mark = .Some(a.draft.mark ?? a.draft.at); a.draft.at = at }
+            else { a.draft.at = at; a.draft.mark = .Some(at) }
+        }
+        .PullText { x, y } => { a.draft.at = a.write_place(x, y) }
+        .LiftText => { if a.draft.picked() is .None { a.draft.mark = .None } }
+        .Focused { on } => { a.typing = on }
+        .Send => { a.send(); c.focus(text_box()) }
+        .Stop => { if a.mood == .Busy { a.wish(.Stop) } }
+        .Escape => {
+            if a.list is .Some(_) || a.settings || !a.deleting.is_empty() { a.shut(); c.focus(text_box()) }
+            else if a.mood == .Busy { a.wish(.Stop) }
+        }
+        .Yes => a.wish(.Decide { yes: true, always: false }),
+        .Always => a.wish(.Decide { yes: true, always: true }),
+        .No => a.wish(.Decide { yes: false, always: false }),
+        .Again => a.wish(.Again),
+        .GiveUp => a.wish(.Stop),
+        .CalmDown => a.wish(.CalmDown),
+        .New => { if a.folder.is_empty() { a.wish(.PickFolder) } else { a.wish(.New { folder: a.folder.clone() }) }; c.focus(text_box()) }
+        .NewIn { folder } => { a.wish(.New { folder }); c.focus(text_box()) }
+        .Open { folder, id } => { a.wish(.Open { folder, id }); c.focus(text_box()) }
+        .Nth { n } => {
+            for f in a.folders { if f.path == a.folder && n < f.chats.len() { a.wish(.Open { folder: f.path.clone(), id: f.chats[n].id.clone() }); break } }
+            c.focus(text_box())
+        }
+        .PickFolder => a.wish(.PickFolder),
+        .Fold { folder } => { for f in mut a.folders { if f.path == folder { f.shut = !f.shut } } }
+        .Leave { folder } => a.wish(.Leave { folder }),
+        .AskDelete { folder: _, id } => { a.deleting = id }
+        .Delete { folder, id } => { a.deleting = ""; a.wish(.Delete { folder, id }) }
+        .KeepIt => { a.deleting = "" }
+        .Side => { a.side = !a.side; a.stale = true }
+        .Bottom => { a.follows = true }
+        .Show { list } => {
+            let again = a.list == .Some(list)
+            a.shut()
+            if again { c.focus(text_box()); return }
+            a.list = .Some(list)
+            if list == .Models { for i in 0..a.companies.len() { if a.companies[i].ready != .No { let id = a.companies[i].id.clone(); a.wish(.List { company: id }) } } }
+            c.focus(query_box())
+        }
+        .Query { text } => { a.query = text; a.at = 0 }
+        .Up => a.move_by(false),
+        .Down => a.move_by(true),
+        .Go => { a.go(mut c); if a.list is .None && !a.settings { c.focus(text_box()) } }
+        .Take { n } => { a.at = n; a.go(mut c); if a.list is .None && !a.settings { c.focus(text_box()) } }
+        .Use { company, model } => a.wish(.Choose { company, model }),
+        .Mention { path } => {
+            let q = a.mention() ?? ""
+            a.draft.mark = .Some(a.draft.at - q.len())
+            a.edit(.Text { text: "$path " }, false)
+        }
+        .Settings => { let was = a.settings; a.shut(); a.settings = !was; if !was { a.keyed = a.company.clone(); c.focus(key_box(false)) } else { c.focus(text_box()) } }
+        .Company { id } => {
+            a.keyed = id.clone()
+            a.key = ""
+            if a.step is .Some(_) { a.wish(.Choose { company: id, model: "" }); return }
+            a.settings = true
+            c.focus(key_box(false))
+        }
+        .KeyText { text } => { let t = unmask(text, a.key); a.key = t }
+        .SaveKey => { if !a.key.trim().is_empty() { a.wish(.SaveKey { company: a.keyed.clone(), key: a.key.trim() }); a.key = "" } }
+        .ForgetKey { id } => a.wish(.ForgetKey { company: id }),
+        .SignIn => a.wish(if a.signing { .StopSignIn } else { .SignIn }),
+        .SignOut => a.wish(.SignOut),
+        .Url { url } => a.wish(.Url { url }),
+        .Copied { text } => a.wish(.Copy { text }),
+        .CopyReply => a.wish(.Copy { text: "" }),
+        .Reveal => a.wish(.Reveal { path: a.folder.clone() }),
+        .Replay => { a.shut(); a.measured = false; a.opening = .Some(a.now); a.step = .Some(.Hello) }
+        .Ready => c.focus(text_box()),
+        .Skip => { if a.opening is .Some(at) { let over = (leech.desktop.scene.SWALLOWED * 1.0e9).to_u64(); if a.now < at + over { a.opening = .Some(if a.now > over { a.now - over } else { 0 }) } } }
+        .Next => { a.toast = ""; a.forward(mut c) }
+        .Back => { a.toast = ""; a.step = match a.step ?? .Hello { .Hello | .Company => .Some(.Hello), .Key => .Some(.Company), .Folder => .Some(.Company), .Done => .Some(.Folder) } }
+        // The first time there's nothing to go back to.
+        .Quit => { if a.welcomed { a.step = .None; a.opening = .None; a.stale = true } else { c.quit() } }
+    }
+}
+
+/// The next step of the opening. A company that can be used already needs no key.
+fn App.forward(mut a: App, mut c: ui.Cmds<Msg>) {
+    match a.step ?? .Done {
+        .Hello => { a.step = .Some(.Company); if a.keyed.is_empty() { a.keyed = a.company.clone() } }
+        .Company => { a.step = .Some(if a.ready(a.keyed) { .Folder } else { .Key }); if a.step == .Some(.Key) { c.focus(key_box(true)) } }
+        .Key => { if a.ready(a.keyed) { a.step = .Some(.Folder) } else if a.key.trim().is_empty() { a.say_so("Paste a key first") } else { a.wish(.SaveKey { company: a.keyed.clone(), key: a.key.trim() }); a.key = "" } }
+        .Folder => { if a.folder.is_empty() { a.wish(.PickFolder) } else { a.step = .Some(.Done) } }
+        .Done => { a.step = .None; a.welcomed = true; a.wish(.Welcomed); a.stale = true }
+    }
+}

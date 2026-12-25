@@ -1,0 +1,131 @@
+/// leech in a window: the same agent as the page and the terminal, with the same chats, drawn by Blood's
+/// own UI library.
+namespace leech.desktop
+
+const SECOND: u64 = 1_000_000_000
+
+fn seconds(s: f32) -> u64 { (s * 1.0e9).to_u64() }
+
+/// Which windows there are now, and what wakes the app up.
+fn shell(a: App, mut sh: ui.app.Shell<Win, Msg>) {
+    let motion: ui.MotionPref = if a.calm { .Reduced } else { .Full }
+    let t = a.opening_time()
+    let playing = a.opening is .Some(_) && t < leech.desktop.scene.OVER
+    let steps = a.step is .Some(_) && (a.opening is .None || t >= leech.desktop.scene.SWALLOWED)
+    if steps {
+        sh.window_with(.Dim, "leech", ui.app.WindowSpec { kind: .OverlayHud { size: ui.app.Size.new(a.screen_w, a.screen_h), origin: .Some(ui.app.Point.new(a.screen_x, a.screen_y)), ignores_mouse: true, level: .Normal }, motion })
+        sh.window_with(.Card, "leech", ui.app.WindowSpec { kind: .FloatingPanel { size: ui.app.Size.new(CARD_W, CARD_H), focus: .Activating, close: .Ask }, motion, capacity: 512 })
+        sh.on_close(.Quit)
+    }
+    if playing {
+        // Only a window can tell how big its screen is, so it's a speck until then.
+        let size = if a.measured { ui.app.Size.new(a.screen_w, a.screen_h) } else { ui.app.Size.new(2.0, 2.0) }
+        let origin: Option<ui.app.Point> = if a.measured { .Some(ui.app.Point.new(a.screen_x, a.screen_y)) } else { .None }
+        sh.window_with(.Over, "leech", ui.app.WindowSpec { kind: .OverlayHud { size, origin, level: .Status }, motion })
+        sh.frame()
+    }
+    if !steps && !playing {
+        sh.window_with(.Main, "leech", ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size.new(a.w, a.h), min: .Some(ui.app.Size.new(720.0, 480.0)) }, motion, capacity: 2048 })
+        sh.on_change(|i| Msg.Sized { w: i.w, h: i.h, focused: i.focused })
+    }
+    if a.works || steps && !a.calm { sh.every("beat", std.time.millis(if a.works { 60 } else { 40 }), .Beat) }
+    else if a.typing && a.focused { sh.every("blink", std.time.millis(90), .Beat) }
+    if !a.toast.is_empty() { sh.at("toast", a.toast_until, .Beat) }
+}
+
+fn fonts(mut r: ui.app.Runner<Win, Msg>, dir: str) needs { ui.WindowHost } {
+    r.font(REGULAR, "$dir/plex-mono-400.ttf")
+    r.font(STRONG, "$dir/plex-mono-700.ttf")
+    r.font(TITLE, "$dir/anton.ttf")
+}
+
+/// The fonts are beside the program in the app, and in the repository while it's being worked on.
+fn assets() -> str needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let me = std.sys.Process.self_path() ?? ""
+    let at = me.rfind("/MacOS/") ?? 0
+    let inside = "${me[0..at]}/Resources/fonts"
+    if at > 0 && (std.sys.Fs.exists("$inside/anton.ttf") ?? false) { return inside }
+    std.sys.Env.var("LEECH_FONTS") ?? "pkg/desktop/assets/fonts"
+}
+
+/// Whether this Mac is set to reduce motion.
+fn still() -> bool needs { std.sys.Process } {
+    let ask = r#"osascript -l JavaScript -e "ObjC.import('AppKit'); \$.NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion""#
+    let said = try { leech.hand.sh(ask, [])? } catch { _ => "" }
+    said.trim() == "true"
+}
+
+/// What a turn of the loop does besides drawing: carries out wishes and looks in on the chats.
+fn turn(mut e: Engine, mut a: App, mut r: ui.app.Runner<Win, Msg>) needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Net, ui.desktop.CredentialHost, ui.desktop.Host } {
+    let paste = a.wishes.contains(.Paste)
+    // The system's folder panel would open behind the steps.
+    let picks = a.step is .Some(_) && a.wishes.contains(.PickFolder)
+    if picks { for id in [Win.Over, Win.Card, Win.Dim] { let _ = r.with_window(id, |mut w| w.set_visible(false)) } }
+    let copies = e.serve(mut a)
+    if picks { for id in [Win.Dim, Win.Card] { let _ = r.with_window(id, |mut w| w.set_visible(true)) }; if a.opening is .Some(_) { a.opening = .None } }
+    let got = ""
+    let _ = r.with_window(.Main, |mut w| {
+        for c in copies { let _ = w.clipboard_write(c) }
+        if paste && w.clipboard_read() is .Some(t) { got = t.replace("\r\n", "\n").replace("\r", "\n") }
+    })
+    if !got.is_empty() { a.edit(.Text { text: got }, false); r.invalidate_all() }
+    if e.step(mut a) || !copies.is_empty() { r.invalidate_all() }
+    a.works = e.works()
+    if a.side != e.settings.side { e.settings.side = a.side; let _: Option<()> = try e.save() }
+    a.now = std.sys.Clock.now()
+    if !a.toast.is_empty() && a.now >= a.toast_until { a.toast = ""; r.invalidate_all() }
+    if !r.is_open(.Main) { a.placed = false } else if !a.placed { a.placed = r.send(mut a, .Main, .Ready, on); r.invalidate(.Main) }
+    if a.opening is .Some(_) {
+        if !a.measured {
+            let calm = still()
+            let _ = r.with_window(.Over, |mut w| {
+                if w.display_at_pointer() is .Some(d) { let f = d.frame_rect(); a.screen_x = f.x; a.screen_y = f.y; a.screen_w = f.w; a.screen_h = f.h }
+                a.measured = true
+            })
+            // Someone who asked their Mac for less motion gets the steps without the leap.
+            if calm { a.calm = true; a.opening = .None; return }
+            if a.measured { a.opening = .Some(a.now) }
+        }
+        r.invalidate(.Over)
+        if a.opening_time() > leech.desktop.scene.OVER + 1.0 && a.step is .None { a.opening = .None }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env } {
+    let args = std.os.args()
+    provide { std.sys.Host } {
+        let home = "${std.sys.Env.var("HOME") ?? "."}/.leech"
+        if args.len() > 0 && args[0] == "--drive" {
+            provide { ui.WindowHost, ui.desktop.CredentialHost.Memory, ui.desktop.Host.Memory } { return drive(home, args[1..].to_vec()) }
+        }
+        provide { ui.WindowHost, ui.desktop.CredentialHost.Live, ui.desktop.Host.Live } { return live(home) }
+    }
+}
+
+fn begin(mut e: Engine, mut a: App) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env, ui.desktop.CredentialHost } {
+    a.now = std.sys.Clock.now()
+    e.show_companies(mut a)
+    a.company = e.host.choice.provider.clone()
+    a.model = e.host.choice.model.clone()
+    a.keyed = a.company.clone()
+    for f in e.settings.folders.clone() { if (std.sys.Fs.exists(f) ?? false) { e.read_folder(mut a, f) } }
+    if !a.folders.is_empty() {
+        let first = a.folders[0].path.clone()
+        let _: Option<()> = try e.look(mut a, first)
+    }
+    a.welcomed = e.settings.welcomed
+    a.side = e.settings.side
+    if !a.welcomed { a.opening = .Some(a.now); a.step = .Some(.Hello) }
+}
+
+fn live(home: str) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Net, ui.desktop.CredentialHost, ui.desktop.Host } {
+    let r = ui.app.Runner.open<Win, Msg>()
+    defer r.close()
+    fonts(mut r, assets())
+    let e = Engine.new(home)
+    let a = App {}
+    begin(mut e, mut a)
+    while r.next(mut a, shell, draw, on) { turn(mut e, mut a, mut r) }
+    e.close()
+    0
+}

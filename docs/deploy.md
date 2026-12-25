@@ -113,7 +113,7 @@ one person instead of you. To remove the model, run `npx wrangler@4 secret delet
 
 ### Use it in the terminal and on other sites
 
-Put your site's address in `FREE` in [`core/providers.blood`](../core/providers.blood), such as
+Put your site's address in `FREE` in [`pkg/core/providers.blood`](../pkg/core/providers.blood), such as
 `https://leech.example.workers.dev`, and run `./build.sh`. The terminal version then starts on a free model if you have
 no key, and so does a page served by a hand.
 

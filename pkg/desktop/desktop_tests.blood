@@ -1,0 +1,95 @@
+namespace leech.desktop
+
+fn answered(text: str, wrong: bool) -> Option<leech.Answer> { .Some(leech.Answer { text: text.clone(), is_error: wrong }) }
+
+fn laid(shown: Vec<leech.Shown>, open: Vec<u64>, cols: u64) -> Page {
+    let p = Page {}
+    p.update(shown.view_of(), "", open, .None, .None, cols)
+    p
+}
+
+fn all(p: Page) -> str { p.text(Spot { line: 0, col: 0 }, Spot { line: 100000, col: 0 }) }
+
+test "copied text is as it was before it was wrapped" {
+    let p = laid([.Text { text: "one two three four five six" }], [], 12)
+    assert p.count() > 2
+    assert all(p).trim() == "one two three four five six"
+    assert p.text(Spot { line: 0, col: 4 }, Spot { line: 0, col: 7 }) == "two"
+    // Pulled backwards, it's the same text.
+    assert p.text(Spot { line: 0, col: 7 }, Spot { line: 0, col: 4 }) == "two"
+}
+
+test "a double click picks a word" {
+    let p = laid([.Text { text: "see src/pool.rs now" }], [], 40)
+    let (a, b) = p.word(Spot { line: 0, col: 8 })
+    assert p.text(a, b) == "src/pool.rs"
+}
+
+test "a long result is folded until someone opens it" {
+    let lines = ""
+    for n in 0..40u64 { lines.push("line $n\n") }
+    let shown: Vec<leech.Shown> = [.Tool { call: 1, name: "shell", input: "{\"command\":\"seq 40\"}", place: "", answer: answered(lines, false) }]
+    let p = laid(shown.clone(), [], 60)
+    assert all(p).contains("30 more lines") && !all(p).contains("line 20")
+    p.update(shown.view_of(), "", [0], .None, .None, 60)
+    assert all(p).contains("line 39") && all(p).contains("Show less")
+}
+
+test "a no isn't shown as something that went wrong" {
+    let p = laid([.Tool { call: 1, name: "shell", input: "{\"command\":\"ls\"}", place: "", answer: answered(REFUSED, true) }], [], 60)
+    assert all(p).contains("not run") && !all(p).contains("didn't work")
+}
+
+test "control characters from a model or a command are never drawn" {
+    let p = laid([.Text { text: "a\u{1b}[31mb\u{202e}c" }], [], 40)
+    assert !all(p).contains("\u{1b}") && !all(p).contains("\u{202e}")
+}
+
+test "a key is typed, corrected and pasted behind dots" {
+    assert unmask("s", "") == "s"
+    assert unmask("•k", "s") == "sk"
+    assert unmask("•", "sk") == "s"
+    assert unmask("••", "abc") == "ab"
+    assert unmask("•X•", "ab") == "aXb"
+    assert unmask("sk-new", "old") == "sk-new"
+    assert unmask("", "old") == ""
+}
+
+test "the opening asks for a key only when there's none, and for a folder" {
+    let c = ui.Cmds.new<Msg>()
+    let a = App { step: .Some(.Hello), company: "glm" }
+    a.companies = [Company { id: "glm", name: "GLM", keys: "", env: "", chatgpt: false, ready: .No, models: [] }]
+    on(mut a, .Next, mut c)
+    on(mut a, .Next, mut c)
+    assert a.step == .Some(.Key)
+    on(mut a, .Next, mut c)
+    assert a.step == .Some(.Key) && a.toast == "Paste a key first"
+    a.companies[0].ready = .Kept
+    on(mut a, .Next, mut c)
+    assert a.step == .Some(.Folder)
+    on(mut a, .Next, mut c)
+    assert a.step == .Some(.Folder) && a.wishes.contains(.PickFolder)
+    a.folder = "/work"
+    on(mut a, .Next, mut c)
+    on(mut a, .Next, mut c)
+    assert a.step is .None && a.wishes.contains(.Welcomed)
+}
+
+test "leaving a replayed opening goes back to the chats" {
+    let c = ui.Cmds.new<Msg>()
+    let a = App { welcomed: true }
+    on(mut a, .Replay, mut c)
+    assert a.step == .Some(.Hello) && a.opening is .Some(_)
+    on(mut a, .Quit, mut c)
+    assert a.step is .None && a.opening is .None
+}
+
+test "undo and redo" {
+    let c = ui.Cmds.new<Msg>()
+    let a = App {}
+    on(mut a, .Text { text: "bite" }, mut c)
+    a.key(.Char { ch: 122 }, true, false, false, false, mut c)
+    assert a.draft.text.is_empty()
+    a.key(.Char { ch: 122 }, true, true, false, false, mut c)
+    assert a.draft.text == "bite"
+}

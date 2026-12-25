@@ -1,8 +1,8 @@
-/// `leech.cli`: a chat in the terminal, with a shell and file tools for the folder it's started in.
+/// `leech.host`: what the terminal and the desktop app share. It keeps chats in files, sends their requests,
+/// runs their approved commands, and knows the companies' keys.
 Package {
-    name: "leech.cli"
+    name: "leech.host"
     version: "0.1.0"
-    entry: "leech.cli.main"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     deps: [Dep { name: "leech" }, Dep { name: "leech.hand", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }, Dep { name: "clot", source: .Git { url: "https://github.com/consolelabs/clot", tag: "v0.1.0", path: "core" } }, Dep { name: "clot.file", source: .Git { url: "https://github.com/consolelabs/clot", tag: "v0.1.0", path: "file" }, caps: [.Fs] }]
 }

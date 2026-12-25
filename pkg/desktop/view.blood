@@ -1,0 +1,581 @@
+/// The windows, drawn from what's in [[App]].
+namespace leech.desktop
+
+/// `text` in at most `cols` columns.
+fn clip(text: str, cols: u64) -> str {
+    let line = text.split("\n")[0].clone()
+    if columns(line) <= cols { return line }
+    let out = ""
+    let n: u64 = 0
+    let at: u64 = 0
+    while at < line.len() {
+        let c = std.text.cluster_at(line, at)
+        if n + c.width + 1 > cols { break }
+        out.push(line[at..c.end])
+        n = n + c.width
+        at = c.end
+    }
+    out.push("…")
+    out
+}
+
+fn write_text(mut v: ui.View<Msg>, x: f32, y: f32, wide: f32, high: f32, text: str, color: u32, font: ui.Font) {
+    let _ = v.paint_text(text, ui.PaintText { at: ui.Rect { x, y: y + (high - font.size_pt * 1.3) / 2.0, w: wide, h: font.size_pt * 1.4 }, color: rgb(color), font })
+}
+fn fill_box(mut v: ui.View<Msg>, x: f32, y: f32, wide: f32, high: f32, color: ui.Color, radius: f32) {
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y, w: wide, h: high }, fill: color, radius })
+}
+fn edge_box(mut v: ui.View<Msg>, x: f32, y: f32, wide: f32, high: f32, color: u32, radius: f32, border: u32) {
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y, w: wide, h: high }, fill: rgb(color), radius, border_w: 1.0, border_color: rgb(border) })
+}
+
+fn press(mut v: ui.View<Msg>, key: str, label: str, style: ui.Style, move msg: Msg) {
+    let s = v.style(style)
+    v.button_box(key, label, .Hug, .Fixed(32.0), s, move msg)
+}
+
+/// leech, small, looking at `x`, `y` (from -1 to 1).
+fn mascot(mut v: ui.View<Msg>, cx: f32, cy: f32, size: f32, x: f32, y: f32, open: f32, time: f32) {
+    let heap = leech.desktop.art.Heap {}
+    leech.desktop.art.leech(mut heap, leech.desktop.art.Lens { cx, cy, scale: size }, small_pose(x, y, open, time))
+    let all = heap.sorted()
+    v.tris(all.view_of())
+}
+
+fn small_pose(x: f32, y: f32, open: f32, time: f32) -> leech.desktop.art.Pose {
+    let p = leech.desktop.scene.pose(1.6)
+    let (sway, _) = std.f32.sin_cos(time * 1.7)
+    p.face = leech.desktop.art.v3(x * 0.7 + sway * 0.05, -y * 0.5, p.face.z)
+    p.open = open
+    p.time = time
+    p.detail = 0.6
+    p
+}
+
+pub fn draw(w: Win, a: App, mut v: ui.View<Msg>) {
+    match w {
+        .Main => draw_main(a, mut v),
+        .Over => draw_over(a, mut v),
+        .Dim => { let s = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.72)) }); v.stack("dim", ui.Box { style: s, h: .Fill }) { mut _v => } }
+        .Card => draw_card(a, mut v),
+    }
+}
+
+// ---- the opening
+
+fn App.opening_time(a: App) -> f32 { if a.opening is .Some(at) && a.now > at { (a.now - at).to_f32() / 1.0e9 } else { 0.0 } }
+
+fn draw_over(a: App, mut v: ui.View<Msg>) {
+    v.stack("over", ui.Box { h: .Fill }) { mut v =>
+        if !a.measured { return }
+        let tris = leech.desktop.scene.draw(a.opening_time(), a.screen_w, a.screen_h)
+        v.tris(tris.view_of())
+    }
+    v.on_input(|move e| if e.kind is .Down { .. } { .Send(.Skip) } else { .Pass })
+}
+
+fn draw_main(a: App, mut v: ui.View<Msg>) {
+    let p = a.place()
+    let back = v.style(ui.Style { bg: .Some(rgb(BG)) })
+    v.stack("all", ui.Box { style: back, h: .Fill }) { mut v =>
+        v.row("frame", ui.Box { h: .Fill }) { mut v =>
+            if a.side { draw_side(a, mut v) }
+            v.col("main", ui.Box { h: .Fill }) { mut v =>
+                draw_top(a, p, mut v)
+                draw_page(a, p, mut v)
+                if a.question is .Some(q) { draw_question(a, p, q, mut v) } else if !a.problem.is_empty() { draw_problem(a, p, mut v) }
+                draw_foot(a, p, mut v)
+            }
+        }
+        if a.list is .Some(l) && l != .Files { draw_list(a, l, mut v) }
+        if a.list == .Some(.Files) { draw_files(a, p, mut v) }
+        if a.settings { draw_settings(a, mut v) }
+        if !a.toast.is_empty() { draw_toast(a, mut v) }
+    }
+    let cmd = ui.Mods { cmd: true }
+    v.key(.Char { ch: 'n' }, cmd, .New)
+    v.key(.Char { ch: 'o' }, cmd, .PickFolder)
+    v.key(.Char { ch: 'k' }, cmd, .Show { list: .Actions })
+    v.key(.Char { ch: '/' }, cmd, .Show { list: .Models })
+    v.key(.Char { ch: ',' }, cmd, .Settings)
+    v.key(.Char { ch: 'b' }, cmd, .Side)
+    v.key(.Char { ch: 'c' }, ui.Mods { cmd: true, shift: true }, .CopyReply)
+    v.key(.Char { ch: 'C' }, ui.Mods { cmd: true, shift: true }, .CopyReply)
+    for n in 0..9u64 { v.key(.Char { ch: 49 + n.to_u32() }, cmd, .Nth { n }) }
+    v.key(.Escape, ui.Mods {}, .Escape)
+    if a.question is .Some(_) { v.key(.Enter, cmd, .Yes) }
+}
+
+fn mood_mark(m: Mood) -> (str, u32) { match m { .Idle => ("", SOFT), .Busy => ("●", RED), .Waits => ("△", WARN), .Trouble => ("!", HOT) } }
+
+fn draw_side(a: App, mut v: ui.View<Msg>) {
+    let bg = v.style(ui.Style { bg: .Some(rgb(SIDE)), pad: ui.Insets { left: 14.0, top: 0.0, right: 14.0, bottom: 12.0 } })
+    v.col("side", ui.Box { style: bg, w: .Fixed(SIDE_W), h: .Fill, gap: 8.0 }) { mut v =>
+        fill_box(mut v, SIDE_W - 1.0, 0.0, 1.0, a.h, rgb(RULE), 0.0)
+        v.stack("logo", ui.Box { h: .Fixed(86.0) }) { mut v =>
+            write_text(mut v, 4.0, 40.0, 200.0, 40.0, "LEECH", RED, title(30.0))
+        }
+        let dash = v.style(ui.Style { pad: ui.Insets.xy(12.0, 8.0), border_w: 1.0, border: .Some(rgb(EDGE)), hover_border: .Some(rgb(HOT)), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(rgb(LIT)), color: .Some(rgb(INK)), hover_color: .Some(rgb(HOT)), radius: 3.0, font: mono(13.0) })
+        v.button_box("new", "New chat", .Fill, .Fixed(38.0), dash, .New)
+        v.scroll("chats", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
+            for i in 0..a.folders.len() {
+                let f = a.folders[i]
+                v.row_at("head", i, ui.Box { h: .Fixed(32.0), align: .Center }) { mut v =>
+                    let s = v.style(ui.Style { pad: ui.Insets.xy(4.0, 6.0), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()), color: .Some(rgb(SOFT)), hover_color: .Some(rgb(INK)), font: mono(12.5) })
+                    v.button_box("name", "${if f.shut { "▸" } else { "▾" }} ${clip(short(f.path), 22)}", .Fill, .Fill, s, .Fold { folder: f.path.clone() })
+                    let q = v.style(quiet_button())
+                    if v.hover_within(v.scope_id()) && a.folders.len() > 1 { v.button_box("leave", "×", .Fixed(26.0), .Fixed(26.0), q, .Leave { folder: f.path.clone() }) }
+                    v.button_box("add", "+", .Fixed(26.0), .Fixed(26.0), q, .NewIn { folder: f.path.clone() })
+                }
+                if f.shut { continue }
+                if f.chats.is_empty() { let s = v.style(ui.Style { pad: ui.Insets.xy(12.0, 4.0), ..words(SOFT, mono(12.5)) }); v.text_box("none$i", "No chats yet", .Fill, .Fixed(26.0), s) }
+                for n in 0..f.chats.len() { draw_chat(a, f, f.chats[n], i * 100000 + n, mut v) }
+            }
+        }
+        let q = v.style(ui.Style { font: mono(13.0), ..row_button(false) })
+        v.button_box("folder", "Open a folder", .Fill, .Fixed(32.0), q, .PickFolder)
+        v.button_box("settings", "Settings", .Fill, .Fixed(32.0), q, .Settings)
+    }
+}
+
+fn draw_chat(a: App, f: Folder, c: Chat, ix: u64, mut v: ui.View<Msg>) {
+    let on = c.id == a.chat && f.path == a.folder
+    if a.deleting == c.id {
+        v.row_at("chat", ix, ui.Box { h: .Fixed(34.0), align: .Center, gap: 4.0 }) { mut v =>
+            let s = v.style(ui.Style { pad: ui.Insets.xy(12.0, 7.0), ..words(HOT, mono(13.0)) })
+            v.text_box("ask", "Delete it?", .Fill, .Fixed(32.0), s)
+            let yes = v.style(ui.Style { pad: ui.Insets.xy(8.0, 5.0), ..main_button() })
+            v.button_box("yes", "Delete", .Fixed(64.0), .Fixed(28.0), yes, .Delete { folder: f.path.clone(), id: c.id.clone() })
+            let no = v.style(ui.Style { pad: ui.Insets.xy(6.0, 5.0), ..other_button() })
+            v.button_box("no", "Keep", .Fixed(52.0), .Fixed(28.0), no, .KeepIt)
+        }
+        return
+    }
+    let lit = v.style(ui.Style { bg: .Some(if on { rgb(PICKED) } else { ui.Color.clear() }), radius: 3.0 })
+    v.row_at("chat", ix, ui.Box { style: lit, h: .Fixed(34.0), align: .Center }) { mut v =>
+        let s = v.style(row_button(on))
+        v.button_box("open", clip(c.title, 22), .Fill, .Fill, s, .Open { folder: f.path.clone(), id: c.id.clone() })
+        if v.hover_within(v.scope_id()) {
+            let q = v.style(ui.Style { pad: ui.Insets.xy(4.0, 4.0), ..quiet_button() })
+            v.button_box("delete", "×", .Fixed(26.0), .Fixed(26.0), q, .AskDelete { folder: f.path.clone(), id: c.id.clone() })
+        } else {
+            let (mark, color) = mood_mark(c.mood)
+            let m = v.style(words(color, ui.Font.aligned(11.0, REGULAR, .Center)))
+            v.text_box("mood", if mark.is_empty() { " " } else { mark }, .Fixed(26.0), .Fixed(16.0), m)
+        }
+    }
+}
+
+fn draw_top(a: App, p: Place, mut v: ui.View<Msg>) {
+    let pad = v.style(ui.Style { pad: ui.Insets { left: if a.side { 18.0 } else { 84.0 }, top: 0.0, right: 14.0, bottom: 0.0 } })
+    v.row("top", ui.Box { style: pad, h: .Fixed(TOP), align: .Center, gap: 10.0 }) { mut v =>
+        fill_box(mut v, 0.0, TOP - 1.0, p.wide, 1.0, rgb(RULE), 0.0)
+        let name = v.style(words(INK, strong(13.0)))
+        let title = ""
+        for f in a.folders { if f.path == a.folder { for c in f.chats { if c.id == a.chat { title = c.title.clone() } } } }
+        let room = ((p.wide - 340.0) / 7.8).to_u64()
+        v.text_box("title", clip(if title.is_empty() { "New chat" } else { title }, std.num.max(room, 12)), .Fill, .Fixed(20.0), name)
+        if a.always { press(mut v, "always", "Runs without asking", ui.Style { color: .Some(rgb(WARN)), hover_color: .Some(rgb(WARN)), ..quiet_button() }, .CalmDown) }
+        press(mut v, "folder", clip(short(a.folder), 24), quiet_button(), .Reveal)
+    }
+}
+
+// ---- the chat
+
+fn fill_of(f: Fill) -> (u32, u32, f32) {
+    match f {
+        .Mine => (MINE, MINE, 10.0), .Card => (CARD, RULE, 4.0), .Asks => (CARD, RED, 4.0), .Code => (0x171313, 0x171313, 4.0), .Old => (0x2a0d13, 0x2a0d13, 2.0), .New => (0x171d10, 0x171d10, 2.0),
+    }
+}
+
+fn draw_page(a: App, p: Place, mut v: ui.View<Msg>) {
+    let s = v.style(ui.Style { clip_children: true })
+    v.stack("page", ui.Box { style: s, h: .Fixed(p.page) }) { mut v =>
+        let count = a.page.count()
+        if count == 0 { draw_empty(a, p, mut v) } else {
+            let top = a.top() - ABOVE
+            let first = std.f32.max(top / LINE, 0.0).to_u64()
+            let last = std.num.min((std.f32.max(top + p.page, 0.0) / LINE).to_u64() + 1, count)
+            let from = a.page.part_at(std.num.min(first, count - 1))
+            let n = from
+            while n < a.page.parts.len() && a.page.starts[n] < last {
+                for b in a.page.parts[n].blocks {
+                    let start = a.page.starts[n] + b.from
+                    let end = a.page.starts[n] + b.to
+                    if end <= first || start >= last { continue }
+                    let (color, border, round) = fill_of(b.fill)
+                    let inset: f32 = if b.fill == .Old || b.fill == .New { 0.0 } else { 7.0 }
+                    edge_box(mut v, p.inner + b.left.to_f32() * COL, start.to_f32() * LINE - top - inset, b.wide.to_f32() * COL, (end - start).to_f32() * LINE + inset * 2.0, color, round, border)
+                }
+                n = n + 1
+            }
+            if a.from is .Some(x) && a.to is .Some(y) && x != y { draw_picked(a, p, x, y, first, last, top, mut v) }
+            n = from
+            let bold = strong(PT)
+            let plain = mono(PT)
+            while n < a.page.parts.len() && a.page.starts[n] < last {
+                let part = a.page.parts[n]
+                let at = a.page.starts[n]
+                for i in 0..part.lines.len() {
+                    if at + i < first || at + i >= last { continue }
+                    let l = part.lines[i]
+                    let y = (at + i).to_f32() * LINE - top
+                    for r in l.runs {
+                        if r.text == " " { continue }
+                        let (color, heavy) = shade(r.look)
+                        let lit = !a.over.is_empty() && (r.look == a.over || r.look.starts_with("copy:") && a.over.ends_with(":${n}:${r.look[5..r.look.len()]}"))
+                        write_text(mut v, p.inner + (l.left + r.col).to_f32() * COL, y, r.wide.to_f32() * COL + 6.0, LINE, r.text, if lit { INK } else { color }, if heavy { bold } else { plain })
+                    }
+                }
+                n = n + 1
+            }
+            let all = count.to_f32() * LINE + ABOVE + 12.0
+            if all > p.page {
+                let high = std.f32.max(p.page * p.page / all, 28.0)
+                fill_box(mut v, p.wide - 8.0, a.top() / a.end() * (p.page - high - 4.0) + 2.0, 4.0, high, rgb(0x3a3232), 2.0)
+            }
+        }
+        if !a.follows && a.end() > 0.0 {
+            v.col("jump", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets.all(10.0) }) { mut v => press(mut v, "latest", "↓ Latest", other_button(), .Bottom) }
+        }
+    }
+    v.on_input(|move e| {
+        match e.kind {
+            .Wheel { dy, precise, .. } => .Send(.Wheel { dy: if precise { dy } else { dy * LINE * 2.0 } }),
+            .Down { button, clicks } => if button is .Left { .Send(.Press { x: e.x, y: e.y, clicks, far: e.mods.shift }) } else { .Pass },
+            .Move => if a.pulling { .Send(.Pull { x: e.x, y: e.y }) } else { .Send(.Hover { x: e.x, y: e.y }) },
+            .Up { .. } => .Send(.Lift { x: e.x, y: e.y }),
+            .Leave => .Send(.Away),
+            _ => .Pass,
+        }
+    })
+    let words = if count_shown(a) { a.page.text(a.spot(0.0, 0.0), a.spot(0.0, p.page)) } else { "" }
+    v.describe(0u8, words)
+}
+
+fn count_shown(a: App) -> bool { a.page.count() > 0 }
+
+fn draw_picked(a: App, p: Place, x: Spot, y: Spot, first: u64, last: u64, top: f32, mut v: ui.View<Msg>) {
+    let (from, to) = if x.line < y.line || x.line == y.line && x.col <= y.col { (x, y) } else { (y, x) }
+    for n in std.num.max(from.line, first)..std.num.min(to.line + 1, last) {
+        let start = if n == from.line { std.num.min(from.col, p.cols) } else { 0 }
+        let end = if n == to.line { std.num.min(to.col, p.cols) } else { p.cols }
+        if end > start { fill_box(mut v, p.inner + start.to_f32() * COL, n.to_f32() * LINE - top, (end - start).to_f32() * COL, LINE, ui.Color.from_rgb(RED, 0.2), 0.0) }
+    }
+}
+
+fn draw_empty(a: App, p: Place, mut v: ui.View<Msg>) {
+    let mid = p.wide / 2.0
+    let high = p.page * 0.44
+    let x = if a.mouse_x == 0.0 { 0.0 } else { leech.desktop.art.clamp01(a.mouse_x / p.wide) * 2.0 - 1.0 }
+    let y = if a.mouse_y == 0.0 { 0.0 } else { leech.desktop.art.clamp01(a.mouse_y / p.page) * 2.0 - 1.0 }
+    let line = if a.folder.is_empty() { "Open a folder and leech will work in it." } else { "Hungry. What's for dinner?" }
+    let first = columns(line).to_f32() * COL / 2.0
+    write_text(mut v, mid - first, high + 118.0, 600.0, LINE, line, INK, mono(PT))
+    let under = if a.folder.is_empty() { "⌘O" } else { "It works in ${clip(short(a.folder), 30)} and asks before it runs anything." }
+    if a.always { under = "It works in ${clip(short(a.folder), 30)}" }
+    write_text(mut v, mid - columns(under).to_f32() * 3.75, high + 142.0, 700.0, LINE, under, SOFT, mono(12.5))
+    mascot(mut v, mid, high - 10.0, 150.0, x, y, 0.55, 0.0)
+}
+
+fn draw_question(a: App, p: Place, q: Question, mut v: ui.View<Msg>) {
+    let s = v.style(ui.Style { pad: ui.Insets { left: p.inner, top: 0.0, right: p.inner, bottom: 0.0 } })
+    v.row("ask", ui.Box { style: s, h: .Fixed(ASK), align: .Center, gap: 10.0 }) { mut v =>
+        edge_box(mut v, p.inner, 4.0, p.cols.to_f32() * COL, ASK - 10.0, 0x1a0c0f, 4.0, RED)
+        let t = v.style(ui.Style { pad: ui.Insets { left: 16.0, top: 0.0, right: 0.0, bottom: 0.0 }, ..words(INK, strong(13.5)) })
+        v.text_box("asks", q.asks, .Fill, .Fixed(20.0), t)
+        press(mut v, "no", "Don't", other_button(), .No)
+        press(mut v, "always", "Always", ui.Style { ..other_button() }, .Always)
+        press(mut v, "yes", "${q.does}  ⌘↩", main_button(), .Yes)
+        v.spacer("end", .Fixed(2.0), .Fixed(1.0))
+    }
+}
+
+fn draw_problem(a: App, p: Place, mut v: ui.View<Msg>) {
+    let s = v.style(ui.Style { pad: ui.Insets { left: p.inner, top: 0.0, right: p.inner, bottom: 0.0 } })
+    v.row("trouble", ui.Box { style: s, h: .Fixed(ASK), align: .Center, gap: 10.0 }) { mut v =>
+        edge_box(mut v, p.inner, 4.0, p.cols.to_f32() * COL, ASK - 10.0, 0x1a0c0f, 4.0, HOT)
+        let room = if p.cols > 44 { p.cols - 40 } else { 12 }
+        let all = cells(a.problem.replace("\n", " "), "")
+        let (end, next) = leech.host.fit(all, 0, room)
+        let rows: Vec<str> = ["", ""]
+        for c in all[0..end] { rows[0].push(c.text) }
+        if next < all.len() { let (stop, more) = leech.host.fit(all, next, room - 1); for c in all[next..stop] { rows[1].push(c.text) }; if more < all.len() { rows[1].push("…") } }
+        let two = !rows[1].is_empty()
+        write_text(mut v, p.inner + 16.0, if two { 9.0 } else { 18.0 }, 900.0, 20.0, rows[0], HOT, mono(13.0))
+        if two { write_text(mut v, p.inner + 16.0, 28.0, 900.0, 20.0, rows[1], HOT, mono(13.0)) }
+        v.spacer("room", .Fill, .Fixed(1.0))
+        press(mut v, "drop", "Give up on it", other_button(), .GiveUp)
+        press(mut v, "again", "Try again", main_button(), .Again)
+        v.spacer("end", .Fixed(2.0), .Fixed(1.0))
+    }
+}
+
+// ---- writing
+
+fn draw_foot(a: App, p: Place, mut v: ui.View<Msg>) {
+    let s = v.style(ui.Style { pad: ui.Insets { left: p.inner, top: 4.0, right: p.inner, bottom: 0.0 } })
+    v.col("foot", ui.Box { style: s, h: .Fixed(p.write + FOOT + 8.0) }) { mut v =>
+        let edge = v.style(ui.Style { bg: .Some(rgb(UP)), border_w: 1.0, border: .Some(rgb(if a.always { WARN } else if a.typing { RED } else { EDGE })), radius: 4.0, pad: ui.Insets { left: 14.0, top: 12.0, right: 8.0, bottom: 0.0 } })
+        v.row("write", ui.Box { style: edge, h: .Fixed(p.write), gap: 10.0 }) { mut v =>
+            draw_text(a, p, mut v)
+            v.col("act", ui.Box { w: .Fixed(76.0), h: .Fill, justify: .End, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 7.0 } }) { mut v =>
+                if a.mood == .Busy { let b = v.style(other_button()); v.button_box("stop", "Stop", .Fill, .Fixed(32.0), b, .Stop) }
+                else { let b = v.style(if a.draft.text.trim().is_empty() || a.mood != .Idle { ui.Style { bg: .Some(rgb(0x2a2323)), color: .Some(rgb(SOFT)), ..main_button() } } else { main_button() }); v.button_box("send", "Send", .Fill, .Fixed(32.0), b, .Send) }
+            }
+        }
+        v.row("under", ui.Box { h: .Fixed(FOOT), align: .Center, gap: 2.0 }) { mut v =>
+            press(mut v, "model", if a.model.is_empty() { "Pick a model" } else { "${clip(a.model, 34)} · ${a.name_of(a.company)}" }, ui.Style { pad: ui.Insets.xy(6.0, 5.0), ..quiet_button() }, .Show { list: .Models })
+            let told = if !a.note.is_empty() { a.note.clone() } else if a.mood == .Busy { "Sucking on it" } else if a.mood == .Waits { "Waits for you" } else { "" }
+            let n = v.style(words(if a.mood == .Busy || a.mood == .Waits { HOT } else { SOFT }, mono(12.5)))
+            let spin: [str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+            v.text_box("told", if a.mood == .Busy { "${spin[a.ticks % 10]} ${clip(told, 40)}" } else { clip(told, 42) }, .Fill, .Fixed(18.0), n)
+            press(mut v, "more", "⌘K", ui.Style { pad: ui.Insets.xy(6.0, 5.0), ..quiet_button() }, .Show { list: .Actions })
+        }
+    }
+}
+
+fn draw_text(a: App, p: Place, mut v: ui.View<Msg>) {
+    let s = v.style(ui.Style { clip_children: true })
+    v.stack("text", ui.Box { style: s, h: .Fixed(p.rows.to_f32() * LINE) }) { mut v =>
+        let text = a.draft.text
+        let rows = write_rows(text, p.cols - 14)
+        let top = a.write_top()
+        if a.draft.picked() is .Some((from, to)) {
+            for i in top..std.num.min(top + p.rows, rows.len()) {
+                let (start, end) = rows[i]
+                let x = std.num.max(from, start)
+                let y = std.num.min(to, end)
+                if x > end || y < start || y < x { continue }
+                let l = columns(text[start..x].clone()).to_f32() * COL
+                let w = std.f32.max(columns(text[x..y].clone()).to_f32() * COL, if to > end { 5.0 } else { 0.0 })
+                fill_box(mut v, l, (i - top).to_f32() * LINE, w, LINE, ui.Color.from_rgb(RED, 0.26), 0.0)
+            }
+        }
+        let (row, col) = write_spot(text, rows, a.draft.at)
+        let y = (row - std.num.min(top, row)).to_f32() * LINE
+        if a.typing && a.focused && a.ticks % 14 < 8 || a.typing && a.focused && a.mood != .Idle { fill_box(mut v, (col + columns(a.composing)).to_f32() * COL, y + 2.0, 2.0, LINE - 4.0, rgb(HOT), 0.0) }
+        if text.is_empty() && a.composing.is_empty() { write_text(mut v, 5.0, 0.0, 600.0, LINE, if a.mood == .Waits { "Answer the question first" } else { "Say what you want done. @ for a file" }, 0x958d8a, mono(PT)) }
+        for i in top..std.num.min(top + p.rows, rows.len()) {
+            let (start, end) = rows[i]
+            for r in runs(cells(text[start..end].clone(), "")) { write_text(mut v, r.col.to_f32() * COL, (i - top).to_f32() * LINE, r.wide.to_f32() * COL + 6.0, LINE, r.text, INK, mono(PT)) }
+        }
+        // What an input method is still putting together sits at the cursor, on what's there.
+        if !a.composing.is_empty() {
+            let wide = columns(a.composing).to_f32() * COL
+            fill_box(mut v, col.to_f32() * COL, y, wide, LINE, rgb(UP), 0.0)
+            fill_box(mut v, col.to_f32() * COL, y + LINE - 3.0, wide, 1.0, rgb(HOT), 0.0)
+            for r in runs(cells(a.composing, "")) { write_text(mut v, (col + r.col).to_f32() * COL, y, r.wide.to_f32() * COL + 6.0, LINE, r.text, INK, mono(PT)) }
+        }
+    }
+    v.on_input(|move e| {
+        match e.kind {
+            .Text { text } => .Send(.Text { text: text.clone() }),
+            .Composing { text, .. } => .Send(.Composing { text: text.clone() }),
+            .Key { key, .. } => if writes(key, e.mods, a.list == .Some(.Files)) { .Send(.Key { key, cmd: e.mods.cmd, shift: e.mods.shift, opt: e.mods.opt, ctrl: e.mods.ctrl }) } else { .Pass },
+            .Down { button, clicks } => if button is .Left { .Send(.PressText { x: e.x, y: e.y, clicks, far: e.mods.shift }) } else { .Pass },
+            .Move => .Send(.PullText { x: e.x, y: e.y }),
+            .Up { .. } => .Send(.LiftText),
+            .Focus => .Send(.Focused { on: true }),
+            .Blur => .Send(.Focused { on: false }),
+            _ => .Pass,
+        }
+    })
+    v.describe(0u8, a.draft.text)
+}
+
+/// Whether a key is about the text. The others go on to the window.
+fn writes(key: ui.KeyIn, m: ui.Mods, picks: bool) -> bool {
+    match key {
+        .Left | .Right | .Up | .Down | .Home | .End | .Backspace | .Delete => true,
+        .Enter => !m.cmd,
+        .Tab => picks,
+        .Char { ch } => {
+            let c = if ch >= 'A' && ch <= 'Z' { ch + 32 } else { ch }
+            if m.cmd { c == 'a' || c == 'v' || c == 'x' || c == 'z' || c == 'c' && !m.shift } else { m.ctrl && (c == 'a' || c == 'e' || c == 'k' || c == 'u' || c == 'w' || c == 'j') }
+        }
+        _ => false,
+    }
+}
+
+// ---- lists
+
+fn first_row(at: u64, many: u64, room: u64) -> u64 { if many <= room || at < room / 2 { 0 } else { std.num.min(at - room / 2, many - room) } }
+
+fn draw_items(a: App, items: Vec<Item>, room: u64, wide: u64, mut v: ui.View<Msg>) {
+    let top = first_row(a.at, items.len(), room)
+    for i in top..std.num.min(top + room, items.len()) {
+        let s = v.style(row_button(i == a.at))
+        let side = clip(items[i].side, 20)
+        let left = clip(items[i].label, wide - columns(side) - 2)
+        let gap = wide - std.num.min(columns(left) + columns(side), wide)
+        v.row_at("item", i, ui.Box { h: .Fixed(32.0) }) { mut v => v.button_box("take", "$left${" ".repeat(gap)}$side", .Fill, .Fill, s, .Take { n: i }) }
+    }
+}
+
+fn shade_style() -> ui.Style { ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(0x000000, 0.66)) } }
+fn sheet_style() -> ui.Style { ui.Style { overlay: true, bg: .Some(rgb(SIDE)), border: .Some(rgb(EDGE)), border_w: 1.0, radius: 8.0, pad: ui.Insets.all(12.0) } }
+fn field_style() -> ui.Style { ui.Style { bg: .Some(rgb(UP)), border: .Some(rgb(EDGE)), border_w: 1.0, radius: 4.0, pad: ui.Insets.xy(12.0, 8.0), color: .Some(rgb(INK)), caret_ink: .Some(rgb(HOT)), font: mono(13.5) } }
+
+fn draw_list(a: App, l: List, mut v: ui.View<Msg>) {
+    let shade = v.style(shade_style())
+    v.col("shade", ui.Box { style: shade, h: .Fill, align: .Center, pad: ui.Insets { left: 0.0, top: std.f32.max(a.h * 0.14, 20.0), right: 0.0, bottom: 0.0 } }) { mut v =>
+        let sheet = v.style(sheet_style())
+        v.col("sheet", ui.Box { style: sheet, w: .Fixed(620.0), gap: 8.0 }) { mut v =>
+            let f = v.style(ui.Style { color: .Some(rgb(if a.query.is_empty() { SOFT } else { INK })), ..field_style() })
+            v.field("query", if l == .Models { "Search models, or type any name" } else { "Search chats and actions" }, a.query, ui.FieldSpec { h: .Fixed(40.0), style: f }, |move text| Msg.Query { text })
+            let items = a.items()
+            if items.is_empty() { let s = v.style(ui.Style { pad: ui.Insets.xy(12.0, 8.0), ..words(SOFT, mono(13.0)) }); v.text_box("nothing", "Nothing like that here", .Fill, .Fixed(32.0), s) }
+            v.col("items", ui.Box { gap: 1.0 }) { mut v => draw_items(a, items, 11, 73, mut v) }
+        }
+        v.key(.Up, ui.Mods {}, .Up)
+        v.key(.Down, ui.Mods {}, .Down)
+        v.key(.Enter, ui.Mods {}, .Go)
+        sheet_keys(mut v)
+    }
+    v.on_input(|move e| if e.kind is .Down { .. } { .Send(.Escape) } else { .Pass })
+}
+
+/// Files to mention, over the box they're mentioned in.
+fn draw_files(a: App, p: Place, mut v: ui.View<Msg>) {
+    let items = a.items()
+    if items.is_empty() { return }
+    let room = std.num.min(items.len(), 7)
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.col("mention", ui.Box { style: over, h: .Fill, justify: .End, pad: ui.Insets { left: p.left + p.inner, top: 0.0, right: p.inner, bottom: p.write + FOOT + 12.0 } }) { mut v =>
+        let s = v.style(sheet_style())
+        v.col("files", ui.Box { style: s, h: .Fixed(room.to_f32() * 33.0 + 24.0), gap: 1.0 }) { mut v => draw_items(a, items, room, (p.cols * 81 - 480) / 78, mut v) }
+    }
+}
+
+// ---- companies and keys
+
+fn ready_words(r: Ready) -> str { match r { .No => "", .Free => "no key needed", .Kept => "key saved", .Shell => "key found", .Plan => "signed in" } }
+
+fn draw_companies(a: App, wide: u64, mut v: ui.View<Msg>) {
+    for i in 0..a.companies.len() {
+        let c = a.companies[i]
+        let on = c.id == a.keyed
+        let side = ready_words(c.ready)
+        let gap = wide - std.num.min(columns(c.name) + columns(side), wide)
+        let s = v.style(row_button(on))
+        v.row_at("company", i, ui.Box { h: .Fixed(30.0) }) { mut v => v.button_box("pick", "${c.name}${" ".repeat(gap)}$side", .Fill, .Fill, s, .Company { id: c.id.clone() }) }
+    }
+}
+
+/// What it takes to use the company that's picked.
+fn draw_key(a: App, card: bool, mut v: ui.View<Msg>) {
+    let .Some(i) = a.company_of(a.keyed) else { return }
+    let c = a.companies[i]
+    let soft = v.style(words(SOFT, mono(12.5)))
+    let line = match c.ready {
+        .Free => "${c.name} needs no key. It has to be running on this Mac.",
+        .Kept => "There's a key for ${c.name} in your Keychain.",
+        .Shell => "${c.env} is set, so leech uses that.",
+        .Plan => "You're signed in with ChatGPT.",
+        .No => "leech keeps the key in your Mac's Keychain.",
+    }
+    v.text_box("how", line, .Fill, .Fixed(20.0), soft)
+    if c.keys.is_empty() { return }
+    let f = v.style(ui.Style { color: .Some(rgb(if a.key.is_empty() { SOFT } else { INK })), ..field_style() })
+    v.field("key", "Paste your ${c.name} key", "•".repeat(columns(a.key)), ui.FieldSpec { h: .Fixed(40.0), style: f }, |move text| Msg.KeyText { text })
+    v.row("keys", ui.Box { h: .Fixed(34.0), gap: 8.0, align: .Center }) { mut v =>
+        if !card { press(mut v, "save", "Save", main_button(), .SaveKey) }
+        press(mut v, "get", "Get a key", other_button(), .Url { url: c.keys.clone() })
+        if c.ready == .Kept { press(mut v, "forget", "Forget the key", other_button(), .ForgetKey { id: c.id.clone() }) }
+        if c.chatgpt {
+            if c.ready == .Plan { press(mut v, "out", "Sign out", other_button(), .SignOut) }
+            else { press(mut v, "in", if a.signing { "Cancel sign-in" } else { "Use ChatGPT plan" }, other_button(), .SignIn) }
+        }
+    }
+}
+
+/// What still works while something is open over the chat. It keeps the window's other keys from working.
+fn sheet_keys(mut v: ui.View<Msg>) {
+    let cmd = ui.Mods { cmd: true }
+    v.key(.Escape, ui.Mods {}, .Escape)
+    v.key(.Char { ch: 'k' }, cmd, .Show { list: .Actions })
+    v.key(.Char { ch: '/' }, cmd, .Show { list: .Models })
+    v.key(.Char { ch: ',' }, cmd, .Settings)
+}
+
+fn draw_settings(a: App, mut v: ui.View<Msg>) {
+    let shade = v.style(shade_style())
+    v.col("shade", ui.Box { style: shade, h: .Fill, align: .Center, pad: ui.Insets { left: 0.0, top: std.f32.max(a.h * 0.1, 16.0), right: 0.0, bottom: 0.0 } }) { mut v =>
+        let sheet = v.style(ui.Style { pad: ui.Insets.all(20.0), ..sheet_style() })
+        v.col("sheet", ui.Box { style: sheet, w: .Fixed(560.0), gap: 10.0 }) { mut v =>
+            let h = v.style(words(INK, title(24.0)))
+            v.text_box("title", "WHO DOES IT DRINK FROM?", .Fill, .Fixed(34.0), h)
+            v.col("list", ui.Box { gap: 1.0 }) { mut v => draw_companies(a, 63, mut v) }
+            draw_key(a, false, mut v)
+            v.row("end", ui.Box { h: .Fixed(40.0), align: .Center, justify: .SpaceBetween }) { mut v =>
+                press(mut v, "replay", "Play the opening again", quiet_button(), .Replay)
+                press(mut v, "close", "Done", other_button(), .Escape)
+            }
+        }
+        v.key(.Enter, ui.Mods {}, .SaveKey)
+        sheet_keys(mut v)
+    }
+    v.on_input(|move e| if e.kind is .Down { .. } { .Send(.Escape) } else { .Pass })
+}
+
+fn draw_toast(a: App, mut v: ui.View<Msg>) {
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.col("toast", ui.Box { style: over, h: .Fill, align: .Center, justify: .End, pad: ui.Insets { left: if a.side { SIDE_W } else { 0.0 }, top: 0.0, right: 0.0, bottom: 104.0 } }) { mut v =>
+        let s = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(rgb(BONE)), radius: 4.0, pad: ui.Insets.xy(14.0, 8.0), color: .Some(rgb(BG)), font: mono(13.0), fade_enter: true })
+        v.text_box("said", clip(a.toast, 80), .Hug, .Hug, s)
+    }
+}
+
+// ---- the steps before the first chat
+
+const CARD_W: f32 = 540.0
+const CARD_H: f32 = 610.0
+
+fn draw_card(a: App, mut v: ui.View<Msg>) {
+    let step = a.step ?? .Hello
+    let bg = v.style(ui.Style { bg: .Some(rgb(SIDE)), border: .Some(rgb(0x5a1420)), border_w: 1.0, radius: 16.0, clip_children: true })
+    v.col("card", ui.Box { style: bg, h: .Fill }) { mut v =>
+        let inside = v.style(ui.Style { clip_children: true })
+        v.stack("leech", ui.Box { style: inside, h: .Fixed(158.0) }) { mut v =>
+            let t = if a.calm { 0.0 } else { a.opening_time() + a.ticks.to_f32() * 0.03 }
+            mascot(mut v, CARD_W / 2.0, 82.0, 118.0, a.mouse_x, a.mouse_y, if step == .Done { 1.0 } else { 0.6 }, t)
+        }
+        let pad = v.style(ui.Style { pad: ui.Insets { left: 32.0, top: 0.0, right: 32.0, bottom: 0.0 } })
+        v.col("body", ui.Box { style: pad, h: .Fill, gap: 8.0 }) { mut v =>
+            let h = v.style(words(RED, title(32.0)))
+            let t = v.style(words(INK, mono(13.5)))
+            let soft = v.style(words(SOFT, mono(12.5)))
+            let (head, lines) = match step {
+                .Hello => ("IT FOUND YOU", ["leech is an agent that lives on your Mac.", "Give it a folder, and it reads, writes and runs", "things there until the job is done."]),
+                .Company => ("WHO DOES IT DRINK FROM?", ["Pick who does the thinking.", "", ""]),
+                .Key => ("OPEN A VEIN", ["${a.name_of(a.keyed)} needs a key.", "", ""]),
+                .Folder => ("WHERE DOES IT LIVE?", ["Pick a folder for it to work in.", "It keeps its chats there, in .leech.", ""]),
+                .Done => ("IT'S HUNGRY", ["Tell it what you want done.", "It asks before it runs, reads or changes anything,", "unless you tell it to stop asking."]),
+            }
+            v.text_box("head", head, .Fill, .Fixed(44.0), h)
+            v.col("lines", ui.Box {}) { mut v => for i in 0..3u64 { if !lines[i].is_empty() { v.row_at("line", i, ui.Box { h: .Fixed(23.0) }) { mut v => v.text_box("t", lines[i], .Fill, .Fixed(22.0), t) } } } }
+            if step != .Company { v.spacer("air", .Fill, .Fixed(4.0)) }
+            if step == .Company { v.col("list", ui.Box { gap: 1.0 }) { mut v => draw_companies(a, 57, mut v) } }
+            if step == .Key { draw_key(a, true, mut v) }
+            if step == .Folder {
+                let s = v.style(ui.Style { pad: ui.Insets.xy(14.0, 10.0), font: mono(13.0), border_w: 1.0, border: .Some(rgb(EDGE)), hover_border: .Some(rgb(HOT)), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(rgb(LIT)), color: .Some(rgb(INK)), radius: 4.0 })
+                v.button_box("pick", if a.folder.is_empty() { "Pick a folder" } else { clip(a.folder, 52) }, .Fill, .Fixed(42.0), s, .PickFolder)
+            }
+            if !a.toast.is_empty() { let s = v.style(words(HOT, mono(12.5))); v.text_box("said", clip(a.toast, 60), .Fill, .Fixed(20.0), s) }
+            let _ = soft
+        }
+        let foot = v.style(ui.Style { pad: ui.Insets { left: 32.0, top: 0.0, right: 32.0, bottom: 26.0 } })
+        v.row("foot", ui.Box { style: foot, h: .Fixed(66.0), align: .Center, justify: .SpaceBetween }) { mut v =>
+            v.row("left", ui.Box { w: .Fixed(150.0) }) { mut v => if step == .Hello { press(mut v, "back", "Not now", quiet_button(), .Quit) } else { press(mut v, "back", "Back", quiet_button(), .Back) } }
+            v.row("dots", ui.Box { w: .Fixed(70.0), h: .Fixed(8.0) }) { mut v =>
+                let here: u64 = match step { .Hello => 0, .Company | .Key => 1, .Folder => 2, .Done => 3 }
+                for i in 0..4u64 { fill_box(mut v, i.to_f32() * 18.0, 0.0, 10.0, 6.0, rgb(if i == here { RED } else { 0x3a3232 }), 3.0) }
+            }
+            v.row("right", ui.Box { w: .Fixed(150.0), justify: .End }) { mut v => press(mut v, "next", match step { .Hello => "Let it in", .Company => "Next", .Key => "Save the key", .Folder => if a.folder.is_empty() { "Pick a folder" } else { "Next" }, .Done => "Feed it" }, main_button(), .Next) }
+        }
+        v.key(.Enter, ui.Mods {}, .Next)
+        v.key(.Escape, ui.Mods {}, .Back)
+    }
+    v.on_input(|move e| if e.kind is .Move { .Send(.Hover { x: e.x / CARD_W * 2.0 - 1.0, y: e.y / 170.0 - 1.0 }) } else { .Pass })
+}

@@ -5,7 +5,7 @@
 // - past is every earlier answered call in this chat: { name, input, answer: { text, is_error } }.
 //
 // If the tab is refreshed before the answer is saved, run is called again, so it must be safe to repeat.
-// To use fetch, allow the address in POLICY in hand/hand.blood.
+// To use fetch, allow the address in POLICY in pkg/hand/hand.blood.
 
 // The chat's own files are whatever its earlier write_file calls say they are.
 function files(past) {
