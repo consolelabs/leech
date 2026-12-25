@@ -169,7 +169,10 @@ Start a hand with the site's address, then click **Add hand** and paste the link
 ```
 
 - Chrome asks whether the site may reach this computer. If the page says there's no answer from the hand, allow it in the
-  site's settings, to the left of the address. Only Chrome has been tried.
+  site's settings, to the left of the address.
+- Safari doesn't let an HTTPS site reach a hand on your computer. Use Chrome, or let the hand serve the page itself and open
+  the link it prints: `./dist/leech-hand ~/some/folder dist`. Chats and keys from the site aren't on that page.
+- Other browsers haven't been tried.
 - Whoever controls the site controls the page that asks before running commands. Only connect a hand to a site you
   trust, ideally your own.
 

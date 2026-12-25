@@ -43,8 +43,11 @@ async function connect() {
   unreachable = missing
 }
 
+// Safari counts a hand's http address as unsafe on an https page, even on this computer (WebKit bug 171934).
+const blocked = url => location.protocol === 'https:' && url.startsWith('http:') && navigator.vendor.startsWith('Apple')
+
 async function send({ url, token }, path, method = 'GET', body) {
-  const r = await fetch(url + path, { method, body, headers: { Authorization: 'Bearer ' + token } }).catch(() => { throw new Error('No answer from ' + url + '.') })
+  const r = await fetch(url + path, { method, body, headers: { Authorization: 'Bearer ' + token } }).catch(() => { throw new Error(blocked(url) ? "Safari doesn't let websites reach a hand on your computer. Open this page in Chrome and add the link there." : 'No answer from ' + url + '.') })
   if (!r.ok) throw Object.assign(new Error(r.status === 401 ? 'Open or add the link this hand printed last.' : 'The hand answered ' + r.status + '.'), { status: r.status })
   return r
 }
