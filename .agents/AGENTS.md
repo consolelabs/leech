@@ -6,10 +6,28 @@ and a Mac app. The default branch is `main`: branch from it, target pull request
 - `pkg/core` is the agent. It does no I/O: it says what to do next, and whatever runs it does it.
 - `pkg/web` is `core` as WebAssembly, and `page` is the website that uses it, in plain JavaScript with no dependencies.
 - `pkg/hand` runs approved commands on a computer and can serve the page.
-- `pkg/host` is what `pkg/cli` (the terminal version) and `pkg/desktop` (the Mac app) share.
+- `pkg/cli` is the terminal version, and `pkg/desktop` the Mac app, drawn with Blood's own `ui` library.
+- `pkg/host` is what those two share: chats in files, requests, keys and running approved commands.
 - `deploy` is the Cloudflare site, `bench` the benchmark, and `dist` is built, so never edit it.
 - Read [the architecture](../docs/architecture.md) before changing how the parts talk to each other, and nearby code before
   changing anything.
+
+### The Mac app
+
+In `pkg/desktop`:
+
+| File | What it does |
+| --- | --- |
+| `main.blood` | Starts the app and opens its windows |
+| `app.blood` | What the windows show, and what pressing things changes. It touches no files or network: it leaves wishes |
+| `engine.blood` | Carries out the wishes: opens chats, talks to companies, runs what was approved, keeps keys |
+| `view.blood`, `look.blood` | Draws the windows, and their colors, type and shapes |
+| `page.blood` | Lays a chat out as lines, so all of it can be selected |
+| `scene.blood`, `art.blood` | The opening, and the leech in it |
+| `drive.blood` | Runs the app without a screen, for `test/desktop.py` |
+| `bundle.sh`, `launch.sh` | Builds `dist/Leech.app`, and what starts first inside it |
+
+If both apps need it, it goes in `pkg/host`, not here.
 
 ## Branch Names
 
