@@ -37,7 +37,12 @@ function landing() {
     all.forEach((b, i) => { b.onclick = () => { for (const other of all) other.ariaPressed = String(other === b); act(i) } })
     act(0)
   }
-  tabs('itabs', i => { $('icode').textContent = i ? 'curl -fsSL https://leech.console.so/install | sh' : location.origin + '/app'; $('inext').textContent = i ? 'then open a new terminal and type leech. macOS on Apple silicon, and Linux.' : 'nothing to install.' })
+  const ways = [
+    [location.origin + '/app', 'nothing to install.'],
+    ['curl -fsSL https://leech.console.so/install | sh', 'then open a new terminal and type leech. macOS on Apple silicon, and Linux.'],
+    ['Leech.dmg', 'for macOS 15 or newer, on Apple silicon. checked by Apple.'],
+  ]
+  tabs('itabs', i => { [$('icode').textContent, $('inext').textContent] = ways[i]; $('icopy').hidden = i === 2; $('iget').hidden = i !== 2 })
   tabs('ftabs', i => { $('face').dataset.look = i ? 'cli' : 'chat'; $('faceto').href = 'app?look=' + $('face').dataset.look })
   // From bench/README.md
   const pi = 'pi-durable, SQLite', jsonl = 'pi-durable, JSONL', results = [
