@@ -1,7 +1,7 @@
 #!/bin/sh
-# What starts first in Leech.app. Finder gives an app none of the PATH and keys that a shell sets up, so this
+# What launch.c runs when Leech.app starts. Finder gives an app none of the PATH and keys that a shell sets up, so this
 # asks the person's shell for them, for 5 seconds at most, and then becomes leech.
-here=$(cd "$(dirname "$0")" && pwd)
+here=$(cd "$(dirname "$0")/../MacOS" && pwd)
 # sh itself calls the terminal "dumb" when there is none.
 if [ "${TERM:-dumb}" = dumb ] && box=$(mktemp -d); then
   # Only this user can read the folder, and it's gone before leech starts.

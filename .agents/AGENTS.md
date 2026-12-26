@@ -28,7 +28,8 @@ In `pkg/desktop`:
 | `page.blood` | Lays a chat out as lines, so all of it can be selected |
 | `scene.blood`, `art.blood` | The opening, and the leech in it |
 | `drive.blood` | Runs the app without a screen, for `test/desktop.py` |
-| `bundle.sh`, `launch.sh` | Builds `dist/Leech.app`, and what starts first inside it |
+| `bundle.sh`, `launch.c`, `launch.sh` | Builds `dist/Leech.app`, and what starts first inside it |
+| `notarize.sh` | Signs the app for other Macs and sends it to Apple. Only when asked |
 | `assets/` | The fonts, and the icon: change `Leech.icon`, then run `icon.sh` |
 | `dmg/` | Packs the app into a disk image, and its picture |
 

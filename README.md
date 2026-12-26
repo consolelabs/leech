@@ -123,8 +123,8 @@ To pack the app as a disk image, for dragging it to Applications:
 sh pkg/desktop/dmg/make.sh dist/Leech.app dist/Leech.dmg
 ```
 
-Each release has this disk image too. It isn't signed with an Apple developer account, so macOS stops it the first time. To
-open it anyway: try once, then go to **System Settings → Privacy & Security** and press **Open Anyway**.
+Or download it from the [latest release](https://github.com/consolelabs/leech/releases/latest). That one is signed and checked by
+Apple, so it opens without a warning. One you build yourself is only signed for your own Mac.
 
 **On the web:** put the page on Cloudflare, Vercel or another host with the [deploy guide](docs/deploy.md).
 
@@ -281,8 +281,14 @@ once it has grown by another third.
 Set `VERSION` in [`pkg/cli/view.blood`](pkg/cli/view.blood) first, since the terminal version shows it. Then pushing a tag such as `v0.2.0` makes GitHub build and test `leech` and `leech-hand` for macOS and Linux, and publish them for
 [`page/install`](page/install) to download. See [`release.yml`](.github/workflows/release.yml).
 
-The Mac app isn't built there. Build it with `VERSION=0.2.0 sh pkg/desktop/bundle.sh`, pack it as above, and add it with
-`gh release upload v0.2.0 dist/Leech.dmg`.
+The Mac app isn't built there, since signing needs an Apple developer account. On a Mac that has one in Xcode:
+
+```sh
+VERSION=0.2.0 sh pkg/desktop/bundle.sh
+sh pkg/desktop/notarize.sh TEAM_ID
+sh pkg/desktop/dmg/make.sh dist/Leech.app dist/Leech.dmg
+gh release upload v0.2.0 dist/Leech.dmg
+```
 
 ## Tests
 

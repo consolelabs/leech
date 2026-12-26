@@ -12,7 +12,8 @@ trap 'rm -rf "$made"' EXIT
 app="$made/Leech.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/fonts"
 cp dist/leech-desktop "$app/Contents/MacOS/leech-desktop"
-cp pkg/desktop/launch.sh "$app/Contents/MacOS/Leech"
+cc -Os -Wall -arch arm64 -mmacosx-version-min=15.0 pkg/desktop/launch.c -o "$app/Contents/MacOS/Leech"
+cp pkg/desktop/launch.sh "$app/Contents/Resources/"
 chmod 755 "$app/Contents/MacOS/"*
 cp pkg/desktop/assets/fonts/* "$app/Contents/Resources/fonts/"
 cp pkg/desktop/assets/Assets.car pkg/desktop/assets/Leech.icns "$app/Contents/Resources/"
