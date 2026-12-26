@@ -22,10 +22,15 @@ In `pkg/desktop`:
 | `app.blood` | What the windows show, and what pressing things changes. It touches no files or network: it leaves wishes |
 | `engine.blood` | Carries out the wishes: opens chats, talks to companies, runs what was approved, keeps keys |
 | `view.blood`, `look.blood` | Draws the windows, and their colors, type and shapes |
+| `side.blood`, `panel.blood`, `prefs.blood` | The left side and menus, the tabs on the right, and Settings |
+| `plans.blood`, `term.blood` | Automations, and the terminal |
+| `mac.blood`, `mac/` | Right-clicks and web pages, which Blood's window doesn't have. Objective-C |
 | `page.blood` | Lays a chat out as lines, so all of it can be selected |
 | `scene.blood`, `art.blood` | The opening, and the leech in it |
 | `drive.blood` | Runs the app without a screen, for `test/desktop.py` |
 | `bundle.sh`, `launch.sh` | Builds `dist/Leech.app`, and what starts first inside it |
+| `assets/` | The fonts, and the icon: change `Leech.icon`, then run `icon.sh` |
+| `dmg/` | Packs the app into a disk image, and its picture |
 
 If both apps need it, it goes in `pkg/host`, not here.
 
@@ -67,7 +72,8 @@ Examples: `fix(page): say why Safari can't reach a hand`, `docs: explain the fre
 
 ## Rules That Are Easy to Break
 
-- A tool that touches the computer asks first, and an approved command never runs twice on its own.
+- On the page, a tool that touches the computer asks first. In the terminal and the Mac app, `pkg/host/rules.blood` decides, the
+  same for every model. An approved command never runs twice on its own.
 - A new file the app loads also goes in `PAGE` in `pkg/hand/hand.blood`, or a page served by a hand won't have it.
 - A new model company also goes in the security policy in `page/_headers` and `page/vercel.json`, unless it needs `--relay`.
   `test/free.mjs` checks that they agree.
@@ -80,7 +86,7 @@ While working, run `blood check` and `blood test -k "part of a test's name"`. Be
 | Changed | Run |
 | --- | --- |
 | `pkg/core` or `pkg/web` | Everything below |
-| `page` or `pkg/hand` | `node test/browser.mjs`, `node test/providers.mjs` |
+| `page` or `pkg/hand` | `node test/browser.mjs`, `node test/page.mjs`, `node test/providers.mjs` |
 | `deploy` or the security policy | `node test/free.mjs` |
 | `page/chat.js` | `node test/wasm.mjs` |
 | `pkg/cli`, `pkg/host` or `pkg/hand` | `python3 test/terminal.py` |

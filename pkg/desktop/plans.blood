@@ -1,0 +1,196 @@
+/// Automations: things leech is told once and does again and again, each time in a new chat.
+namespace leech.desktop
+
+@derive(Copy, Eq, Show, std.Json)
+enum Often { Once, Hourly, Daily, Weekdays, Weekly }
+
+/// In `~/.leech/automations.json`.
+@derive(Eq, Show, std.Json)
+struct Plan {
+    id: str,
+    folder: str,
+    prompt: str,
+    often: Often = .Daily,
+    /// Minutes after midnight.
+    minute: u64 = 540,
+    /// The day of the week, where Sunday is 0.
+    day: u64 = 1,
+    on: bool = true,
+    /// When it runs next and ran last, in seconds since 1970.
+    next: u64 = 0,
+    last: u64 = 0,
+    /// The chat of the last run.
+    chat: str = "",
+    note: str = "",
+}
+
+/// The one being written. An empty `id` makes a new one.
+struct Sketch { id: str = "", often: Often = .Daily, minute: u64 = 540, day: u64 = 1 }
+
+const DAYS: [str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+const HOUR: u64 = 3600
+const DAY: u64 = 86400
+
+/// The next time after `now`. `zone` is how many seconds local time is ahead.
+fn next_run(often: Often, minute: u64, day: u64, now: u64, zone: i64) -> u64 {
+    let local = (now.to_i64() + zone).to_u64()
+    if often == .Hourly {
+        let t = local / HOUR * HOUR + minute % 60 * 60
+        return ((if t > local { t } else { t + HOUR }).to_i64() - zone).to_u64()
+    }
+    let today = local / DAY
+    for d in 0..9u64 {
+        let t = (today + d) * DAY + minute * 60
+        let week = (today + d + 4) % 7
+        let fits = match often { .Weekdays => week >= 1 && week <= 5, .Weekly => week == day, _ => true }
+        if fits && t > local { return (t.to_i64() - zone).to_u64() }
+    }
+    now + DAY
+}
+
+fn clock(minute: u64) -> str { "${if minute / 60 < 10 { "0" } else { "" }}${minute / 60}:${if minute % 60 < 10 { "0" } else { "" }}${minute % 60}" }
+
+fn often_words(o: Often, minute: u64, day: u64) -> str {
+    match o {
+        .Once => "Once at ${clock(minute)}", .Hourly => if minute % 60 == 0 { "Every hour" } else { "Every hour at ${minute % 60} past" }, .Daily => "Every day at ${clock(minute)}",
+        .Weekdays => "Weekdays at ${clock(minute)}", .Weekly => "Every ${DAYS[day % 7]} at ${clock(minute)}",
+    }
+}
+
+/// `at` as a person would say it, seen from `now`.
+fn when_words(at: u64, now: u64, zone: i64) -> str {
+    let there = (at.to_i64() + zone).to_u64()
+    let here = (now.to_i64() + zone).to_u64()
+    let time = clock(there % DAY / 60)
+    let day = there / DAY
+    if day == here / DAY { "today at $time" } else if day == here / DAY + 1 { "tomorrow at $time" } else if day + 1 == here / DAY { "yesterday at $time" } else { "${DAYS[(day + 4) % 7]} at $time" }
+}
+
+/// Runs that were missed by more than this are left out.
+const LATE: u64 = 3600
+
+/// Opens or leaves the automations. They share the message box with the chat, so what was typed there comes back.
+fn App.to_plans(mut a: App, on: bool) {
+    if on == a.planning { return }
+    let typed = a.draft.text.clone()
+    a.draft.set(a.unsent)
+    a.unsent = if on { typed } else { "" }
+    a.planning = on
+    a.sketch = Sketch {}
+}
+
+fn App.plan_at(a: App, id: str) -> Option<u64> { for i in 0..a.plans.len() { if a.plans[i].id == id { return .Some(i) } }; .None }
+
+fn App.keep_plan(mut a: App) {
+    let prompt = a.draft.text.trim()
+    if prompt.is_empty() { return }
+    if a.folder.is_empty() { return a.wish(.PickFolder) }
+    let now = a.wall
+    let s = a.sketch
+    let next = next_run(s.often, s.minute, s.day, now, a.zone)
+    if a.plan_at(s.id) is .Some(i) {
+        a.plans[i].prompt = prompt
+        a.plans[i].often = s.often
+        a.plans[i].minute = s.minute
+        a.plans[i].day = s.day
+        a.plans[i].next = next
+        a.plans[i].on = true
+        a.plans[i].note = ""
+    } else { a.plans.push(Plan { id: "${a.wall}-${a.plans.len()}", folder: a.folder.clone(), prompt, often: s.often, minute: s.minute, day: s.day, next }) }
+    a.wish(.SavePlans)
+    a.draft.set("")
+    a.sketch = Sketch { often: s.often, minute: s.minute, day: s.day }
+}
+
+@derive(Eq, Show)
+enum PlanDo {
+    Often { often: Often },
+    Later { by: u64 },
+    Sooner { by: u64 },
+    Day,
+    Edit { id: str },
+    Leave,
+    Turn { id: str },
+    Run { id: str },
+    Drop { id: str },
+    See { id: str },
+}
+
+fn App.in_plans(mut a: App, move d: PlanDo, mut c: ui.Cmds<Msg>) {
+    let now = a.wall
+    match move d {
+        .Often { often } => { a.sketch.often = often }
+        .Later { by } => { a.sketch.minute = (a.sketch.minute + by) % 1440 }
+        .Sooner { by } => { a.sketch.minute = (a.sketch.minute + 1440 - by) % 1440 }
+        .Day => { a.sketch.day = (a.sketch.day + 1) % 7 }
+        .Edit { id } => {
+            if a.plan_at(id) is .Some(i) { let p = a.plans[i].clone(); a.sketch = Sketch { id: p.id.clone(), often: p.often, minute: p.minute, day: p.day }; a.draft.set(p.prompt) }
+            c.focus(text_box())
+        }
+        .Leave => { a.sketch.id = ""; a.draft.set("") }
+        .Turn { id } => {
+            if a.plan_at(id) is .Some(i) {
+                a.plans[i].on = !a.plans[i].on
+                let p = a.plans[i].clone()
+                if p.on { a.plans[i].next = next_run(p.often, p.minute, p.day, now, a.zone); a.plans[i].note = "" }
+                a.wish(.SavePlans)
+            }
+        }
+        .Run { id } => a.wish(.RunPlan { id }),
+        .Drop { id } => { let left: Vec<Plan> = []; for p in a.plans { if p.id != id { left.push(p.clone()) } }; a.plans = left; if a.sketch.id == id { a.sketch.id = ""; a.draft.set("") }; a.wish(.SavePlans) }
+        .See { id } => { if a.plan_at(id) is .Some(i) && !a.plans[i].chat.is_empty() { let p = a.plans[i].clone(); a.to_plans(false); a.wish(.Open { folder: p.folder, id: p.chat }) } }
+    }
+}
+
+// ---- drawing
+
+fn draw_plans(a: App, p: Place, mut v: ui.View<Msg>) {
+    let pad = v.style(ui.Style { pad: ui.Insets { left: p.inner, top: 18.0, right: p.inner, bottom: 8.0 } })
+    let now = a.wall
+    v.scroll("plans", ui.Box { style: pad, h: .Fixed(p.page), gap: 8.0 }) { mut v =>
+        if a.plans.is_empty() {
+            let t = v.style(words(INK, mono(PT)))
+            let s = v.style(words(SOFT, mono(12.5)))
+            v.text_box("none", "Nothing is planned yet.", .Fill, .Fixed(24.0), t)
+            v.text_box("how", "Say below what leech should do, and pick when. Each run is a new chat.", .Fill, .Fixed(20.0), s)
+        }
+        for i in 0..a.plans.len() {
+            let x = a.plans[i]
+            let edge = v.style(ui.Style { bg: .Some(rgb(CARD)), border: .Some(rgb(if a.sketch.id == x.id { RED } else { RULE })), border_w: 1.0, radius: 4.0, pad: ui.Insets { left: 14.0, top: 8.0, right: 8.0, bottom: 8.0 } })
+            v.row_at("plan", i, ui.Box { style: edge, h: .Fixed(62.0), align: .Center, gap: 2.0 }) { mut v =>
+                v.col("about", ui.Box { gap: 4.0 }) { mut v =>
+                    let room = if p.cols > 34 { p.cols - 28 } else { 10 }
+                    let b = v.style(ui.Style { pad: ui.Insets.zero(), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()), color: .Some(rgb(if x.on { INK } else { SOFT })), hover_color: .Some(rgb(if x.chat.is_empty() { INK } else { HOT })), font: mono(13.5) })
+                    v.button_box("what", clip(x.prompt, room), .Fill, .Fixed(20.0), b, .InPlans { does: .See { id: x.id.clone() } })
+                    let s = v.style(words(SOFT, mono(12.5)))
+                    let state = if !x.note.is_empty() { x.note.clone() } else if !x.on { "paused" } else { "next ${when_words(x.next, now, a.zone)}" }
+                    v.text_box("when", clip("${often_words(x.often, x.minute, x.day)}, ${short(x.folder)}, $state", room), .Fill, .Fixed(18.0), s)
+                }
+                icon(mut v, "run", "play", "Run it now", false, .InPlans { does: .Run { id: x.id.clone() } })
+                icon(mut v, "turn", if x.on { "pause" } else { "clock" }, if x.on { "Pause it" } else { "Start it again" }, false, .InPlans { does: .Turn { id: x.id.clone() } })
+                icon(mut v, "edit", "pencil", "Change it", a.sketch.id == x.id, .InPlans { does: .Edit { id: x.id.clone() } })
+                icon(mut v, "drop", "trash", "Delete it", false, .InPlans { does: .Drop { id: x.id.clone() } })
+            }
+        }
+    }
+}
+
+/// When the one being written runs.
+fn draw_when(a: App, p: Place, mut v: ui.View<Msg>) {
+    let s = v.style(ui.Style { pad: ui.Insets { left: p.inner, top: 0.0, right: p.inner, bottom: 0.0 } })
+    let k = a.sketch
+    v.row("when", ui.Box { style: s, h: .Fixed(ASK), align: .Center, gap: 4.0 }) { mut v =>
+        for (o, name) in [(Often.Once, "Once"), (Often.Hourly, "Hourly"), (Often.Daily, "Daily"), (Often.Weekdays, "Weekdays"), (Often.Weekly, "Weekly")] { press(mut v, name, name, pick_style(k.often == o), .InPlans { does: .Often { often: o } }) }
+        v.spacer("room", .Fill, .Fixed(1.0))
+        if k.often == .Weekly { press(mut v, "day", DAYS[k.day % 7], pick_style(false), .InPlans { does: .Day }) }
+        let step: u64 = if k.often == .Hourly { 5 } else { 30 }
+        icon(mut v, "sooner", "minus", "Earlier", false, .InPlans { does: .Sooner { by: step } })
+        let t = v.style(ui.Style { color: .Some(rgb(INK)), font: ui.Font.aligned(13.5, REGULAR, .Center) })
+        v.text_box("time", if k.often == .Hourly { ":${if k.minute % 60 < 10 { "0" } else { "" }}${k.minute % 60}" } else { clock(k.minute) }, .Fixed(52.0), .Fixed(20.0), t)
+        icon(mut v, "later", "plus", "Later", false, .InPlans { does: .Later { by: step } })
+        if !k.id.is_empty() { press(mut v, "leave", "Cancel", quiet_button(), .InPlans { does: .Leave }) }
+    }
+}
+
+/// One of several that can be picked.
+fn pick_style(on: bool) -> ui.Style { ui.Style { bg: .Some(if on { rgb(PICKED) } else { ui.Color.clear() }), color: .Some(rgb(if on { INK } else { SOFT })), border_w: 1.0, border: .Some(rgb(if on { RED } else { RULE })), ..quiet_button() } }

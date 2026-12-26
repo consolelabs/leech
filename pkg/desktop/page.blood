@@ -45,7 +45,7 @@ fn Page.part_at(p: Page, line: u64) -> u64 {
 
 // ---- lines
 
-priv fn append(mut to: Vec<leech.host.Cell>, more: Vec<leech.host.Cell>) { for c in more { to.push(c.clone()) } }
+fn append(mut to: Vec<leech.host.Cell>, more: Vec<leech.host.Cell>) { for c in more { to.push(c.clone()) } }
 
 fn cells(text: str, look: str) -> Vec<leech.host.Cell> { leech.host.cells(text, look) }
 
@@ -92,7 +92,7 @@ priv fn Part.plain(mut p: Part, left: u64, text: str, look: str, cols: u64) {
     for l in text.split("\n") { p.put(left, [], cells(l, look), cols) }
 }
 
-priv fn Part.gap(mut p: Part) { p.lines.push(Line { left: 0, runs: [], soft: false }) }
+fn Part.gap(mut p: Part) { p.lines.push(Line { left: 0, runs: [], soft: false }) }
 
 /// Words at both ends of one line.
 priv fn Part.ends(mut p: Part, left: u64, cols: u64, start: Vec<leech.host.Cell>, end: Vec<leech.host.Cell>) {
@@ -109,7 +109,7 @@ priv fn Part.ends(mut p: Part, left: u64, cols: u64, start: Vec<leech.host.Cell>
 
 // ---- Markdown
 
-priv fn tone(t: syntax.Tone) -> str {
+fn tone(t: syntax.Tone) -> str {
     match t {
         .Keyword => "keyword", .StringLit => "string", .Comment => "comment", .Number | .Constant => "number", .Type => "type",
         .Function => "call", .Addition => "add", .Deletion => "hot", _ => "",
@@ -286,7 +286,20 @@ priv fn Line.quote(mut l: Line, depth: u64) {
 
 /// How an entry stands besides what's in it.
 @derive(Copy)
-struct How { open: bool, waits: bool, runs: bool }
+struct How { open: bool, waits: bool, runs: bool, snug: bool = false }
+
+/// What a call did or will do, in a few words: `Ran` and the command, or `Read` and the file.
+fn brief(tool: str, input: str, done: bool) -> (str, str) {
+    if tool == "shell" && leech.host.command_of(input) is .Some(c) { return (if done { "Ran" } else { "Run" }, c.trim().split("\n")[0].clone()) }
+    let path = leech.host.path_of(input) ?? ""
+    if tool == "read_file" && !path.is_empty() { return ("Read", path) }
+    if tool == "edit_file" && leech.host.edit_of(input) is .Some(e) {
+        let more = if e.new.is_empty() { 0 } else { e.new.trim_end().split("\n").len() }
+        if e.old.is_empty() { return (if done { "Made" } else { "Make" }, "$path  +$more") }
+        return (if done { "Changed" } else { "Change" }, "$path  +$more −${e.old.trim_end().split("\n").len()}")
+    }
+    (tool.clone(), if input == "{}" { "" } else { input.clone() })
+}
 
 /// Lines of one side of an edit. Tabs are drawn, since an edit may only change those.
 priv fn Part.side(mut p: Part, mark: str, text: str, look: str, fill: Fill, cols: u64) {
@@ -304,29 +317,60 @@ const SHORT: u64 = 10
 fn lay(s: leech.Shown, at: u64, state: How, cols: u64, stamp: u64) -> Part {
     let p = Part.new(stamp)
     match s {
-        .User { text } => {
+        .User { text, sent } => {
+            let along = ""
+            for x in sent { along.push("${if along.is_empty() { "" } else { "  " }}${match x.kind { .Image => "▣ ", .File => "@", .Skill => "\u{24}", .Ran => "! " }}${x.name}") }
             // Short messages are as wide as they need to be, on the right.
             let most = if cols > 40 { cols * 4 / 5 } else { cols }
             let wide: u64 = 0
             for l in text.split("\n") { let n = leech.host.span(cells(l, "")); if n > wide { wide = n } }
+            if columns(along) > wide { wide = columns(along) }
             let room = std.num.min(wide + 4, most)
             let left = cols - room
             for l in text.trim_end().split("\n") { p.put(left + 2, [], cells(l, ""), left + room - 2) }
+            if !along.is_empty() { p.put(left + 2, [], cells(along, "soft"), left + room - 2) }
             p.blocks.push(Block { fill: .Mine, from: 0, to: p.lines.len(), left, wide: room })
+        }
+        .Ran { command, output } => {
+            p.ends(2, cols - 2, cells("You ran this", "soft"), [])
+            p.copies.push(command.clone())
+            let first = true
+            for l in command.split("\n") { p.put(2, cells(if first { "! " } else { "  " }, "hot"), cells(l, ""), cols - 2); first = false }
+            if !output.trim().is_empty() {
+                let from = p.lines.len()
+                p.plain(2, output.trim_end(), "soft", cols - 2)
+                let extra = p.lines.len() - from
+                if extra > SHORT + 2 {
+                    if !state.open {
+                        while p.lines.len() > from + SHORT { let _ = p.lines.try_pop() }
+                        p.put(2, [], cells("▸ ${extra - SHORT} more lines", "fold:$at"), cols - 2)
+                    } else { p.put(2, [], cells("▴ Show less", "fold:$at"), cols - 2) }
+                }
+            }
+            p.blocks.insert(0, Block { fill: .Card, from: 0, to: p.lines.len(), left: 0, wide: cols }) ?? ()
         }
         .Text { text } => p.markdown(text.trim(), cols),
         .Thinking { text } => {
             if state.open {
                 p.put(0, [], cells("▾ Thinking", "fold:$at"), cols)
                 p.plain(2, text.trim(), "soft", cols)
-            } else { p.put(0, [], cells("▸ Thinking", "fold:$at"), cols) }
+            } else { p.put(0, [], cells("▸ Thinking", "fold:$at"), cols); if state.snug { return p } }
         }
         .Stopped { reason } => p.plain(0, reason, "soft", cols),
         .Shortened => p.plain(0, "This chat got long, so the model now works from a summary of the older messages.", "soft", cols),
         .Tool { name, input, answer, .. } => {
             let tool = leech.host.tool_of(name)
             let done = if state.waits { cells("waits for you", "hot") } else if answer is .Some(a) { if a.text == REFUSED { cells("not run", "soft") } else if a.is_error { cells("didn't work", "hot") } else { cells("done", "soft") } } else if state.runs { cells("running", "hot") } else { cells("next", "soft") }
-            p.ends(2, cols - 2, cells(tool, "soft"), done)
+            let (verb, what) = brief(tool, input, answer is .Some(a) && a.text != REFUSED)
+            // One line, until someone asks for more or it needs an answer.
+            if !state.open && !state.waits {
+                let line = cells("▸ $verb ", "fold:$at")
+                append(mut line, cells(what.replace("\t", " "), "fold:$at"))
+                p.ends(0, cols, line, done)
+                if !state.snug { p.gap() }
+                return p
+            }
+            p.ends(2, cols - 2, if state.waits { cells(tool, "soft") } else { cells("▾ $verb", "fold:$at") }, done)
             let command: Option<str> = if tool == "shell" { leech.host.command_of(input) } else { .None }
             if command is .Some(text) {
                 p.copies.push(text.clone())
@@ -336,18 +380,12 @@ fn lay(s: leech.Shown, at: u64, state: How, cols: u64, stamp: u64) -> Part {
                 p.put(2, cells("✎ ", "hot"), cells(if e.old.is_empty() { "${e.path} (new file)" } else { e.path.clone() }, ""), cols - 2)
                 if !e.old.is_empty() { p.side("- ", e.old, "hot", .Old, cols) }
                 if !e.new.is_empty() { p.side("+ ", e.new, "add", .New, cols) }
-            } else { p.put(2, [], cells(input, ""), cols - 2) }
+            } else { p.put(2, [], cells(if tool == "read_file" { leech.host.path_of(input) ?? input } else { input }, ""), cols - 2) }
             if answer is .Some(a) && !a.text.trim().is_empty() {
                 let look = if a.is_error && a.text != REFUSED { "hot" } else { "soft" }
                 let from = p.lines.len()
                 p.plain(2, a.text.trim_end(), look, cols - 2)
-                let extra = p.lines.len() - from
-                if extra > SHORT + 2 {
-                    if !state.open {
-                        while p.lines.len() > from + SHORT { let _ = p.lines.try_pop() }
-                        p.put(2, [], cells("▸ ${extra - SHORT} more lines", "fold:$at"), cols - 2)
-                    } else { p.put(2, [], cells("▴ Show less", "fold:$at"), cols - 2) }
-                }
+                if p.lines.len() - from > SHORT { p.put(2, [], cells("▴ Show less", "fold:$at"), cols - 2) }
             }
             p.blocks.insert(0, Block { fill: if state.waits { .Asks } else { .Card }, from: 0, to: p.lines.len(), left: 0, wide: cols }) ?? ()
         }
@@ -365,9 +403,10 @@ priv fn hash(from: u64, text: str) -> u64 {
 
 @overflow(wrap)
 fn stamp(s: leech.Shown, state: How, cols: u64) -> u64 {
-    let h: u64 = 14695981039346656037 + cols * 8 + (if state.open { 1 } else { 0 }) + (if state.waits { 2 } else { 0 }) + (if state.runs { 4 } else { 0 })
+    let h: u64 = 14695981039346656037 + cols * 8 + (if state.open { 1 } else { 0 }) + (if state.waits { 2 } else { 0 }) + (if state.runs { 4 } else { 0 }) + (if state.snug { 1 << 40 } else { 0 })
     match s {
-        .User { text } => hash(h ^ 1, text),
+        .User { text, .. } => hash(h ^ 1, text),
+        .Ran { command, output } => hash(hash(h ^ 7, command), output),
         .Text { text } => hash(h ^ 2, text),
         .Thinking { text } => hash(h ^ 3, text),
         .Stopped { reason } => hash(h ^ 4, reason),
@@ -381,12 +420,16 @@ priv fn Page.set(mut p: Page, n: u64, s: leech.Shown, state: How, cols: u64) {
     if n < p.parts.len() { if p.parts[n].stamp != mark { p.parts[n] = lay(s, n, state, cols, mark) } } else { p.parts.push(lay(s, n, state, cols, mark)) }
 }
 
-/// Lays out what changed. `open` are the entries whose rest is shown.
-fn Page.update(mut p: Page, shown: [leech.Shown], partial: str, open: Vec<u64>, waits: Option<u64>, running: Option<u64>, cols: u64) {
+/// Lays out what changed. `open` are the entries that aren't as they'd usually be, which for calls and
+/// thinking is folded, unless `wide`.
+fn Page.update(mut p: Page, shown: [leech.Shown], partial: str, open: Vec<u64>, waits: Option<u64>, running: Option<u64>, cols: u64, wide: bool = false) {
     let n: u64 = 0
     for s in shown {
         let call: Option<u64> = if s is .Tool { call: c, answer: .None, .. } { .Some(c) } else { .None }
-        p.set(n, s, How { open: open.contains(n), waits: call is .Some(_) && call == waits, runs: call is .Some(_) && call == running }, cols)
+        let folds = s is .Tool { .. } || s is .Thinking { .. }
+        // Lines that are folded stand together. A box below one keeps its distance.
+        let snug = n + 1 < shown.len() && open.contains(n + 1) == wide && match shown[n + 1] { .Tool { call: c, answer, .. } => !(answer is .None && waits is .Some(w) && w == c), .Thinking { .. } => true, _ => false }
+        p.set(n, s, How { open: open.contains(n) != (wide && folds), snug, waits: call is .Some(_) && call == waits, runs: call is .Some(_) && call == running }, cols)
         n = n + 1
     }
     if !partial.trim().is_empty() { p.set(n, .Text { text: partial.clone() }, How { open: false, waits: false, runs: false }, cols); n = n + 1 }
@@ -431,13 +474,14 @@ priv fn Line.between(l: Line, from: u64, to: u64) -> str {
 }
 
 /// What's between two places, as it was before it was wrapped.
-fn Page.text(p: Page, a: Spot, b: Spot) -> str {
+/// Without the first `skip` columns, where line numbers are.
+fn Page.text(p: Page, a: Spot, b: Spot, skip: u64 = 0) -> str {
     let (from, to) = if a.line < b.line || a.line == b.line && a.col <= b.col { (a, b) } else { (b, a) }
     let out = ""
     for n in from.line..std.num.min(to.line + 1, p.count()) {
         let part = p.part_at(n)
         let i = n - p.starts[part]
-        let start = if n == from.line { from.col } else { 0 }
+        let start = std.num.max(if n == from.line { from.col } else { 0 }, skip)
         let end = if n == to.line { to.col } else { 100000 }
         let piece = p.parts[part].lines[i].between(start, end)
         if n > from.line { out.push(if p.parts[part].lines[i].soft { " " } else { "\n" }) }

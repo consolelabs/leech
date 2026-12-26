@@ -9,7 +9,7 @@ pub enum Win { Main, Dim, Card, Over }
 enum Mood { Idle, Busy, Waits, Trouble }
 
 @derive(Eq, Show)
-struct Chat { id: str, title: str, at: u64, mood: Mood }
+struct Chat { id: str, title: str, at: u64, mood: Mood, pinned: bool = false }
 
 struct Folder { path: str, chats: Vec<Chat>, shut: bool }
 
@@ -17,13 +17,17 @@ struct Folder { path: str, chats: Vec<Chat>, shut: bool }
 @derive(Copy, Eq, Show)
 enum Ready { No, Free, Kept, Shell, Plan }
 
-struct Company { id: str, name: str, keys: str, env: str, chatgpt: bool, ready: Ready, models: Vec<str> }
+struct Company { id: str, name: str, keys: str, env: str, chatgpt: bool, ready: Ready, models: Vec<str>, off: Vec<str> = [] }
 
 /// A list to pick from, with a box to search it.
 @derive(Copy, Eq, Show)
-enum List { Actions, Models, Files }
+enum List { Actions, Models, Files, Offer, Efforts }
 
-struct Item { label: str, side: str, msg: Msg }
+/// A `head` only names what follows it.
+struct Item { label: str, side: str, msg: Msg, head: bool = false }
+
+/// What an edit did to a file, for the right side.
+struct Change { path: str, old: str, new: str }
 
 struct Question { asks: str, does: str }
 
@@ -40,6 +44,10 @@ enum Wish {
     Leave { folder: str },
     PickFolder,
     Say { text: str },
+    Run { command: str },
+    Attach,
+    Effort { effort: str },
+    Switch { company: str, model: str, on: bool },
     Stop,
     Again,
     Decide { yes: bool, always: bool },
@@ -59,6 +67,20 @@ enum Wish {
     Reveal { path: str },
     Welcomed,
     Files,
+    Mark { folder: str, id: str, what: leech.host.Mark, on: bool },
+    Rename { folder: str, id: str, title: str },
+    CopyChat { folder: str, id: str },
+    Export { folder: str, id: str },
+    Archived,
+    PasteTerm,
+    ReadFile { tab: u64 },
+    Review,
+    OpenOut { path: str },
+    Asks { asks: leech.host.Asks },
+    Unfree { folder: str },
+    ListAll,
+    SavePlans,
+    RunPlan { id: str },
 }
 
 @derive(Eq, Show)
@@ -97,10 +119,29 @@ pub enum Msg {
     PickFolder,
     Fold { folder: str },
     Leave { folder: str },
-    AskDelete { folder: str, id: str },
     Delete { folder: str, id: str },
-    KeepIt,
     Side,
+    Active,
+    Longer { folder: str },
+    OverSide { y: f32 },
+    Menu { of: MenuOf, x: f32, y: f32 },
+    MenuShut,
+    MenuMove { down: bool },
+    MenuTake { n: u64 },
+    Ask { what: Asked },
+    AskText { text: str },
+    AskYes,
+    Mark { folder: str, id: str, what: leech.host.Mark, on: bool },
+    CopyChat { folder: str, id: str },
+    Export { folder: str, id: str },
+    ShowPath { path: str },
+    In { does: Do },
+    Term { input: ui.terminal.PaneInput },
+    TermWheel { by: f32, col: u64, row: u64, x: f32, y: f32 },
+    TermPaste,
+    InPrefs { does: Pref },
+    InPlans { does: PlanDo },
+    Plans,
     Bottom,
     // picking
     Show { list: List },
@@ -110,9 +151,15 @@ pub enum Msg {
     Go,
     Take { n: u64 },
     Use { company: str, model: str },
-    Mention { path: str },
+    Hint { hint: leech.host.Hint },
+    Attach,
+    Effort { effort: str },
+    Switch { company: str, model: str, on: bool },
+    Details,
+    ShutTab,
     // keys
     Settings,
+    Connect,
     Company { id: str },
     KeyText { text: str },
     SaveKey,
@@ -134,7 +181,7 @@ pub enum Msg {
 }
 
 pub struct App {
-    w: f32 = 1180.0,
+    w: f32 = 1280.0,
     h: f32 = 780.0,
     focused: bool = true,
     folders: Vec<Folder> = [],
@@ -170,13 +217,67 @@ pub struct App {
     company: str = "",
     model: str = "",
     companies: Vec<Company> = [],
-    files: Vec<str> = [],
+    /// What's in the folder to point at, and what was picked from it.
+    shelf: leech.host.Shelf = leech.host.Shelf {},
+    picks: leech.host.Picks = leech.host.Picks {},
+    /// The text whose hints were turned away.
+    hushed: str = "",
+    /// How hard the model thinks, and how hard it can be told to.
+    effort: str = "",
+    efforts: Vec<str> = [],
+    usage: leech.Usage = leech.Usage { used: 0, context: 0, limit: 0, sent: 0, wrote: 0 },
+    changes: Vec<Change> = [],
     side: bool = true,
+    /// The right side, how wide it is with something open, and its tabs.
+    details: bool = true,
+    wide: f32 = 540.0,
+    grabbed: bool = false,
+    tabs: Vec<Tab> = [],
+    tab: u64 = 0,
+    last_tab: u64 = 0,
+    /// Tabs that were closed, pages to visit and what to do with them, for what runs behind them.
+    gone_tabs: Vec<u64> = [],
+    visits: Vec<(u64, str)> = [],
+    steers: Vec<(u64, Nav)> = [],
+    terms: Vec<Term> = [],
+    rolled: f32 = 0.0,
+    /// What each running terminal can be listened to on.
+    wires: Vec<i32> = [],
+    tree: Tree = Tree {},
+    tree_on: bool = true,
+    diffs: Vec<Diff> = [],
+    /// Whether chats are listed by what's going on in them rather than by folder.
+    active: bool = false,
+    longer: Vec<str> = [],
+    mouse_side: f32 = 0.0,
+    menu: Option<Menu> = .None,
+    menu_at: u64 = 99,
+    asked: Option<Asked> = .None,
+    asked_text: str = "",
+    archive: Vec<Gone> = [],
+    planning: bool = false,
+    /// What was typed for the chat, while the automations are open.
+    unsent: str = "",
+    plans: Vec<Plan> = [],
+    sketch: Sketch = Sketch {},
+    /// How many seconds local time is ahead.
+    zone: i64 = 0,
+    /// Seconds since 1970.
+    wall: u64 = 0,
+    part: Chapter = .General,
+    asks: leech.host.Asks = .Secrets,
+    free: Vec<str> = [],
+    unfolded: bool = false,
+    notify: bool = true,
+    /// Thousandths of the usual size.
+    size: u64 = 1000,
+    sized: u64 = 1000,
+    /// Whether someone asked leech itself for less motion.
+    less: bool = false,
     list: Option<List> = .None,
     query: str = "",
     at: u64 = 0,
     settings: bool = false,
-    deleting: str = "",
     /// The company whose key is being typed.
     keyed: str = "",
     key: str = "",
@@ -225,17 +326,18 @@ const TOP: f32 = 46.0
 const FOOT: f32 = 34.0
 const ASK: f32 = 58.0
 const SIDE_W: f32 = 264.0
+const PANEL_W: f32 = 300.0
 const ABOVE: f32 = 26.0
 
 fn App.place(a: App) -> Place {
     let left = if a.side { SIDE_W } else { 0.0 }
-    let wide = std.f32.max(a.w - left, 200.0)
+    let wide = std.f32.max(a.w - left - a.panel_w() - (if a.has_panel() && a.tab != 0 { SEAM } else { 0.0 }), 200.0)
     let room = std.f32.min(wide - 48.0, COL * 100.0)
     let cols = std.num.max((room / COL).to_u64(), 24)
     let inner = (wide - cols.to_f32() * COL) / 2.0
     let rows = std.num.min(write_rows(a.draft.text, cols - 14).len(), 9)
     let write = rows.to_f32() * LINE + 26.0
-    let bar = if a.question is .Some(_) || !a.problem.is_empty() { ASK } else { 0.0 }
+    let bar = if a.planning { ASK } else if a.question is .Some(_) || !a.problem.is_empty() { ASK } else { 0.0 }
     Place { left, wide, cols, inner, page: std.f32.max(a.h - TOP - FOOT - write - bar - 8.0, 40.0), write, rows }
 }
 
@@ -342,17 +444,16 @@ fn App.edit(mut a: App, key: leech.host.Key, stretch: bool) {
         if a.past.len() > 200 { let _ = a.past.try_remove(0) }
         a.undone = []
     }
-    if a.list == .Some(.Files) { if a.mention() is .Some(q) { a.query = q; a.at = 0 } else { a.list = .None } }
+    a.look_up()
 }
 
-/// The path being typed after an @, up to the cursor.
-fn App.mention(a: App) -> Option<str> {
-    let i = a.draft.at
-    while i > 0 && a.draft.text.byte(i - 1) > 32 {
-        i = i - 1
-        if a.draft.text.byte(i) == '@' && (i == 0 || a.draft.text.byte(i - 1) <= 32) { return .Some(a.draft.text[i + 1..a.draft.at].clone()) }
-    }
-    .None
+/// Puts a picked file in the message, by its short name if it's in the open folder.
+fn App.attach(mut a: App, full: str) {
+    let home = "${a.folder}/"
+    let path = if full.starts_with(home) { full[home.len()..full.len()].clone() } else { full.clone() }
+    a.picks.add(path)
+    let gap = a.draft.at > 0 && a.draft.text.byte(a.draft.at - 1) > 32
+    a.edit(.Text { text: "${if gap { " " } else { "" }}@$path " }, false)
 }
 
 /// Up and down between rows, and past them to what was said before.
@@ -379,15 +480,18 @@ fn App.key(mut a: App, key: ui.KeyIn, cmd: bool, shift: bool, opt: bool, ctrl: b
         .Delete => .Some(.Delete),
         _ => .None,
     }
+    if a.menu is .Some(_) && (key is .Up || key is .Down || key is .Enter) { return on(mut a, if key is .Enter { .MenuTake { n: a.menu_at } } else { .MenuMove { down: key is .Down } }, mut c) }
     if k is .Some(x) { return a.edit(x, shift && (key is .Left || key is .Right || key is .Home || key is .End)) }
     if a.list == .Some(.Files) {
-        if key is .Up { return a.move_by(false) }
-        if key is .Down { return a.move_by(true) }
-        if key is .Enter || key is .Tab { return a.go(mut c) }
+        if key is .Up && !a.items().is_empty() { return a.move_by(false) }
+        if key is .Down && !a.items().is_empty() { return a.move_by(true) }
+        if (key is .Enter || key is .Tab) && !a.items().is_empty() { return a.go(mut c) }
     }
     if key is .Up { return if cmd { a.draft.mark = if shift { .Some(a.draft.mark ?? a.draft.at) } else { .None }; a.draft.at = 0 } else { a.upright(true, shift) } }
     if key is .Down { return if cmd { a.draft.mark = if shift { .Some(a.draft.mark ?? a.draft.at) } else { .None }; a.draft.at = a.draft.text.len() } else { a.upright(false, shift) } }
     if key is .Enter { if shift || opt || ctrl { a.edit(.NewLine, false) } else { a.send() }; return }
+    // The space bar comes as a key of its own, not as text.
+    if key is .Space { a.composing = ""; return a.edit(.Text { text: " " }, false) }
     let .Char { ch } = key else { return }
     let ch = if ch >= 'A' && ch <= 'Z' { ch + 32 } else { ch }
     if ctrl {
@@ -408,14 +512,17 @@ fn App.copy_picked(mut a: App, cut: bool) {
         if cut { a.edit(.Back, false) }
         return
     }
-    if a.from is .Some(x) && a.to is .Some(y) && x != y { let t = a.page.text(x, y); a.wish(.Copy { text: t }) }
+    if a.from is .Some(x) && a.to is .Some(y) && x != y { let t = a.page.text(x, y); a.wish(.Copy { text: t }); return }
+    if a.tab_at() is .Some(i) { let t = a.tabs[i].sheet.picked(); if !t.is_empty() { a.wish(.Copy { text: t }) } }
 }
 
 fn App.send(mut a: App) {
+    if a.planning { return a.keep_plan() }
     let text = a.draft.text.trim()
     if text.is_empty() || a.mood != .Idle { return }
-    if !a.ready(a.company) { a.keyed = a.company.clone(); a.key = ""; a.settings = true; return }
-    a.wish(.Say { text })
+    if text == "!" { return }
+    if !a.ready(a.company) { a.keyed = a.company.clone(); a.key = ""; a.settings = true; a.part = .Companies; return }
+    if text.starts_with("!") { a.wish(.Run { command: text[1..text.len()].trim() }) } else { a.wish(.Say { text }) }
     a.draft.set("")
     a.past = []
     a.back = 0
@@ -437,48 +544,137 @@ fn App.items(a: App) -> Vec<Item> {
     let .Some(list) = a.list else { return out }
     let all: Vec<Item> = []
     match list {
-        .Files => { for f in a.files { all.push(Item { label: f.clone(), side: "", msg: .Mention { path: f.clone() } }) } }
-        .Models => {
-            for c in a.companies { if c.ready != .No { for m in c.models { all.push(Item { label: m.clone(), side: c.name.clone(), msg: .Use { company: c.id.clone(), model: m.clone() } }) } } }
-            for c in a.companies { if c.ready == .No { all.push(Item { label: c.name.clone(), side: "needs a key", msg: .Company { id: c.id.clone() } }) } }
+        .Files => {
+            let .Some(t) = leech.host.trigger(a.draft.text, a.draft.at) else { return out }
+            for h in a.shelf.hints(t, deeds(), 40) {
+                let name = "${t.mark}${h.name}"
+                let gap = if columns(name) < 14 { 14 - columns(name) } else { 2 }
+                out.push(Item { label: if h.about.is_empty() { name } else { "$name${" ".repeat(gap)}${h.about}" }, side: "", msg: .Hint { hint: h.clone() } })
+            }
+            return out
+        }
+        .Efforts => { for e in a.efforts { all.push(Item { label: e.clone(), side: if e == a.effort { "now" } else { "" }, msg: .Effort { effort: e.clone() } }) } }
+        .Models | .Offer => {
+            for c in a.companies {
+                if c.ready == .No { continue }
+                let mine: Vec<Item> = []
+                for m in c.models {
+                    let on = !c.off.contains(m)
+                    if !matches("$m ${c.name}", a.query) || list == .Models && !on { continue }
+                    let msg: Msg = if list == .Offer { .Switch { company: c.id.clone(), model: m.clone(), on: !on } } else { .Use { company: c.id.clone(), model: m.clone() } }
+                    let picked = list == .Models && c.id == a.company && m == a.model
+                    mine.push(Item { label: if picked { "$m · picked" } else { m.clone() }, side: if list == .Offer { if on { "on" } else { "off" } } else { able(c.id, m) }, msg })
+                }
+                if mine.is_empty() { continue }
+                out.push(Item { label: c.name.clone(), side: "", msg: .Beat, head: true })
+                for i in mine { out.push(i.clone()) }
+            }
+            if list == .Models {
+                let begun = false
+                for c in a.companies {
+                    if c.ready != .No || !matches(c.name, a.query) { continue }
+                    if !begun { out.push(Item { label: "Not connected", side: "", msg: .Beat, head: true }); begun = true }
+                    out.push(Item { label: c.name.clone(), side: "connect", msg: .Company { id: c.id.clone() } })
+                }
+            }
         }
         .Actions => {
             all = [
                 Item { label: "New chat", side: "⌘N", msg: .New }, Item { label: "Open a folder", side: "⌘O", msg: .PickFolder },
-                Item { label: "Pick a model", side: "⌘/", msg: .Show { list: .Models } }, Item { label: "Settings and keys", side: "⌘,", msg: .Settings },
+                Item { label: "Pick a model", side: "⌘/", msg: .Show { list: .Models } }, Item { label: "Turn models on or off", side: "", msg: .Show { list: .Offer } },
+                Item { label: "Set how hard it thinks", side: "⌘E", msg: .Show { list: .Efforts } }, Item { label: "Send a file or picture along", side: "⌘U", msg: .Attach },
+                Item { label: "Settings and keys", side: "⌘,", msg: .Settings },
                 Item { label: "Copy the last reply", side: "⇧⌘C", msg: .CopyReply }, Item { label: "Show the folder in Finder", side: "", msg: .Reveal },
-                Item { label: if a.side { "Hide the chats" } else { "Show the chats" }, side: "⌘B", msg: .Side }, Item { label: "Play the opening again", side: "", msg: .Replay },
+                Item { label: if a.side { "Hide the left side" } else { "Show the left side" }, side: "⌘B", msg: .Side }, Item { label: if a.details { "Hide the right side" } else { "Show the right side" }, side: "⌘I", msg: .Details },
+                Item { label: "Review what changed", side: "⌃⌘R", msg: .In { does: .New { kind: .Review } } }, Item { label: "Browser", side: "⌃⌘B", msg: .In { does: .New { kind: .Browser } } },
+                Item { label: "Terminal", side: "⌃⌥T", msg: .In { does: .New { kind: .Terminal } } }, Item { label: "Open file", side: "⌃⌘P", msg: .In { does: .New { kind: .Files } } }, Item { label: "Automations", side: "", msg: .Plans }, Item { label: "Play the opening again", side: "", msg: .Replay },
             ]
-            if a.always { all.push(Item { label: "Ask before running again", side: "", msg: .CalmDown }) }
+            if a.always { all.push(Item { label: "Ask before commands and changes", side: "", msg: .CalmDown }) }
             for f in a.folders { for c in f.chats { all.push(Item { label: c.title.clone(), side: short(f.path), msg: .Open { folder: f.path.clone(), id: c.id.clone() } }) } }
         }
     }
     for i in all { if out.len() < 200 && matches("${i.label} ${i.side}", a.query) { out.push(i.clone()) } }
     // Any name can be a model's, listed or not.
-    if list == .Models && !a.query.trim().is_empty() {
+    if (list == .Models || list == .Offer) && !a.query.trim().is_empty() {
+        let name = a.query.trim()
         let same = false
-        for i in out { if i.label == a.query.trim() { same = true } }
-        if !same { out.push(Item { label: a.query.trim(), side: "use this name", msg: .Use { company: a.company.clone(), model: a.query.trim() } }) }
+        for i in out { if i.label == name || i.label == "$name · picked" { same = true } }
+        if !same && a.ready(a.company) { out.push(Item { label: "Use this name", side: "", msg: .Beat, head: true }); out.push(Item { label: name.clone(), side: a.name_of(a.company), msg: .Use { company: a.company.clone(), model: name } }) }
     }
     out
 }
 
+/// What's known about a model, in a few words.
+fn able(company: str, model: str) -> str {
+    let f = leech.facts_of(company, model)
+    if f.context == 0 { return "" }
+    if f.images { "${leech.host.short(f.context)}, pictures" } else { leech.host.short(f.context) }
+}
+
+const DEEDS: [(str, str); 14] = [
+    ("new", "Start a new chat"), ("models", "Pick a model"), ("effort", "Set how hard it thinks"), ("connect", "Connect a company, or change its key"),
+    ("offer", "Turn models on or off"), ("attach", "Send a file or picture along"), ("usage", "See how much this chat takes up"),
+    ("copy", "Copy the last reply"), ("folder", "Open a folder"), ("ask", "Ask before commands and changes"), ("review", "Review what changed"), ("terminal", "Open a terminal"), ("automations", "Things it does by itself"), ("help", "See everything you can do"),
+]
+
+fn deeds() -> Vec<leech.host.Hint> {
+    let out: Vec<leech.host.Hint> = []
+    for (name, about) in DEEDS { out.push(leech.host.Hint { kind: .Action, name: name.clone(), about: about.clone() }) }
+    out
+}
+
+fn deed(name: str) -> Msg {
+    match name {
+        "new" => .New, "models" => .Show { list: .Models }, "effort" => .Show { list: .Efforts }, "connect" => .Connect, "review" => .In { does: .New { kind: .Review } }, "terminal" => .In { does: .New { kind: .Terminal } }, "automations" => .Plans, "offer" => .Show { list: .Offer }, "attach" => .Attach,
+        "usage" => .In { does: .Pick { id: 0 } }, "copy" => .CopyReply, "folder" => .PickFolder, "ask" => .CalmDown, _ => .Show { list: .Actions },
+    }
+}
+
+/// Opens or closes the hints for what's being typed.
+fn App.look_up(mut a: App) {
+    if a.list is .Some(l) && l != .Files { return }
+    let was = a.list is .Some(_)
+    a.list = .None
+    a.at = 0
+    if a.draft.text.starts_with("!") || a.draft.text == a.hushed { return }
+    a.hushed = ""
+    if leech.host.trigger(a.draft.text, a.draft.at) is .None { return }
+    if !was { a.wish(.Files) }
+    a.list = .Some(.Files)
+}
+
+/// The first line of a list that can be picked, from `at` on.
+fn App.settle_on(a: App, at: u64) -> u64 {
+    let items = a.items()
+    for i in at..items.len() { if !items[i].head { return i } }
+    0
+}
+
 fn App.move_by(mut a: App, down: bool) {
-    let n = a.items().len()
+    let items = a.items()
+    let n = items.len()
     if n == 0 { a.at = 0; return }
-    a.at = if down { (a.at + 1) % n } else { (a.at + n - 1) % n }
+    for _ in 0..n {
+        a.at = if down { (a.at + 1) % n } else { (a.at + n - 1) % n }
+        if !items[a.at].head { return }
+    }
 }
 
 fn App.go(mut a: App, mut c: ui.Cmds<Msg>) {
     let items = a.items()
-    if a.at < items.len() { let m = items[a.at].msg.clone(); a.shut(); on(mut a, m, mut c) }
+    if a.at >= items.len() || items[a.at].head { return }
+    let m = items[a.at].msg.clone()
+    // Several can be switched one after another.
+    if m is .Switch { .. } { on(mut a, m, mut c); return }
+    a.shut()
+    on(mut a, m, mut c)
 }
 
-fn App.shut(mut a: App) { a.list = .None; a.query = ""; a.at = 0; a.settings = false; a.deleting = ""; if a.signing { a.wish(.StopSignIn) }; a.key = "" }
+fn App.shut(mut a: App) { if a.list == .Some(.Files) { a.hushed = a.draft.text.clone() }; a.list = .None; a.query = ""; a.at = 0; a.settings = false; a.menu = .None; a.asked = .None; if a.signing { a.wish(.StopSignIn) }; a.key = "" }
 
 fn text_box() -> ui.Id { ui.key("all").child("frame").child("main").child("foot").child("write").child("text") }
 fn query_box() -> ui.Id { ui.key("all").child("shade").child("sheet").child("query") }
-fn key_box(card: bool) -> ui.Id { if card { ui.key("card").child("body").child("key") } else { ui.key("all").child("shade").child("sheet").child("key") } }
+fn key_box(card: bool) -> ui.Id { if card { ui.key("card").child("body").child("key") } else { ui.key("all").child("shade").child("sheet").child("page").child("key") } }
 
 /// What a box that only shows dots stands for, after someone typed in it.
 fn unmask(shown: str, key: str) -> str {
@@ -557,7 +753,6 @@ pub fn on(mut a: App, move msg: Msg, mut c: ui.Cmds<Msg>) {
         .Text { text } => {
             a.composing = ""
             a.edit(.Text { text: text.clone() }, false)
-            if a.list is .None && a.mention() is .Some(q) { a.list = .Some(.Files); a.query = q; a.at = 0; a.wish(.Files) }
         }
         .Composing { text } => { a.composing = text }
         .Key { key, cmd, shift, opt, ctrl } => a.key(key, cmd, shift, opt, ctrl, mut c),
@@ -576,7 +771,8 @@ pub fn on(mut a: App, move msg: Msg, mut c: ui.Cmds<Msg>) {
         .Send => { a.send(); c.focus(text_box()) }
         .Stop => { if a.mood == .Busy { a.wish(.Stop) } }
         .Escape => {
-            if a.list is .Some(_) || a.settings || !a.deleting.is_empty() { a.shut(); c.focus(text_box()) }
+            if a.list is .Some(_) || a.settings || a.menu is .Some(_) || a.asked is .Some(_) { a.shut(); c.focus(text_box()) }
+            else if a.planning && !a.sketch.id.is_empty() { a.sketch.id = ""; a.draft.set("") }
             else if a.mood == .Busy { a.wish(.Stop) }
         }
         .Yes => a.wish(.Decide { yes: true, always: false }),
@@ -585,9 +781,9 @@ pub fn on(mut a: App, move msg: Msg, mut c: ui.Cmds<Msg>) {
         .Again => a.wish(.Again),
         .GiveUp => a.wish(.Stop),
         .CalmDown => a.wish(.CalmDown),
-        .New => { if a.folder.is_empty() { a.wish(.PickFolder) } else { a.wish(.New { folder: a.folder.clone() }) }; c.focus(text_box()) }
-        .NewIn { folder } => { a.wish(.New { folder }); c.focus(text_box()) }
-        .Open { folder, id } => { a.wish(.Open { folder, id }); c.focus(text_box()) }
+        .New => { a.to_plans(false); if a.folder.is_empty() { a.wish(.PickFolder) } else { a.wish(.New { folder: a.folder.clone() }) }; c.focus(text_box()) }
+        .NewIn { folder } => { a.to_plans(false); a.wish(.New { folder }); c.focus(text_box()) }
+        .Open { folder, id } => { a.to_plans(false); a.wish(.Open { folder, id }); c.focus(text_box()) }
         .Nth { n } => {
             for f in a.folders { if f.path == a.folder && n < f.chats.len() { a.wish(.Open { folder: f.path.clone(), id: f.chats[n].id.clone() }); break } }
             c.focus(text_box())
@@ -595,36 +791,82 @@ pub fn on(mut a: App, move msg: Msg, mut c: ui.Cmds<Msg>) {
         .PickFolder => a.wish(.PickFolder),
         .Fold { folder } => { for f in mut a.folders { if f.path == folder { f.shut = !f.shut } } }
         .Leave { folder } => a.wish(.Leave { folder }),
-        .AskDelete { folder: _, id } => { a.deleting = id }
-        .Delete { folder, id } => { a.deleting = ""; a.wish(.Delete { folder, id }) }
-        .KeepIt => { a.deleting = "" }
-        .Side => { a.side = !a.side; a.stale = true }
+        .Delete { folder, id } => { a.wish(.Delete { folder, id }); if a.settings { a.wish(.Archived) } }
+        .Side => { a.side = !a.side; if a.side && a.details && a.spare() < PANEL_W { a.details = false }; a.stale = true }
+        .Active => { a.active = !a.active }
+        .Longer { folder } => { a.longer.push(folder) }
+        .OverSide { y } => { a.mouse_side = y }
+        .Menu { of, x, y } => { let again = a.menu is .Some(m) && m.of == of && of == .Plus; a.shut(); if !again { a.menu = .Some(Menu { of, x, y }) }; a.menu_at = 99 }
+        .MenuShut => { a.menu = .None }
+        .MenuMove { down } => { let n = a.choices().len(); if n > 0 { a.menu_at = if a.menu_at >= n { if down { 0 } else { n - 1 } } else if down { (a.menu_at + 1) % n } else { (a.menu_at + n - 1) % n } } }
+        .MenuTake { n } => { let all = a.choices(); a.menu = .None; if n < all.len() { let m = all[n].msg.clone(); on(mut a, m, mut c) } }
+        .Ask { what } => {
+            a.shut()
+            if what is .Rename { folder, id } { a.asked_text = a.title_of(folder, id); c.focus(name_box()) }
+            a.asked = .Some(what)
+        }
+        .AskText { text } => { a.asked_text = text }
+        .AskYes => {
+            let .Some(what) = a.asked.clone() else { return }
+            a.asked = .None
+            match what { .Rename { folder, id } => { if !a.asked_text.trim().is_empty() { a.wish(.Rename { folder: folder.clone(), id: id.clone(), title: a.asked_text.trim() }) } }, .Delete { folder, id } => a.wish(.Delete { folder: folder.clone(), id: id.clone() }) }
+            c.focus(text_box())
+        }
+        .Mark { folder, id, what, on } => { a.wish(.Mark { folder, id, what, on }); if a.settings { a.wish(.Archived) } }
+        .CopyChat { folder, id } => a.wish(.CopyChat { folder, id }),
+        .Export { folder, id } => a.wish(.Export { folder, id }),
+        .ShowPath { path } => a.wish(.Reveal { path }),
+        .In { does } => a.in_panel(does, mut c),
+        .Term { input } => a.to_term(input),
+        .TermWheel { by, col, row, x, y } => a.wheel_term(by, col, row, x, y),
+        .TermPaste => a.wish(.PasteTerm),
+        .InPrefs { does } => a.in_prefs(does, mut c),
+        .InPlans { does } => a.in_plans(does, mut c),
+        .Plans => { a.shut(); a.to_plans(!a.planning); c.focus(text_box()) }
         .Bottom => { a.follows = true }
         .Show { list } => {
             let again = a.list == .Some(list)
             a.shut()
             if again { c.focus(text_box()); return }
             a.list = .Some(list)
-            if list == .Models { for i in 0..a.companies.len() { if a.companies[i].ready != .No { let id = a.companies[i].id.clone(); a.wish(.List { company: id }) } } }
+            if list == .Models || list == .Offer { for i in 0..a.companies.len() { if a.companies[i].ready != .No { let id = a.companies[i].id.clone(); a.wish(.List { company: id }) } } }
+            a.at = a.settle_on(0)
             c.focus(query_box())
         }
-        .Query { text } => { a.query = text; a.at = 0 }
+        .Query { text } => { a.query = text; a.at = a.settle_on(0) }
         .Up => a.move_by(false),
         .Down => a.move_by(true),
         .Go => { a.go(mut c); if a.list is .None && !a.settings { c.focus(text_box()) } }
         .Take { n } => { a.at = n; a.go(mut c); if a.list is .None && !a.settings { c.focus(text_box()) } }
         .Use { company, model } => a.wish(.Choose { company, model }),
-        .Mention { path } => {
-            let q = a.mention() ?? ""
-            a.draft.mark = .Some(a.draft.at - q.len())
-            a.edit(.Text { text: "$path " }, false)
+        .Hint { hint } => {
+            let .Some(t) = leech.host.trigger(a.draft.text, a.draft.at) else { return }
+            if hint.kind == .Action { a.draft.set(""); let m = deed(hint.name); on(mut a, m, mut c); return }
+            if hint.kind == .File { a.picks.add(hint.name) }
+            a.draft.mark = .Some(t.from)
+            a.edit(.Text { text: "${t.mark}${hint.name} " }, false)
         }
-        .Settings => { let was = a.settings; a.shut(); a.settings = !was; if !was { a.keyed = a.company.clone(); c.focus(key_box(false)) } else { c.focus(text_box()) } }
+        .Attach => a.wish(.Attach),
+        .Effort { effort } => a.wish(.Effort { effort }),
+        .Switch { company, model, on } => {
+            if a.company_of(company) is .Some(i) {
+                let off: Vec<str> = []
+                for m in a.companies[i].off { if m != model { off.push(m.clone()) } }
+                if !on { off.push(model.clone()) }
+                a.companies[i].off = off
+            }
+            a.wish(.Switch { company, model, on })
+        }
+        .Details => { if a.has_panel() { a.details = false; a.stale = true } else { let id = a.tab; a.pick_tab(id) } }
+        .ShutTab => { if a.tab != 0 { let id = a.tab; a.in_panel(.Shut { id }, mut c) } }
+        .Settings => { let was = a.settings; a.shut(); a.settings = !was; if !was { a.keyed = a.company.clone(); if a.part == .Archive { a.wish(.Archived) } } else { c.focus(text_box()) } }
+        .Connect => { a.shut(); a.settings = true; a.part = .Companies; a.keyed = a.company.clone(); c.focus(key_box(false)) }
         .Company { id } => {
             a.keyed = id.clone()
             a.key = ""
             if a.step is .Some(_) { a.wish(.Choose { company: id, model: "" }); return }
             a.settings = true
+            a.part = .Companies
             c.focus(key_box(false))
         }
         .KeyText { text } => { let t = unmask(text, a.key); a.key = t }

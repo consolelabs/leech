@@ -154,5 +154,5 @@ priv fn Stream.finished(s: Stream, content: str, uses: Vec<Use>, said: bool) -> 
         let ok = if parsed is .Ok(v) { v.is_object() } else { false }
         if !ok { return .Unusable { reason: "A tool call was cut off.", refused: false } }
     }
-    .Whole { content: content.clone(), stop: if uses.is_empty() { s.stop.clone() } else { "tool_use" }, uses: uses.clone(), used: s.input + s.output }
+    .Whole { content: content.clone(), stop: if uses.is_empty() { s.stop.clone() } else { "tool_use" }, uses: uses.clone(), used: s.input + s.output, wrote: s.output }
 }

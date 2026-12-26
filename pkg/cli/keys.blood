@@ -1,7 +1,8 @@
 /// What a person types, from bytes into keys, and the text being written, as rows.
 namespace leech.cli
 
-struct Keys { priv bytes: Vec<u8> }
+/// `pasted` says whether the latest key was a paste.
+struct Keys { priv bytes: Vec<u8>, pasted: bool = false }
 
 fn Keys.new() -> Keys { Keys { bytes: [] } }
 fn Keys.push(mut k: Keys, bytes: [u8]) { for b in bytes { k.bytes.push(b) } }
@@ -9,13 +10,15 @@ fn Keys.push(mut k: Keys, bytes: [u8]) { for b in bytes { k.bytes.push(b) } }
 /// The next key. Bytes that could still become a longer one wait, unless nothing more came (`idle`).
 fn Keys.next(mut k: Keys, idle: bool) -> Option<leech.host.Key> {
     if k.bytes.is_empty() { return .None }
+    k.pasted = false
     let b = k.bytes[0]
     if b == 27 { return k.escape(idle) }
     if b < 32 || b == 127 {
         k.drop(1)
         return .Some(match b {
-            13 => .Enter, 10 => .NewLine, 127 | 8 => .Back, 1 => .Home, 5 => .End, 2 => .Left, 6 => .Right, 16 => .Up, 14 => .Down,
-            21 => .CutLeft, 11 => .CutRight, 23 => .CutWord, 3 => .Stop, 4 => .Eof, 9 => .Text { text: "  " }, _ => .Other,
+            13 => .Enter, 10 => .NewLine, 127 | 8 => .Back, 1 => .Home, 5 => .End, 2 => .Left, 6 => .Right,
+            21 => .CutLeft, 11 => .CutRight, 23 => .CutWord, 3 => .Stop, 4 => .Eof, 9 => .Tab,
+            14 | 15 | 16 | 20 | 22 | 24 => .Ctrl { letter: b + 96 }, _ => .Other,
         })
     }
     let end: u64 = 0
@@ -58,13 +61,29 @@ fn Keys.escape(mut k: Keys, idle: bool) -> Option<leech.host.Key> {
         let .Some(stop) = leech.host.seek(all, "\u{1b}[201~") else { return .None }
         let left = std.bytes.of_str(all[stop + 6..all.len()])
         k.bytes = left
+        k.pasted = true
         return .Some(.Text { text: all[0..stop].clone().replace("\r\n", "\n").replace("\r", "\n") })
     }
     k.drop(end + 1)
-    .Some(if code == "A" { .Up } else if code == "B" { .Down } else if code == "C" { .Right } else if code == "D" { .Left }
+    if code.starts_with("<") { return .Some(mouse(code)) }
+    .Some(if code == "5~" { .PageUp } else if code == "6~" { .PageDown } else if code == "Z" { .BackTab } else if code == "A" { .Up } else if code == "B" { .Down } else if code == "C" { .Right } else if code == "D" { .Left }
         else if code == "H" || code == "1~" { .Home } else if code == "F" || code == "4~" { .End } else if code == "3~" { .Delete }
         else if code == "1;5D" || code == "1;3D" { .WordLeft } else if code == "1;5C" || code == "1;3C" { .WordRight }
         else if code == "13;2u" || code == "27;2;13~" { .NewLine } else { .Other })
+}
+
+/// `<button;column;row` and then M for down or m for up.
+priv fn mouse(code: str) -> leech.host.Key {
+    let inside = code[1..code.len() - 1].clone()
+    let parts = inside.split(";")
+    if parts.len() != 3 { return .Other }
+    let button = parts[0].parse_u64() ?? return .Other
+    let x = parts[1].parse_u64() ?? return .Other
+    let y = parts[2].parse_u64() ?? return .Other
+    if x == 0 || y == 0 { return .Other }
+    if button == 64 || button == 65 { return .Wheel { up: button == 64 } }
+    if code.ends_with("m") { return .Release { x: x - 1, y: y - 1 } }
+    if button == 0 { .Press { x: x - 1, y: y - 1 } } else if button == 32 { .Drag { x: x - 1, y: y - 1 } } else { .Other }
 }
 
 /// The text in rows of `width` columns, and the cursor's row and column.

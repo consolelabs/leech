@@ -82,15 +82,19 @@ fn draw_main(a: App, mut v: ui.View<Msg>) {
             if a.side { draw_side(a, mut v) }
             v.col("main", ui.Box { h: .Fill }) { mut v =>
                 draw_top(a, p, mut v)
+                if a.planning { draw_plans(a, p, mut v); draw_when(a, p, mut v); draw_foot(a, p, mut v); return }
                 draw_page(a, p, mut v)
                 if a.question is .Some(q) { draw_question(a, p, q, mut v) } else if !a.problem.is_empty() { draw_problem(a, p, mut v) }
                 draw_foot(a, p, mut v)
             }
+            if a.has_panel() { draw_seam(a, mut v); draw_panel(a, mut v) }
         }
         if a.list is .Some(l) && l != .Files { draw_list(a, l, mut v) }
         if a.list == .Some(.Files) { draw_files(a, p, mut v) }
         if a.settings { draw_settings(a, mut v) }
-        if !a.toast.is_empty() { draw_toast(a, mut v) }
+        if a.asked is .Some(q) { draw_asked(a, q, mut v) }
+        if a.menu is .Some(m) { draw_menu(a, m, mut v) }
+        if !a.toast.is_empty() && a.list != .Some(.Files) { draw_toast(a, mut v) }
     }
     let cmd = ui.Mods { cmd: true }
     v.key(.Char { ch: 'n' }, cmd, .New)
@@ -99,6 +103,14 @@ fn draw_main(a: App, mut v: ui.View<Msg>) {
     v.key(.Char { ch: '/' }, cmd, .Show { list: .Models })
     v.key(.Char { ch: ',' }, cmd, .Settings)
     v.key(.Char { ch: 'b' }, cmd, .Side)
+    v.key(.Char { ch: 'i' }, cmd, .Details)
+    v.key(.Char { ch: 'r' }, ui.Mods { cmd: true, ctrl: true }, .In { does: .New { kind: .Review } })
+    v.key(.Char { ch: 'b' }, ui.Mods { cmd: true, ctrl: true }, .In { does: .New { kind: .Browser } })
+    v.key(.Char { ch: 'p' }, ui.Mods { cmd: true, ctrl: true }, .In { does: .New { kind: .Files } })
+    v.key(.Char { ch: 't' }, ui.Mods { ctrl: true, opt: true }, .In { does: .New { kind: .Terminal } })
+    v.key(.Char { ch: 'w' }, ui.Mods { cmd: true, opt: true }, .ShutTab)
+    v.key(.Char { ch: 'e' }, cmd, .Show { list: .Efforts })
+    v.key(.Char { ch: 'u' }, cmd, .Attach)
     v.key(.Char { ch: 'c' }, ui.Mods { cmd: true, shift: true }, .CopyReply)
     v.key(.Char { ch: 'C' }, ui.Mods { cmd: true, shift: true }, .CopyReply)
     for n in 0..9u64 { v.key(.Char { ch: 49 + n.to_u32() }, cmd, .Nth { n }) }
@@ -108,75 +120,64 @@ fn draw_main(a: App, mut v: ui.View<Msg>) {
 
 fn mood_mark(m: Mood) -> (str, u32) { match m { .Idle => ("", SOFT), .Busy => ("●", RED), .Waits => ("△", WARN), .Trouble => ("!", HOT) } }
 
-fn draw_side(a: App, mut v: ui.View<Msg>) {
-    let bg = v.style(ui.Style { bg: .Some(rgb(SIDE)), pad: ui.Insets { left: 14.0, top: 0.0, right: 14.0, bottom: 12.0 } })
-    v.col("side", ui.Box { style: bg, w: .Fixed(SIDE_W), h: .Fill, gap: 8.0 }) { mut v =>
-        fill_box(mut v, SIDE_W - 1.0, 0.0, 1.0, a.h, rgb(RULE), 0.0)
-        v.stack("logo", ui.Box { h: .Fixed(86.0) }) { mut v =>
-            write_text(mut v, 4.0, 40.0, 200.0, 40.0, "LEECH", RED, title(30.0))
-        }
-        let dash = v.style(ui.Style { pad: ui.Insets.xy(12.0, 8.0), border_w: 1.0, border: .Some(rgb(EDGE)), hover_border: .Some(rgb(HOT)), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(rgb(LIT)), color: .Some(rgb(INK)), hover_color: .Some(rgb(HOT)), radius: 3.0, font: mono(13.0) })
-        v.button_box("new", "New chat", .Fill, .Fixed(38.0), dash, .New)
-        v.scroll("chats", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
-            for i in 0..a.folders.len() {
-                let f = a.folders[i]
-                v.row_at("head", i, ui.Box { h: .Fixed(32.0), align: .Center }) { mut v =>
-                    let s = v.style(ui.Style { pad: ui.Insets.xy(4.0, 6.0), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()), color: .Some(rgb(SOFT)), hover_color: .Some(rgb(INK)), font: mono(12.5) })
-                    v.button_box("name", "${if f.shut { "▸" } else { "▾" }} ${clip(short(f.path), 22)}", .Fill, .Fill, s, .Fold { folder: f.path.clone() })
-                    let q = v.style(quiet_button())
-                    if v.hover_within(v.scope_id()) && a.folders.len() > 1 { v.button_box("leave", "×", .Fixed(26.0), .Fixed(26.0), q, .Leave { folder: f.path.clone() }) }
-                    v.button_box("add", "+", .Fixed(26.0), .Fixed(26.0), q, .NewIn { folder: f.path.clone() })
-                }
-                if f.shut { continue }
-                if f.chats.is_empty() { let s = v.style(ui.Style { pad: ui.Insets.xy(12.0, 4.0), ..words(SOFT, mono(12.5)) }); v.text_box("none$i", "No chats yet", .Fill, .Fixed(26.0), s) }
-                for n in 0..f.chats.len() { draw_chat(a, f, f.chats[n], i * 100000 + n, mut v) }
-            }
-        }
-        let q = v.style(ui.Style { font: mono(13.0), ..row_button(false) })
-        v.button_box("folder", "Open a folder", .Fill, .Fixed(32.0), q, .PickFolder)
-        v.button_box("settings", "Settings", .Fill, .Fixed(32.0), q, .Settings)
+/// One line on the right side, with something at its end.
+fn fact(mut v: ui.View<Msg>, n: u64, name: str, value: str) {
+    let wide: u64 = 34
+    let end = clip(value, wide - std.num.min(columns(name) + 2, wide - 6))
+    let gap = wide - std.num.min(columns(name) + columns(end), wide)
+    v.row_at("fact", n, ui.Box { h: .Fixed(22.0) }) { mut v =>
+        write_text(mut v, 0.0, 0.0, 262.0, 22.0, name, SOFT, mono(12.5))
+        write_text(mut v, (columns(name) + gap).to_f32() * 7.5, 0.0, 260.0, 22.0, end, INK, mono(12.5))
     }
 }
 
-fn draw_chat(a: App, f: Folder, c: Chat, ix: u64, mut v: ui.View<Msg>) {
-    let on = c.id == a.chat && f.path == a.folder
-    if a.deleting == c.id {
-        v.row_at("chat", ix, ui.Box { h: .Fixed(34.0), align: .Center, gap: 4.0 }) { mut v =>
-            let s = v.style(ui.Style { pad: ui.Insets.xy(12.0, 7.0), ..words(HOT, mono(13.0)) })
-            v.text_box("ask", "Delete it?", .Fill, .Fixed(32.0), s)
-            let yes = v.style(ui.Style { pad: ui.Insets.xy(8.0, 5.0), ..main_button() })
-            v.button_box("yes", "Delete", .Fixed(64.0), .Fixed(28.0), yes, .Delete { folder: f.path.clone(), id: c.id.clone() })
-            let no = v.style(ui.Style { pad: ui.Insets.xy(6.0, 5.0), ..other_button() })
-            v.button_box("no", "Keep", .Fixed(52.0), .Fixed(28.0), no, .KeepIt)
+fn heading(mut v: ui.View<Msg>, n: u64, text: str) {
+    let s = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 10.0, right: 0.0, bottom: 2.0 }, ..words(HOT, mono(12.5)) })
+    v.row_at("heading", n, ui.Box { h: .Fixed(32.0) }) { mut v => v.text_box("t", text, .Fill, .Fill, s) }
+}
+
+fn draw_numbers(a: App, mut v: ui.View<Msg>) {
+    let u = a.usage
+    heading(mut v, 0, "Context")
+    if u.used == 0 { fact(mut v, 0, "Counted after the first reply", "") } else {
+        fact(mut v, 0, "Holds", if u.context == 0 { "${leech.host.short(u.used)} tokens" } else { "${leech.host.short(u.used)} of ${leech.host.short(u.context)}, ${u.used * 100 / u.context}%" })
+        if u.context > 0 {
+            v.stack("meter", ui.Box { h: .Fixed(14.0) }) { mut v =>
+                fill_box(mut v, 0.0, 4.0, 255.0, 6.0, rgb(RULE), 1.0)
+                fill_box(mut v, 0.0, 4.0, std.f32.max(255.0 * std.num.min(u.used, u.context).to_f32() / u.context.to_f32(), 2.0), 6.0, rgb(FILL), 1.0)
+            }
         }
-        return
+        if u.limit > 0 { fact(mut v, 1, "Summed up past", leech.host.short(u.limit)) }
     }
-    let lit = v.style(ui.Style { bg: .Some(if on { rgb(PICKED) } else { ui.Color.clear() }), radius: 3.0 })
-    v.row_at("chat", ix, ui.Box { style: lit, h: .Fixed(34.0), align: .Center }) { mut v =>
-        let s = v.style(row_button(on))
-        v.button_box("open", clip(c.title, 22), .Fill, .Fill, s, .Open { folder: f.path.clone(), id: c.id.clone() })
-        if v.hover_within(v.scope_id()) {
-            let q = v.style(ui.Style { pad: ui.Insets.xy(4.0, 4.0), ..quiet_button() })
-            v.button_box("delete", "×", .Fixed(26.0), .Fixed(26.0), q, .AskDelete { folder: f.path.clone(), id: c.id.clone() })
-        } else {
-            let (mark, color) = mood_mark(c.mood)
-            let m = v.style(words(color, ui.Font.aligned(11.0, REGULAR, .Center)))
-            v.text_box("mood", if mark.is_empty() { " " } else { mark }, .Fixed(26.0), .Fixed(16.0), m)
-        }
+    heading(mut v, 1, "This chat")
+    fact(mut v, 2, "Model", if a.model.is_empty() { "none yet" } else { a.model.clone() })
+    fact(mut v, 3, "Company", a.name_of(a.company))
+    if !a.efforts.is_empty() { fact(mut v, 4, "Effort", if a.effort.is_empty() { "default" } else { a.effort.clone() }) }
+    fact(mut v, 5, "Your messages", "${a.said.len()}")
+    fact(mut v, 6, "Sent in all", leech.host.short(u.sent))
+    fact(mut v, 7, "Written in all", leech.host.short(u.wrote))
+    let begun = false
+    for i in 0..a.shelf.skills.len() {
+        let k = a.shelf.skills[i]
+        if k.command { continue }
+        if !begun { heading(mut v, 2, "Skills"); begun = true }
+        fact(mut v, 100 + i, "\u{24}${clip(k.name, 32)}", "")
     }
 }
 
 fn draw_top(a: App, p: Place, mut v: ui.View<Msg>) {
-    let pad = v.style(ui.Style { pad: ui.Insets { left: if a.side { 18.0 } else { 84.0 }, top: 0.0, right: 14.0, bottom: 0.0 } })
+    let pad = v.style(ui.Style { pad: ui.Insets { left: if a.side { 18.0 } else { 80.0 }, top: 0.0, right: 10.0, bottom: 0.0 } })
     v.row("top", ui.Box { style: pad, h: .Fixed(TOP), align: .Center, gap: 10.0 }) { mut v =>
         fill_box(mut v, 0.0, TOP - 1.0, p.wide, 1.0, rgb(RULE), 0.0)
+        if !a.side { icon(mut v, "left", "sidebar.left", "Show the left side", false, .Side) }
         let name = v.style(words(INK, strong(13.0)))
-        let title = ""
-        for f in a.folders { if f.path == a.folder { for c in f.chats { if c.id == a.chat { title = c.title.clone() } } } }
-        let room = ((p.wide - 340.0) / 7.8).to_u64()
+        let title = if a.planning { "Automations" } else { "" }
+        if !a.planning { title = a.title_of(a.folder, a.chat) }
+        let where = clip(short(a.folder), 24)
+        let room = (std.f32.max(p.wide - columns(where).to_f32() * 7.5 - (if a.side { 90.0 } else { 190.0 }), 0.0) / 7.8).to_u64()
         v.text_box("title", clip(if title.is_empty() { "New chat" } else { title }, std.num.max(room, 12)), .Fill, .Fixed(20.0), name)
-        if a.always { press(mut v, "always", "Runs without asking", ui.Style { color: .Some(rgb(WARN)), hover_color: .Some(rgb(WARN)), ..quiet_button() }, .CalmDown) }
-        press(mut v, "folder", clip(short(a.folder), 24), quiet_button(), .Reveal)
+        press(mut v, "folder", where, quiet_button(), .Reveal)
+        if !a.has_panel() { icon(mut v, "right", "sidebar.right", "Show the right side", false, .Details) }
     }
 }
 
@@ -193,42 +194,7 @@ fn draw_page(a: App, p: Place, mut v: ui.View<Msg>) {
     v.stack("page", ui.Box { style: s, h: .Fixed(p.page) }) { mut v =>
         let count = a.page.count()
         if count == 0 { draw_empty(a, p, mut v) } else {
-            let top = a.top() - ABOVE
-            let first = std.f32.max(top / LINE, 0.0).to_u64()
-            let last = std.num.min((std.f32.max(top + p.page, 0.0) / LINE).to_u64() + 1, count)
-            let from = a.page.part_at(std.num.min(first, count - 1))
-            let n = from
-            while n < a.page.parts.len() && a.page.starts[n] < last {
-                for b in a.page.parts[n].blocks {
-                    let start = a.page.starts[n] + b.from
-                    let end = a.page.starts[n] + b.to
-                    if end <= first || start >= last { continue }
-                    let (color, border, round) = fill_of(b.fill)
-                    let inset: f32 = if b.fill == .Old || b.fill == .New { 0.0 } else { 7.0 }
-                    edge_box(mut v, p.inner + b.left.to_f32() * COL, start.to_f32() * LINE - top - inset, b.wide.to_f32() * COL, (end - start).to_f32() * LINE + inset * 2.0, color, round, border)
-                }
-                n = n + 1
-            }
-            if a.from is .Some(x) && a.to is .Some(y) && x != y { draw_picked(a, p, x, y, first, last, top, mut v) }
-            n = from
-            let bold = strong(PT)
-            let plain = mono(PT)
-            while n < a.page.parts.len() && a.page.starts[n] < last {
-                let part = a.page.parts[n]
-                let at = a.page.starts[n]
-                for i in 0..part.lines.len() {
-                    if at + i < first || at + i >= last { continue }
-                    let l = part.lines[i]
-                    let y = (at + i).to_f32() * LINE - top
-                    for r in l.runs {
-                        if r.text == " " { continue }
-                        let (color, heavy) = shade(r.look)
-                        let lit = !a.over.is_empty() && (r.look == a.over || r.look.starts_with("copy:") && a.over.ends_with(":${n}:${r.look[5..r.look.len()]}"))
-                        write_text(mut v, p.inner + (l.left + r.col).to_f32() * COL, y, r.wide.to_f32() * COL + 6.0, LINE, r.text, if lit { INK } else { color }, if heavy { bold } else { plain })
-                    }
-                }
-                n = n + 1
-            }
+            draw_lines(a.page, BIG, p.inner, a.top() - ABOVE, p.page, p.cols, a.over, a.from, a.to, mut v)
             let all = count.to_f32() * LINE + ABOVE + 12.0
             if all > p.page {
                 let high = std.f32.max(p.page * p.page / all, 28.0)
@@ -255,12 +221,12 @@ fn draw_page(a: App, p: Place, mut v: ui.View<Msg>) {
 
 fn count_shown(a: App) -> bool { a.page.count() > 0 }
 
-fn draw_picked(a: App, p: Place, x: Spot, y: Spot, first: u64, last: u64, top: f32, mut v: ui.View<Msg>) {
+fn draw_picked(g: Grid, left: f32, cols: u64, x: Spot, y: Spot, first: u64, last: u64, top: f32, mut v: ui.View<Msg>) {
     let (from, to) = if x.line < y.line || x.line == y.line && x.col <= y.col { (x, y) } else { (y, x) }
     for n in std.num.max(from.line, first)..std.num.min(to.line + 1, last) {
-        let start = if n == from.line { std.num.min(from.col, p.cols) } else { 0 }
-        let end = if n == to.line { std.num.min(to.col, p.cols) } else { p.cols }
-        if end > start { fill_box(mut v, p.inner + start.to_f32() * COL, n.to_f32() * LINE - top, (end - start).to_f32() * COL, LINE, ui.Color.from_rgb(RED, 0.2), 0.0) }
+        let start = if n == from.line { std.num.min(from.col, cols) } else { 0 }
+        let end = if n == to.line { std.num.min(to.col, cols) } else { cols }
+        if end > start { fill_box(mut v, left + start.to_f32() * g.col, n.to_f32() * g.line - top, (end - start).to_f32() * g.col, g.line, ui.Color.from_rgb(RED, 0.2), 0.0) }
     }
 }
 
@@ -272,8 +238,8 @@ fn draw_empty(a: App, p: Place, mut v: ui.View<Msg>) {
     let line = if a.folder.is_empty() { "Open a folder and leech will work in it." } else { "Hungry. What's for dinner?" }
     let first = columns(line).to_f32() * COL / 2.0
     write_text(mut v, mid - first, high + 118.0, 600.0, LINE, line, INK, mono(PT))
-    let under = if a.folder.is_empty() { "⌘O" } else { "It works in ${clip(short(a.folder), 30)} and asks before it runs anything." }
-    if a.always { under = "It works in ${clip(short(a.folder), 30)}" }
+    let under = if a.folder.is_empty() { "⌘O" } else { "It works in ${clip(short(a.folder), 30)}${match a.asks { .Secrets => "", .Changes => " and asks before it changes anything", .Each => " and asks before everything" }}." }
+    if a.always && !a.folder.is_empty() { under = "It works in ${clip(short(a.folder), 30)}." }
     write_text(mut v, mid - columns(under).to_f32() * 3.75, high + 142.0, 700.0, LINE, under, SOFT, mono(12.5))
     mascot(mut v, mid, high - 10.0, 150.0, x, y, 0.55, 0.0)
 }
@@ -285,8 +251,9 @@ fn draw_question(a: App, p: Place, q: Question, mut v: ui.View<Msg>) {
         let t = v.style(ui.Style { pad: ui.Insets { left: 16.0, top: 0.0, right: 0.0, bottom: 0.0 }, ..words(INK, strong(13.5)) })
         v.text_box("asks", q.asks, .Fill, .Fixed(20.0), t)
         press(mut v, "no", "Don't", other_button(), .No)
-        press(mut v, "always", "Always", ui.Style { ..other_button() }, .Always)
-        press(mut v, "yes", "${q.does}  ⌘↩", main_button(), .Yes)
+        // Where it goes ahead anyway, this is about a secret, and there's no always for those.
+        if !a.always { press(mut v, "always", "Always", ui.Style { ..other_button() }, .Always) }
+        press(mut v, "yes", if p.cols < 60 { q.does.clone() } else { "${q.does}  ⌘↩" }, main_button(), .Yes)
         v.spacer("end", .Fixed(2.0), .Fixed(1.0))
     }
 }
@@ -316,20 +283,25 @@ fn draw_problem(a: App, p: Place, mut v: ui.View<Msg>) {
 fn draw_foot(a: App, p: Place, mut v: ui.View<Msg>) {
     let s = v.style(ui.Style { pad: ui.Insets { left: p.inner, top: 4.0, right: p.inner, bottom: 0.0 } })
     v.col("foot", ui.Box { style: s, h: .Fixed(p.write + FOOT + 8.0) }) { mut v =>
-        let edge = v.style(ui.Style { bg: .Some(rgb(UP)), border_w: 1.0, border: .Some(rgb(if a.always { WARN } else if a.typing { RED } else { EDGE })), radius: 4.0, pad: ui.Insets { left: 14.0, top: 12.0, right: 8.0, bottom: 0.0 } })
+        let edge = v.style(ui.Style { bg: .Some(rgb(UP)), border_w: 1.0, border: .Some(rgb(if a.draft.text.starts_with("!") { WARN } else if a.typing { RED } else { EDGE })), radius: 4.0, pad: ui.Insets { left: 14.0, top: 12.0, right: 8.0, bottom: 0.0 } })
         v.row("write", ui.Box { style: edge, h: .Fixed(p.write), gap: 10.0 }) { mut v =>
             draw_text(a, p, mut v)
             v.col("act", ui.Box { w: .Fixed(76.0), h: .Fill, justify: .End, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 7.0 } }) { mut v =>
-                if a.mood == .Busy { let b = v.style(other_button()); v.button_box("stop", "Stop", .Fill, .Fixed(32.0), b, .Stop) }
+                if a.planning { let b = v.style(if a.draft.text.trim().is_empty() { ui.Style { bg: .Some(rgb(0x2a2323)), color: .Some(rgb(SOFT)), ..main_button() } } else { main_button() }); v.button_box("send", if a.sketch.id.is_empty() { "Plan" } else { "Save" }, .Fill, .Fixed(32.0), b, .Send) }
+                else if a.mood == .Busy { let b = v.style(other_button()); v.button_box("stop", "Stop", .Fill, .Fixed(32.0), b, .Stop) }
                 else { let b = v.style(if a.draft.text.trim().is_empty() || a.mood != .Idle { ui.Style { bg: .Some(rgb(0x2a2323)), color: .Some(rgb(SOFT)), ..main_button() } } else { main_button() }); v.button_box("send", "Send", .Fill, .Fixed(32.0), b, .Send) }
             }
         }
         v.row("under", ui.Box { h: .Fixed(FOOT), align: .Center, gap: 2.0 }) { mut v =>
-            press(mut v, "model", if a.model.is_empty() { "Pick a model" } else { "${clip(a.model, 34)} · ${a.name_of(a.company)}" }, ui.Style { pad: ui.Insets.xy(6.0, 5.0), ..quiet_button() }, .Show { list: .Models })
+            press(mut v, "attach", "+", ui.Style { pad: ui.Insets.xy(8.0, 5.0), ..quiet_button() }, .Attach)
+            press(mut v, "model", if a.model.is_empty() { "Pick a model" } else { "${clip(a.model, 26)} · ${a.name_of(a.company)}" }, ui.Style { pad: ui.Insets.xy(6.0, 5.0), ..quiet_button() }, .Show { list: .Models })
+            if !a.efforts.is_empty() { press(mut v, "effort", if a.effort.is_empty() { "default effort" } else { a.effort.clone() }, ui.Style { pad: ui.Insets.xy(6.0, 5.0), ..quiet_button() }, .Show { list: .Efforts }) }
             let told = if !a.note.is_empty() { a.note.clone() } else if a.mood == .Busy { "Sucking on it" } else if a.mood == .Waits { "Waits for you" } else { "" }
             let n = v.style(words(if a.mood == .Busy || a.mood == .Waits { HOT } else { SOFT }, mono(12.5)))
             let spin: [str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
-            v.text_box("told", if a.mood == .Busy { "${spin[a.ticks % 10]} ${clip(told, 40)}" } else { clip(told, 42) }, .Fill, .Fixed(18.0), n)
+            v.spacer("apart", .Fixed(8.0), .Fixed(1.0))
+            v.text_box("told", if a.mood == .Busy { "${spin[a.ticks % 10]} ${clip(told, 26)}" } else { clip(told, 28) }, .Fill, .Fixed(18.0), n)
+            if a.usage.used > 0 { press(mut v, "usage", leech.host.fullness(a.usage), ui.Style { pad: ui.Insets.xy(6.0, 5.0), ..quiet_button() }, .In { does: .Pick { id: 0 } }) }
             press(mut v, "more", "⌘K", ui.Style { pad: ui.Insets.xy(6.0, 5.0), ..quiet_button() }, .Show { list: .Actions })
         }
     }
@@ -355,7 +327,7 @@ fn draw_text(a: App, p: Place, mut v: ui.View<Msg>) {
         let (row, col) = write_spot(text, rows, a.draft.at)
         let y = (row - std.num.min(top, row)).to_f32() * LINE
         if a.typing && a.focused && a.ticks % 14 < 8 || a.typing && a.focused && a.mood != .Idle { fill_box(mut v, (col + columns(a.composing)).to_f32() * COL, y + 2.0, 2.0, LINE - 4.0, rgb(HOT), 0.0) }
-        if text.is_empty() && a.composing.is_empty() { write_text(mut v, 5.0, 0.0, 600.0, LINE, if a.mood == .Waits { "Answer the question first" } else { "Say what you want done. @ for a file" }, 0x958d8a, mono(PT)) }
+        if text.is_empty() && a.composing.is_empty() { write_text(mut v, 5.0, 0.0, 600.0, LINE, if a.planning { "What should it do each time?" } else if a.mood == .Waits { "Answer the question first" } else { "Say what you want done, or type / @ $ !" }, 0x958d8a, mono(PT)) }
         for i in top..std.num.min(top + p.rows, rows.len()) {
             let (start, end) = rows[i]
             for r in runs(cells(text[start..end].clone(), "")) { write_text(mut v, r.col.to_f32() * COL, (i - top).to_f32() * LINE, r.wide.to_f32() * COL + 6.0, LINE, r.text, INK, mono(PT)) }
@@ -389,6 +361,7 @@ fn writes(key: ui.KeyIn, m: ui.Mods, picks: bool) -> bool {
     match key {
         .Left | .Right | .Up | .Down | .Home | .End | .Backspace | .Delete => true,
         .Enter => !m.cmd,
+        .Space => !m.cmd && !m.ctrl,
         .Tab => picks,
         .Char { ch } => {
             let c = if ch >= 'A' && ch <= 'Z' { ch + 32 } else { ch }
@@ -406,6 +379,7 @@ fn draw_items(a: App, items: Vec<Item>, room: u64, wide: u64, mut v: ui.View<Msg
     let top = first_row(a.at, items.len(), room)
     for i in top..std.num.min(top + room, items.len()) {
         let s = v.style(row_button(i == a.at))
+        if items[i].head { let h = v.style(ui.Style { pad: ui.Insets.xy(12.0, 8.0), ..words(HOT, mono(12.5)) }); v.row_at("item", i, ui.Box { h: .Fixed(32.0) }) { mut v => v.text_box("head", items[i].label, .Fill, .Fill, h) }; continue }
         let side = clip(items[i].side, 20)
         let left = clip(items[i].label, wide - columns(side) - 2)
         let gap = wide - std.num.min(columns(left) + columns(side), wide)
@@ -423,10 +397,16 @@ fn draw_list(a: App, l: List, mut v: ui.View<Msg>) {
         let sheet = v.style(sheet_style())
         v.col("sheet", ui.Box { style: sheet, w: .Fixed(620.0), gap: 8.0 }) { mut v =>
             let f = v.style(ui.Style { color: .Some(rgb(if a.query.is_empty() { SOFT } else { INK })), ..field_style() })
-            v.field("query", if l == .Models { "Search models, or type any name" } else { "Search chats and actions" }, a.query, ui.FieldSpec { h: .Fixed(40.0), style: f }, |move text| Msg.Query { text })
+            v.field("query", if l == .Models || l == .Offer { "Search models, or type any name" } else if l == .Efforts { "How hard it thinks" } else { "Search chats and actions" }, a.query, ui.FieldSpec { h: .Fixed(40.0), style: f }, |move text| Msg.Query { text })
             let items = a.items()
             if items.is_empty() { let s = v.style(ui.Style { pad: ui.Insets.xy(12.0, 8.0), ..words(SOFT, mono(13.0)) }); v.text_box("nothing", "Nothing like that here", .Fill, .Fixed(32.0), s) }
             v.col("items", ui.Box { gap: 1.0 }) { mut v => draw_items(a, items, 11, 73, mut v) }
+            if l == .Models || l == .Offer {
+                v.row("ends", ui.Box { h: .Fixed(38.0), gap: 8.0, align: .Center }) { mut v =>
+                    if l == .Models { press(mut v, "offer", "Turn models on or off", other_button(), .Show { list: .Offer }) } else { press(mut v, "models", "Pick a model", other_button(), .Show { list: .Models }) }
+                    press(mut v, "connect", "Connect a company", other_button(), .Connect)
+                }
+            }
         }
         v.key(.Up, ui.Mods {}, .Up)
         v.key(.Down, ui.Mods {}, .Down)
@@ -442,9 +422,9 @@ fn draw_files(a: App, p: Place, mut v: ui.View<Msg>) {
     if items.is_empty() { return }
     let room = std.num.min(items.len(), 7)
     let over = v.style(ui.Style { overlay: true, blocks_input: false })
-    v.col("mention", ui.Box { style: over, h: .Fill, justify: .End, pad: ui.Insets { left: p.left + p.inner, top: 0.0, right: p.inner, bottom: p.write + FOOT + 12.0 } }) { mut v =>
+    v.col("mention", ui.Box { style: over, h: .Fill, justify: .End, pad: ui.Insets { left: p.left + p.inner, top: 0.0, right: 0.0, bottom: p.write + FOOT + 12.0 } }) { mut v =>
         let s = v.style(sheet_style())
-        v.col("files", ui.Box { style: s, h: .Fixed(room.to_f32() * 33.0 + 24.0), gap: 1.0 }) { mut v => draw_items(a, items, room, (p.cols * 81 - 480) / 78, mut v) }
+        v.col("files", ui.Box { style: s, w: .Fixed(p.wide - p.inner * 2.0), h: .Fixed(room.to_f32() * 33.0 + 24.0), gap: 1.0 }) { mut v => draw_items(a, items, room, (p.cols * 81 - 480) / 78, mut v) }
     }
 }
 
@@ -499,26 +479,6 @@ fn sheet_keys(mut v: ui.View<Msg>) {
     v.key(.Char { ch: ',' }, cmd, .Settings)
 }
 
-fn draw_settings(a: App, mut v: ui.View<Msg>) {
-    let shade = v.style(shade_style())
-    v.col("shade", ui.Box { style: shade, h: .Fill, align: .Center, pad: ui.Insets { left: 0.0, top: std.f32.max(a.h * 0.1, 16.0), right: 0.0, bottom: 0.0 } }) { mut v =>
-        let sheet = v.style(ui.Style { pad: ui.Insets.all(20.0), ..sheet_style() })
-        v.col("sheet", ui.Box { style: sheet, w: .Fixed(560.0), gap: 10.0 }) { mut v =>
-            let h = v.style(words(INK, title(24.0)))
-            v.text_box("title", "WHO DOES IT DRINK FROM?", .Fill, .Fixed(34.0), h)
-            v.col("list", ui.Box { gap: 1.0 }) { mut v => draw_companies(a, 63, mut v) }
-            draw_key(a, false, mut v)
-            v.row("end", ui.Box { h: .Fixed(40.0), align: .Center, justify: .SpaceBetween }) { mut v =>
-                press(mut v, "replay", "Play the opening again", quiet_button(), .Replay)
-                press(mut v, "close", "Done", other_button(), .Escape)
-            }
-        }
-        v.key(.Enter, ui.Mods {}, .SaveKey)
-        sheet_keys(mut v)
-    }
-    v.on_input(|move e| if e.kind is .Down { .. } { .Send(.Escape) } else { .Pass })
-}
-
 fn draw_toast(a: App, mut v: ui.View<Msg>) {
     let over = v.style(ui.Style { overlay: true, blocks_input: false })
     v.col("toast", ui.Box { style: over, h: .Fill, align: .Center, justify: .End, pad: ui.Insets { left: if a.side { SIDE_W } else { 0.0 }, top: 0.0, right: 0.0, bottom: 104.0 } }) { mut v =>
@@ -538,7 +498,7 @@ fn draw_card(a: App, mut v: ui.View<Msg>) {
     v.col("card", ui.Box { style: bg, h: .Fill }) { mut v =>
         let inside = v.style(ui.Style { clip_children: true })
         v.stack("leech", ui.Box { style: inside, h: .Fixed(158.0) }) { mut v =>
-            let t = if a.calm { 0.0 } else { a.opening_time() + a.ticks.to_f32() * 0.03 }
+            let t = if a.calm || a.less { 0.0 } else { a.opening_time() + a.ticks.to_f32() * 0.03 }
             mascot(mut v, CARD_W / 2.0, 82.0, 118.0, a.mouse_x, a.mouse_y, if step == .Done { 1.0 } else { 0.6 }, t)
         }
         let pad = v.style(ui.Style { pad: ui.Insets { left: 32.0, top: 0.0, right: 32.0, bottom: 0.0 } })
@@ -551,7 +511,7 @@ fn draw_card(a: App, mut v: ui.View<Msg>) {
                 .Company => ("WHO DOES IT DRINK FROM?", ["Pick who does the thinking.", "", ""]),
                 .Key => ("OPEN A VEIN", ["${a.name_of(a.keyed)} needs a key.", "", ""]),
                 .Folder => ("WHERE DOES IT LIVE?", ["Pick a folder for it to work in.", "It keeps its chats there, in .leech.", ""]),
-                .Done => ("IT'S HUNGRY", ["Tell it what you want done.", "It asks before it runs, reads or changes anything,", "unless you tell it to stop asking."]),
+                .Done => ("IT'S HUNGRY", ["Tell it what you want done.", "It goes ahead by itself in that folder.", "Settings can make it ask first."]),
             }
             v.text_box("head", head, .Fill, .Fixed(44.0), h)
             v.col("lines", ui.Box {}) { mut v => for i in 0..3u64 { if !lines[i].is_empty() { v.row_at("line", i, ui.Box { h: .Fixed(23.0) }) { mut v => v.text_box("t", lines[i], .Fill, .Fixed(22.0), t) } } } }

@@ -1,0 +1,74 @@
+/// Lets other devices reach this hand, through a program that's already on this computer. The hand itself never
+/// listens on anything but 127.0.0.1.
+namespace leech.hand
+
+/// Why it can't be shared.
+@derive(Eq, Show)
+pub struct NotShared { pub why: str }
+
+/// $1 the program, $2 the port, $3 where what it says goes. It ends when this hand does, however that ends.
+priv const TAILNET: str = r#": >"$3"; hand=$PPID
+( "$1" serve --https="$2" "http://127.0.0.1:$2" >"$3" 2>&1 & t=$!; while kill -0 "$hand" 2>/dev/null && kill -0 "$t" 2>/dev/null; do sleep 1; done; kill "$t" 2>/dev/null; echo ended >>"$3" ) >/dev/null 2>&1 </dev/null &"#
+priv const PUBLIC: str = r#": >"$3"; hand=$PPID
+( "$1" tunnel --no-autoupdate --url "http://127.0.0.1:$2" >"$3" 2>&1 & t=$!; while kill -0 "$hand" 2>/dev/null && kill -0 "$t" 2>/dev/null; do sleep 1; done; kill "$t" 2>/dev/null; echo ended >>"$3" ) >/dev/null 2>&1 </dev/null &"#
+
+/// The address in what cloudflared says.
+priv fn public_address(said: str) -> str {
+    for w in said.replace("\n", " ").replace("|", " ").split(" ") {
+        if w.starts_with("https://") && w.ends_with(".trycloudflare.com") && w != "https://api.trycloudflare.com" { return w.clone() }
+    }
+    ""
+}
+
+/// This computer's name on its tailnet, from `tailscale status --json`.
+priv fn tailnet_name(status: str) -> str {
+    let v = std.json.Value.parse(status) ?? return ""
+    let .Some(me) = v.get_view("Self") else { return "" }
+    let .Some(name) = me.get_view("DNSName") else { return "" }
+    let text = name.as_str() ?? ""
+    if text.ends_with(".") { text[0..text.len() - 1].clone() } else { text }
+}
+
+/// Starts sharing and returns the address, such as `https://box.tail1234.ts.net:8377`.
+pub fn share(how: str, port: u16, records: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { NotShared, std.sys.IoError } {
+    let said = "$records/share.log"
+    if how == "tailscale" {
+        let program = sh(r#"command -v tailscale || { p=/Applications/Tailscale.app/Contents/MacOS/Tailscale; [ -x "$p" ] && echo "$p"; }"#, [])?.trim()
+        if program.is_empty() { fail NotShared { why: "Tailscale isn't installed. Get it at https://tailscale.com/download" } }
+        let name = tailnet_name(sh(r#""$1" status --json 2>/dev/null"#, [program.clone()])?)
+        if name.is_empty() { fail NotShared { why: "Tailscale isn't running, or isn't signed in." } }
+        let _ = sh(TAILNET, [program, "$port", said.clone()])?
+        let _ = heard(said, "https://$name", 10, "Tailscale didn't share this hand.")?
+        return if port == 443 { "https://$name" } else { "https://$name:$port" }
+    }
+    if how == "cloudflared" {
+        let program = sh("command -v cloudflared", [])?.trim()
+        if program.is_empty() { fail NotShared { why: "cloudflared isn't installed. On a Mac: brew install cloudflared" } }
+        let _ = sh(PUBLIC, [program, "$port", said.clone()])?
+        return public_address(heard(said, ".trycloudflare.com", 30, "cloudflared didn't open a tunnel.")?)
+    }
+    fail NotShared { why: "--share takes tailscale or cloudflared." }
+}
+
+/// Waits until the program says `what`. If it ends first, what it said is the reason.
+priv fn heard(path: str, what: str, seconds: u64, why: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { NotShared } {
+    for _ in 0..seconds * 5 {
+        let said = std.text.from_utf8_lossy(std.sys.Fs.read(path) ?? [])
+        if said.contains(what) && (!what.starts_with(".") || !public_address(said).is_empty()) { return said }
+        if said.ends_with("ended\n") { fail NotShared { why: "$why It said:\n${said[0..said.len() - 6]}" } }
+        std.sys.Clock.sleep(std.time.millis(200))
+    }
+    let said = std.text.from_utf8_lossy(std.sys.Fs.read(path) ?? [])
+    fail NotShared { why: "$why It said:\n${said.trim()}" }
+}
+
+/// An address on its own: a scheme and a host, and nothing that could add to a policy or a header.
+pub fn plain_address(a: str) -> bool {
+    let rest = if a.starts_with("https://") { a[8..a.len()].clone() } else if a.starts_with("http://") { a[7..a.len()].clone() } else { return false }
+    if rest.is_empty() { return false }
+    for i in 0..rest.len() {
+        let b = rest.byte(i)
+        if !(b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '-' || b == '.' || b == ':') { return false }
+    }
+    true
+}

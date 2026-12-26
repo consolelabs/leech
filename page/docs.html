@@ -46,7 +46,15 @@
 <div class="code"><pre>curl -fsSL https://leech.console.so/install | sh</pre><button data-copy>copy</button></div>
 <p>This puts <code>leech</code> and <code>leech-hand</code> in <code>~/.leech/bin</code> and adds that folder to your PATH. Run it again to update. Then open a new terminal:</p>
 <div class="code"><pre>leech ~/some/folder</pre><button data-copy>copy</button></div>
-<p>Type <code>/help</code> to see what it can do. Add <code>-c</code> to go on with the last chat in that folder.</p>
+<p>Type <code>/</code> to see what it can do. Add <code>-c</code> to go on with the last chat in that folder.</p>
+<h2>What you can type</h2>
+<div class="tw"><table>
+<tr><th>Type</th><th>What happens</th></tr>
+<tr><td><code>/</code> at the start</td><td>A list of what leech can do, and your own commands</td></tr>
+<tr><td><code>$</code></td><td>Pick a skill to send along</td></tr>
+<tr><td><code>@</code></td><td>Pick a file or picture to send along</td></tr>
+<tr><td><code>!</code> at the start</td><td>Runs a command yourself, right away</td></tr>
+</table></div>
 <h2>Two looks</h2>
 <p>The switch at the top of the app picks between <b>Chat</b> and <b>CLI</b>. Both show the same chat, and switching interrupts nothing. In the CLI look, <code>y</code> and <code>n</code> answer a question while the message box is empty, and <code>/help</code> lists the commands.</p>
 <div class="pn"><span></span><span><a href="#models">Models →</a></span></div>
@@ -54,13 +62,14 @@
 
 <section id="models">
 <h1>Models</h1>
-<p>Pick a company and a model when a chat starts. The chat keeps them. You can type any model name, not only the suggested ones.</p>
+<p>Pick a company and a model when a chat starts. The chat keeps them. You can type any model name, not only the suggested ones, and turn off the ones you don't want to see.</p>
 <div class="tw"><table>
 <tr><th>Company</th><th>What you need</th></tr>
 <tr><td>Free model</td><td>Nothing. GLM-4.7 Flash or eight others, up to a daily limit</td></tr>
 <tr><td>Claude</td><td>API key</td></tr>
 <tr><td>OpenAI</td><td>API key, or a ChatGPT plan in the terminal or on a hand's page</td></tr>
 <tr><td>DeepSeek, OpenRouter, GLM</td><td>API key</td></tr>
+<tr><td>GLM Coding Plan</td><td>The plan's API key</td></tr>
 <tr><td>OpenCode Zen and Go</td><td>API key. In the browser, start the hand with <code>--relay</code></td></tr>
 <tr><td>Ollama</td><td>Nothing. It runs on your computer, and needs <code>OLLAMA_ORIGINS</code> set to this site's address to answer the app here</td></tr>
 </table></div>
@@ -74,10 +83,11 @@
 <div class="tw"><table>
 <tr><th>Tool</th><th>Where</th><th>Asks first</th></tr>
 <tr><td><code>read_file</code>, <code>write_file</code></td><td>The tab. Notes private to the chat</td><td>No</td></tr>
-<tr><td><code>shell</code></td><td>A hand or the terminal</td><td>Yes</td></tr>
-<tr><td><code>read_file</code></td><td>A hand or the terminal. Real files</td><td>Yes</td></tr>
-<tr><td><code>edit_file</code></td><td>A hand or the terminal. Real files</td><td>Yes</td></tr>
+<tr><td><code>shell</code></td><td>A hand, the terminal or the Mac app</td><td>On the page</td></tr>
+<tr><td><code>read_file</code></td><td>A hand, the terminal or the Mac app. Real files</td><td>On the page</td></tr>
+<tr><td><code>edit_file</code></td><td>A hand, the terminal or the Mac app. Real files</td><td>On the page</td></tr>
 </table></div>
+<p>The terminal and the Mac app go ahead by themselves and ask only before a <code>.env</code> file. Type <code>/ask</code> to be asked before commands and changes.</p>
 <h2>Add your own</h2>
 <p>Put a JSON file in a folder and start the hand with <code>--tools that/folder</code>. The file's name is the tool's name. The command gets the input as JSON on stdin.</p>
 <div class="code"><pre>{
@@ -108,6 +118,11 @@
 <h2>A second folder</h2>
 <p>Give it its own name and port.</p>
 <div class="code"><pre>leech-hand --origin <span class="origin">https://leech.console.so</span> --name notes --port 8378 ~/notes</pre><button data-copy>copy</button></div>
+<h2>Another computer</h2>
+<p>Install leech there first. Over SSH, run this on your own computer:</p>
+<div class="code"><pre>ssh -t -L 8379:127.0.0.1:8379 you@server .leech/bin/leech-hand --origin <span class="origin">https://leech.console.so</span> --name server --port 8379 some/folder</pre><button data-copy>copy</button></div>
+<p>Over Tailscale, run this on the other computer, and add the link that has <code>.ts.net</code> in it. Only your own devices can reach it.</p>
+<div class="code"><pre>leech-hand --origin <span class="origin">https://leech.console.so</span> --share tailscale --name server --port 8379 ~/some/folder</pre><button data-copy>copy</button></div>
 <h2>Write your own</h2>
 <p>A hand is an HTTP server on <code>127.0.0.1</code>, in any language.</p>
 <div class="tw"><table>
@@ -154,10 +169,11 @@ npx wrangler@4 deploy</pre><button data-copy>copy</button></div>
 <h1>Safety</h1>
 <ul>
 <li>An approved command can do anything you can. The folder is where it starts, not a sandbox.</li>
-<li>In the terminal, <b>Always</b> stops the questions until you close leech.</li>
+<li>The terminal and the Mac app don't ask before commands and changes unless you type <code>/ask</code>.</li>
 <li>What a tool reads or prints goes to the company whose model you use.</li>
 <li>In the browser, your key stays in the tab's session storage.</li>
-<li>The hand listens only on this computer, and needs the token in its link.</li>
+<li>The hand listens only on this computer unless you start it with <code>--share</code>, and always needs the token in its link.</li>
+<li>In the terminal, a key is only saved if you choose to. Then it's in <code>~/.leech/keys.json</code>, unencrypted and readable only by you.</li>
 <li>Whoever controls the site controls the page that asks you. Only connect a hand to a site you trust.</li>
 <li>Chats are stored unencrypted, in your browser or in <code>.leech</code> in your folder.</li>
 </ul>

@@ -9,6 +9,11 @@ pub enum Key {
     Back, Delete, CutWord, CutLeft, CutRight,
     /// Ctrl-C and Ctrl-D.
     Stop, Eof,
+    Tab, BackTab, PageUp, PageDown,
+    /// Ctrl with a letter that means nothing for the text.
+    Ctrl { letter: u8 },
+    /// The mouse, in a terminal: its wheel, and its button at a column and row from 0.
+    Wheel { up: bool }, Press { x: u64, y: u64 }, Drag { x: u64, y: u64 }, Release { x: u64, y: u64 },
     Other,
 }
 

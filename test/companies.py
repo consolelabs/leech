@@ -74,5 +74,12 @@ threading.Thread(target=proxy.serve_forever, daemon=True).start()
 with open(BIN + '/open', 'w') as f: f.write('#!/bin/sh\nexec curl -sL "$1"\n')
 os.chmod(BIN + '/open', 0o755)
 
+# Most of the tests are about being asked. Without this file leech goes ahead by itself.
+RULES = json.dumps({'asks': 'Each', 'free': []})
+def ask_first(home, rules=RULES):
+    os.makedirs(home + '/.leech', exist_ok=True)
+    with open(home + '/.leech/rules.json', 'w') as f: f.write(rules)
+ask_first(HOME)
+
 # What a program needs to see to end up here.
 ENV = {'PATH': BIN + ':' + os.environ['PATH'], 'HOME': HOME, 'https_proxy': 'http://127.0.0.1:%d' % proxy.server_address[1], 'CURL_CA_BUNDLE': DIR + '/c'}

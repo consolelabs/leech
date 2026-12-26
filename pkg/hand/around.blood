@@ -1,0 +1,162 @@
+/// What's in a folder that a person might point at: its files, the skills and commands that fit there, and
+/// what its AGENTS.md says. Only a person's own picks are read here. The model has tools that ask first.
+namespace leech.hand
+
+@derive(Eq, Show, std.Json)
+pub struct Around { pub files: Vec<str>, pub skills: Vec<leech.Skill>, pub notes: str }
+
+/// What became of a pick. `why` says what's wrong if there's nothing.
+@derive(Eq, Show, std.Json)
+pub struct Picked { pub extra: Option<leech.Extra>, pub why: str = "" }
+
+priv const MOST_FILES: u64 = 5000
+priv const MOST_TEXT: u64 = 200_000
+/// Companies take pictures of up to 5 MB, and base64 makes them a third bigger.
+priv const MOST_IMAGE: u64 = 3_700_000
+
+/// $1 the folder, $2 how many. Git knows what isn't worth showing. Without it, the usual suspects are left out.
+priv const LIST: str = r#"cd "$1" || exit 0
+if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then git -c core.quotepath=off ls-files -co --exclude-standard
+else find . -maxdepth 6 \( -name .git -o -name node_modules -o -name .leech -o -name Library -o -name target \) -prune -o -type f -print 2>/dev/null | sed 's|^\./||'
+fi 2>/dev/null | head -n "$2""#
+
+/// $1 the home folder, $2 the folder worked in. The project's own come last, since the last of a name counts.
+priv const FIND: str = r#"skills() { [ -d "$1" ] && find -L "$1" -maxdepth 3 -name SKILL.md -type f 2>/dev/null | sort | sed "s/^/$2/"; }
+commands() { [ -d "$1" ] && find -L "$1" -maxdepth 2 -name '*.md' -type f 2>/dev/null | sort | sed "s/^/$2/"; }
+for d in .config/opencode/skills .agents/skills .claude/skills .leech/skills; do skills "$1/$d" hs; done
+for d in .config/opencode/commands .claude/commands .leech/commands; do commands "$1/$d" hc; done
+[ "$1" = "$2" ] && exit 0
+for d in .opencode/skills .agents/skills .claude/skills; do skills "$2/$d" ps; done
+for d in .opencode/commands .agents/commands .claude/commands; do commands "$2/$d" pc; done
+exit 0"#
+
+pub fn files_in(folder: str) -> Vec<str> needs { std.sys.Process } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    for l in sh(LIST, [folder.clone(), "$MOST_FILES"])?.split("\n") { if !l.is_empty() && !l.contains("\r") { out.push(l.clone()) } }
+    out
+}
+
+/// A name someone can type after `$` or `/`.
+priv fn typeable(name: str) -> bool {
+    if name.is_empty() || name.len() > 64 { return false }
+    for i in 0..name.len() { let b = name.byte(i); if b <= 32 || b == '/' || b == 127 || b == '"' || b == '<' { return false } }
+    true
+}
+
+pub fn skills_for(home: str, folder: str) -> Vec<leech.Skill> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let found: std.OrderedMap<str, leech.Skill> = std.OrderedMap.new<str, leech.Skill>()
+    for l in sh(FIND, [home.clone(), folder.clone()])?.split("\n") {
+        if l.len() < 4 { continue }
+        let path = l[2..l.len()].clone()
+        let parts = path.split("/")
+        let command = l.byte(1) == 'c'
+        let file = parts[parts.len() - 1].clone()
+        let name = if command { file[0..file.len() - 3].clone() } else { parts[parts.len() - 2].clone() }
+        if !typeable(name) { continue }
+        // What comes with a project can't lead out of it, or a cloned one could have a private file read.
+        if l.byte(0) == 'p' && !stays_in(folder, path) { continue }
+        let got = try std.sys.Fs.read(path)
+        let .Ok(bytes) = got else { continue }
+        let (_, _, about) = leech.front(std.text.from_utf8_lossy(bytes))
+        found.insert("${if command { "/" } else { "\u{24}" }}$name", leech.Skill { name, about, path, command })
+    }
+    let out: Vec<leech.Skill> = []
+    found.for_each(|_, s| { out.push(s.clone()) })
+    out
+}
+
+priv fn stays_in(folder: str, path: str) -> bool needs { std.sys.Fs } {
+    let home = std.sys.Fs.resolve(folder) ?? return false
+    let real = std.sys.Fs.resolve(path) ?? return false
+    real.starts_with("$home/")
+}
+
+/// The folder's AGENTS.md, or else its CLAUDE.md.
+pub fn notes_of(folder: str) -> str needs { std.sys.Fs } {
+    for name in ["AGENTS.md", "CLAUDE.md"] {
+        if !stays_in(folder, "$folder/$name") { continue }
+        let got = try text_of(folder, name)
+        if got is .Ok((_, text)) { return text }
+    }
+    ""
+}
+
+pub fn around(home: str, folder: str) -> Around needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    Around { files: files_in(folder)?, skills: skills_for(home, folder)?, notes: notes_of(folder) }
+}
+
+/// What kind of picture this is, going by how it starts.
+pub fn picture_kind(b: [u8]) -> str {
+    if b.len() < 12 { return "" }
+    if b[0] == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G' { return "image/png" }
+    if b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF { return "image/jpeg" }
+    if b[0] == 'G' && b[1] == 'I' && b[2] == 'F' && b[3] == '8' { return "image/gif" }
+    if b[0] == 'R' && b[1] == 'I' && b[2] == 'F' && b[3] == 'F' && b[8] == 'W' && b[9] == 'E' && b[10] == 'B' && b[11] == 'P' { return "image/webp" }
+    ""
+}
+
+/// `path#20-45` means those lines only.
+priv fn lines_in(pick: str) -> (str, u64, u64) {
+    let parts = pick.split("#")
+    if parts.len() < 2 { return (pick.clone(), 0, 0) }
+    let last = parts[parts.len() - 1].clone()
+    let ends = last.split("-")
+    let from = ends[0].parse_u64() ?? return (pick.clone(), 0, 0)
+    let to = if ends.len() == 2 { ends[1].parse_u64() ?? return (pick.clone(), 0, 0) } else { from }
+    if ends.len() > 2 || from == 0 || to < from { return (pick.clone(), 0, 0) }
+    (pick[0..pick.len() - last.len() - 1].clone(), from, to)
+}
+
+/// Reads a file someone picked, to send along with their message.
+pub fn pick(folder: str, name: str) -> Picked needs { std.sys.Fs, std.sys.Process } {
+    let out = try { read_pick(folder, name)? } catch {
+        Refused { why } => Picked { extra: .None, why: why.clone() }
+        _ => Picked { extra: .None, why: "$name can't be opened." }
+    }
+    out
+}
+
+priv fn read_pick(folder: str, name: str) -> Picked needs { std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError } {
+    let (path, from, to) = if (std.sys.Fs.exists(full_path(folder, name)?) ?? false) { (name.clone(), 0u64, 0u64) } else { lines_in(name) }
+    let full = full_path(folder, path)?
+    let real = std.sys.Fs.resolve(full) ?? fail Refused { why: "There is no file at $path." }
+    no_way_out(folder, path, full, real)?
+    let stat = std.sys.Fs.stat(real)?
+    if stat.kind == .Dir { fail Refused { why: "$path is a folder. Pick a file in it." } }
+    if stat.kind != .File { fail Refused { why: "$path isn't an ordinary file." } }
+    let fd = std.sys.Fs.open(real, .Read)?
+    let start = try std.sys.Fs.read_exact_at(fd, 0, std.num.min(stat.len, 12))
+    std.sys.Fs.close_quiet(move fd)
+    let .Ok(head) = start else { fail Refused { why: "$path can't be opened." } }
+    let media = picture_kind(head)
+    if !media.is_empty() {
+        if stat.len > MOST_IMAGE { fail Refused { why: "$path is too big to send. A picture can have up to 3.7 MB." } }
+        let body = sh(r#"base64 <"$1" | tr -d '\n'"#, [real])?
+        return Picked { extra: .Some(leech.Extra { kind: .Image, name: path, media, body }) }
+    }
+    let (_, text) = text_of(folder, path)?
+    let body = text.clone()
+    if from > 0 {
+        let lines = text.split("\n")
+        if from > lines.len() { fail Refused { why: "$path has only ${lines.len()} lines." } }
+        body = std.text.join(lines[from - 1..std.num.min(to, lines.len())].to_vec(), "\n")
+    }
+    if body.len() > MOST_TEXT { fail Refused { why: "$path is too long to send whole. Name some lines, such as $path#1-400." } }
+    Picked { extra: .Some(leech.Extra { kind: .File, name: name.clone(), body }) }
+}
+
+/// A skill or command someone picked, by its name. Only ones that were found count.
+pub fn pick_skill(skills: [leech.Skill], name: str, command: bool) -> Picked needs { std.sys.Fs } {
+    for s in skills {
+        if s.name != name || s.command != command { continue }
+        let got = try std.sys.Fs.read(s.path)
+        let .Ok(bytes) = got else { return Picked { extra: .None, why: "${s.path} can't be opened." } }
+        if bytes.len() > MOST_TEXT { return Picked { extra: .None, why: "${s.path} is too long to send." } }
+        let (body, _, _) = leech.front(std.text.from_utf8_lossy(bytes))
+        let parts = s.path.split("/")
+        // A skill may come with more files, so the model has to know where it lives.
+        let where = std.text.join(parts[0..parts.len() - 1].to_vec(), "/")
+        return Picked { extra: .Some(leech.Extra { kind: .Skill, name: s.name.clone(), body: if command { body } else { "Its folder is $where\n\n$body" } }) }
+    }
+    Picked { extra: .None, why: "There's no ${if command { "command" } else { "skill" }} called $name." }
+}

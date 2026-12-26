@@ -1,0 +1,90 @@
+/// Which companies are connected, and which of their models are offered.
+namespace leech.host
+
+/// In `~/.leech/models.json`, which the terminal and the Mac app share. Models are on unless they're here.
+@derive(Eq, Show, std.Json)
+pub struct Prefs { pub off: Vec<str> = [], pub more: Vec<str> = [] }
+
+@derive(Eq, Show, std.Json)
+pub struct Saved { pub provider: str, pub key: str }
+
+/// How a company is connected.
+@derive(Copy, Eq, Show)
+pub enum Link { No, Free, Typed, Saved, Plan, Shell }
+
+pub fn Host.prefs(h: Host) -> Prefs needs { std.sys.Fs } { read_json<Prefs>("${h.home}/models.json") ?? Prefs {} }
+
+pub fn Prefs.on(p: Prefs, provider: str, model: str) -> bool { !p.off.contains("$provider/$model") }
+
+/// Turns a model on or off.
+pub fn Host.switch(h: Host, provider: str, model: str, on: bool) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let p = h.prefs()
+    let name = "$provider/$model"
+    let off: Vec<str> = []
+    for o in p.off { if o != name { off.push(o.clone()) } }
+    if !on { off.push(name) }
+    p.off = off
+    h.save("models.json", std.json.encode(p))?
+}
+
+/// A company's suggestions, and the ones someone added by name.
+pub fn Prefs.models(p: Prefs, c: leech.Provider) -> Vec<str> {
+    let out = c.models.clone()
+    for m in p.more { if m.starts_with("${c.id}/") { let name = m[c.id.len() + 1..m.len()].clone(); if !out.contains(name) { out.push(name) } } }
+    out
+}
+
+/// Remembers a model that was typed by name.
+pub fn Host.remember(h: Host, provider: str, model: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let .Some(c) = company_named(provider) else { return }
+    let p = h.prefs()
+    // Companies without suggestions list their own.
+    if model.is_empty() || c.models.is_empty() || p.models(c).contains(model) { return }
+    p.more.push("$provider/$model")
+    h.save("models.json", std.json.encode(p))?
+}
+
+priv fn Host.saved_keys(h: Host) -> Vec<Saved> needs { std.sys.Fs } { read_json<Vec<Saved>>("${h.home}/keys.json") ?? [] }
+
+pub fn Host.saved_key(h: Host, id: str) -> Option<str> needs { std.sys.Fs } {
+    for k in h.saved_keys() { if k.provider == id { return .Some(k.key.clone()) } }
+    .None
+}
+
+/// Keeps a key in a file only this user can read, or with an empty one, forgets it.
+pub fn Host.save_key(h: Host, id: str, key: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let out: Vec<Saved> = []
+    let had = false
+    for k in h.saved_keys() { if k.provider == id { had = true } else { out.push(k.clone()) } }
+    if key.is_empty() && !had { return }
+    if !key.is_empty() { out.push(Saved { provider: id.clone(), key: key.clone() }) }
+    h.save("keys.json", std.json.encode(out))?
+}
+
+pub fn Host.link(h: Host, p: leech.Provider) -> Link needs { std.sys.Fs, std.sys.Env } {
+    if p.keys.is_empty() { return .Free }
+    for k in h.typed { if k.provider == p.id && !k.key.is_empty() { return .Typed } }
+    if h.saved_key(p.id) is .Some(_) { return .Saved }
+    if p.chatgpt && h.plan() is .Some(_) { return .Plan }
+    if !(std.sys.Env.var(p.env) ?? "").trim().is_empty() { return .Shell }
+    .No
+}
+
+pub fn Link.words(l: Link, env: str) -> str {
+    match l {
+        .No => "", .Free => "no key needed", .Typed => "API key, until leech closes", .Saved => "API key", .Plan => "ChatGPT plan", .Shell => "${env} in your shell",
+    }
+}
+
+/// `162400` as `162k`, and `1000000` as `1M`.
+pub fn short(n: u64) -> str {
+    if n < 1000 { return "$n" }
+    if n < 1_000_000 { return if n < 100_000 && n % 1000 >= 100 { "${n / 1000}.${n % 1000 / 100}k" } else { "${n / 1000}k" } }
+    if n % 1_000_000 >= 100_000 { "${n / 1_000_000}.${n % 1_000_000 / 100_000}M" } else { "${n / 1_000_000}M" }
+}
+
+/// How full a chat is, such as `12.4k (1%)`. Without a percentage if nobody knows what the model holds.
+pub fn fullness(u: leech.Usage) -> str {
+    if u.used == 0 { return "" }
+    if u.context == 0 { short(u.used) } else { "${short(u.used)} (${u.used * 100 / u.context}%)" }
+}

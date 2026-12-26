@@ -1,0 +1,91 @@
+/// When leech asks before it does something. It's the same for every model.
+namespace leech.host
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Asks {
+    /// Before everything.
+    Each,
+    /// Before commands and changes. It reads what's in the folder by itself.
+    Changes,
+    /// Only before it touches a file such as `.env`.
+    Secrets,
+}
+
+/// In `~/.leech/rules.json`, never in the folder: a cloned repository could bring its own.
+@derive(Eq, Show, std.Json)
+pub struct Rules {
+    pub asks: Asks = .Secrets,
+    /// Folders where someone said Always.
+    pub free: Vec<str> = [],
+}
+
+/// A file that can't be read may have said to ask, so then it asks.
+pub fn read_rules(home: str) -> Rules needs { std.sys.Fs } {
+    let there = std.sys.Fs.exists("$home/rules.json") ?? true
+    read_json<Rules>("$home/rules.json") ?? Rules { asks: if there { .Each } else { .Secrets } }
+}
+
+pub fn Host.asks_in(h: Host, folder: str) -> Asks { if h.rules.free.contains(folder) { .Secrets } else { h.rules.asks } }
+
+/// Whether leech goes ahead by itself in a folder.
+pub fn Host.free(h: Host, folder: str) -> bool { h.asks_in(folder) == .Secrets }
+
+pub fn Host.set_rules(mut h: Host, asks: Asks) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    // Another leech may have changed them meanwhile.
+    h.rules = read_rules(h.home)
+    h.rules.asks = asks
+    h.save("rules.json", std.json.encode(h.rules))?
+}
+
+/// Always, for one folder, or no longer.
+pub fn Host.set_free(mut h: Host, folder: str, on: bool) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    h.rules = read_rules(h.home)
+    let free: Vec<str> = []
+    for f in h.rules.free { if f != folder { free.push(f.clone()) } }
+    if on { free.push(folder.clone()) }
+    h.rules.free = free
+    if !on && h.rules.asks == .Secrets { h.rules.asks = .Changes }
+    h.save("rules.json", std.json.encode(h.rules))?
+}
+
+/// Whether a file's name says it holds secrets.
+pub fn secret(path: str) -> bool {
+    let parts = path.split("/")
+    let name = std.text.ascii_lower_str(parts[parts.len() - 1])
+    if name == ".env.example" || name == ".env.sample" || name == ".env.template" { return false }
+    name.ends_with(".env") || name.starts_with(".env.") || name.starts_with(".env*")
+}
+
+/// Whether a command names such a file. It can't see one that's named in a roundabout way.
+fn names_secret(command: str) -> bool {
+    let word = ""
+    for ch in "$command ".chars() {
+        let part_of = ch > 127 || ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '.' || ch == '/' || ch == '_' || ch == '-' || ch == '*'
+        if part_of { word.push_char(ch); continue }
+        if secret(word) { return true }
+        word = ""
+    }
+    false
+}
+
+/// The file a call is about.
+pub fn path_of(input: str) -> Option<str> {
+    let parsed = try std.json.Value.parse(input)
+    if parsed is .Ok(v) && v.get_view("path") is .Some(s) { return s.as_str() }
+    .None
+}
+
+/// Whether a call goes ahead without asking. What can't be understood is asked about.
+fn Host.lets(h: Host, folder: str, tool: str, input: str) -> bool needs { std.sys.Fs } {
+    let asks = h.asks_in(folder)
+    if asks == .Each { return false }
+    if tool == "read_file" || tool == "edit_file" {
+        let .Some(path) = path_of(input) else { return false }
+        let .Some(real) = leech.hand.real_path(folder, path) else { return false }
+        if secret(path) || secret(real) || leech.hand.inside(h.home, real) { return false }
+        return asks == .Secrets || tool == "read_file" && leech.hand.inside(folder, real)
+    }
+    if asks != .Secrets { return false }
+    if tool == "shell" { return if command_of(input) is .Some(c) { !names_secret(c) } else { false } }
+    true
+}

@@ -1,0 +1,167 @@
+/// Lists that open over the chat: commands, models, companies, chats. What's typed narrows them.
+namespace leech.cli
+
+@derive(Copy, Eq, Show)
+enum Kind { Commands, Models, Offer, Chats, Effort, Connect, Method, Key, Keep, Skills, Help }
+
+@derive(Eq, Show)
+struct Entry { label: str, side: str = "", value: str, group: str = "" }
+
+struct Dialog {
+    kind: Kind,
+    title: str,
+    entries: Vec<Entry> = [],
+    at: u64 = 0,
+    query: leech.host.Draft = leech.host.Draft { text: "", at: 0 },
+    /// The company it's about, and the key that was typed for it.
+    about: str = "",
+    key: str = "",
+    foot: str = "",
+}
+
+/// What leech does itself, by the name typed after `/`.
+const ACTIONS: [(str, str); 15] = [
+    ("new", "Start a new chat"), ("chats", "Open an older chat"), ("models", "Pick a model"), ("effort", "Set how hard it thinks"),
+    ("connect", "Connect a company, or change its key"), ("offer", "Turn models on or off"), ("skills", "See the skills found here"),
+    ("usage", "See how much this chat takes up"), ("copy", "Copy the last reply"), ("ask", "Ask before every command again"),
+    ("login", "Use your ChatGPT plan"), ("logout", "Stop using your ChatGPT plan"), ("init", "Write an AGENTS.md for this folder"), ("help", "See the keys"), ("quit", "Close leech"),
+]
+
+/// Other names people know these by.
+fn action_named(word: str) -> str {
+    for (from, to) in [("clear", "new"), ("sessions", "chats"), ("resume", "chats"), ("model", "models"), ("key", "connect"), ("providers", "connect"), ("variants", "effort"), ("exit", "quit"), ("q", "quit"), ("context", "usage"), ("status", "usage")] { if word == from { return to.clone() } }
+    for (name, _) in ACTIONS { if word == name { return name.clone() } }
+    ""
+}
+
+fn actions() -> Vec<leech.host.Hint> {
+    let out: Vec<leech.host.Hint> = []
+    for (name, about) in ACTIONS { out.push(leech.host.Hint { kind: .Action, name: name.clone(), about: about.clone() }) }
+    out
+}
+
+fn Dialog.found(d: Dialog) -> Vec<Entry> {
+    if d.kind == .Key { return [] }
+    let out: Vec<Entry> = []
+    let words = std.text.ascii_lower_str(d.query.text).split(" ")
+    for e in d.entries {
+        let text = std.text.ascii_lower_str("${e.label} ${e.side} ${e.group}")
+        let all = true
+        for w in words { if !w.is_empty() && !text.contains(w) { all = false } }
+        if all { out.push(e.clone()) }
+    }
+    out
+}
+
+fn commands() -> Dialog {
+    let rows: Vec<Entry> = []
+    for (name, about) in ACTIONS {
+        let group = if name == "models" || name == "effort" || name == "connect" || name == "offer" || name == "login" || name == "logout" { "Models" } else if name == "help" || name == "quit" { "leech" } else { "Chat" }
+        rows.push(Entry { label: about.clone(), side: "/$name", value: name.clone(), group })
+    }
+    // Grouped, in the order the groups first come up.
+    let out: Vec<Entry> = []
+    for g in ["Chat", "Models", "leech"] { for r in rows { if r.group == g { out.push(r.clone()) } } }
+    Dialog { kind: .Commands, title: "Commands", entries: out }
+}
+
+priv fn tick(on: bool) -> str { if on { "● " } else { "○ " } }
+
+fn App.connect_box(a: App) -> Dialog needs { std.sys.Fs, std.sys.Env } {
+    let rows: Vec<Entry> = []
+    for on in [true, false] {
+        for p in leech.host.companies() {
+            let link = a.host.link(p)
+            if (link != .No) != on { continue }
+            let side = if on { link.words(p.env) } else if p.chatgpt { "ChatGPT plan or API key" } else { "API key" }
+            rows.push(Entry { label: "${tick(on)}${p.name}", side, value: p.id.clone(), group: if on { "Connected" } else { "Not connected" } })
+        }
+    }
+    Dialog { kind: .Connect, title: "Connect a company", entries: rows, foot: "enter connect or change" }
+}
+
+fn App.method_box(a: App, p: leech.Provider) -> Dialog needs { std.sys.Fs, std.sys.Env } {
+    let link = a.host.link(p)
+    let rows: Vec<Entry> = []
+    if link != .No { rows.push(Entry { label: "Pick one of its models", value: "models" }) }
+    if p.chatgpt && link != .Plan { rows.push(Entry { label: "Sign in with ChatGPT", side: "uses your plan", value: "plan" }) }
+    if !p.keys.is_empty() { rows.push(Entry { label: if link == .Typed || link == .Saved { "Change the API key" } else { "Use an API key" }, side: "pay as you go", value: "key" }) }
+    if link == .Plan || link == .Typed || link == .Saved { rows.push(Entry { label: "Disconnect", value: "off" }) }
+    Dialog { kind: .Method, title: p.name.clone(), entries: rows, about: p.id.clone() }
+}
+
+fn key_box(p: leech.Provider) -> Dialog { Dialog { kind: .Key, title: "${p.name} API key", about: p.id.clone(), foot: "enter save" } }
+
+fn keep_box(p: leech.Provider, key: str) -> Dialog {
+    Dialog { kind: .Keep, title: "Keep this key?", about: p.id.clone(), key: key.clone(), entries: [
+        Entry { label: "Keep it on this computer", side: "only you can read it", value: "keep" },
+        Entry { label: "Only until leech closes", value: "typed" },
+    ] }
+}
+
+/// Every connected company's models that are turned on. Ollama and a plan say themselves what they have.
+fn App.models_box(a: App) -> Dialog needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env } fails { std.sys.IoError, std.os.Errno } {
+    let prefs = a.host.prefs()
+    let rows: Vec<Entry> = []
+    for p in leech.host.companies() {
+        if a.host.link(p) == .No { continue }
+        for n in a.names_of(p, prefs)? {
+            if !prefs.on(p.id, n) { continue }
+            let f = leech.facts_of(p.id, n)
+            let side = if f.context > 0 { "${leech.host.short(f.context)}${if f.images { ", pictures" } else { "" }}" } else { "" }
+            rows.push(Entry { label: n.clone(), side, value: "${p.id}/$n", group: p.name.clone() })
+        }
+    }
+    Dialog { kind: .Models, title: "Pick a model", entries: rows, foot: "enter pick   ctrl+o turn on or off   ctrl+x connect more" }
+}
+
+fn App.offer_box(a: App) -> Dialog needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env } fails { std.sys.IoError, std.os.Errno } {
+    let prefs = a.host.prefs()
+    let rows: Vec<Entry> = []
+    for p in leech.host.companies() {
+        if a.host.link(p) == .No { continue }
+        for n in a.names_of(p, prefs)? { rows.push(Entry { label: "${tick(prefs.on(p.id, n))}$n", value: "${p.id}/$n", group: p.name.clone() }) }
+    }
+    Dialog { kind: .Offer, title: "Models that are offered", entries: rows, foot: "enter turn on or off" }
+}
+
+priv fn App.names_of(a: App, p: leech.Provider, prefs: leech.host.Prefs) -> Vec<str> needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+    let names = prefs.models(p)
+    let from = a.host.list_at(p)
+    if from.is_empty() { return names }
+    let more = leech.host.listed(leech.host.fetch(a.room.asks("side"), from, a.host.list_headers(p), "", "application/json")?)
+    if more.is_empty() { names } else { more }
+}
+
+fn App.chats_box(a: App, now: str) -> Dialog needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let rows: Vec<Entry> = []
+    for k in a.room.chats()? { rows.push(Entry { label: "${if k.id == now { "● " } else { "" }}${k.title}", side: leech.host.ago(leech.host.now(), k.at), value: k.id.clone() }) }
+    Dialog { kind: .Chats, title: "Chats in this folder", entries: rows }
+}
+
+fn effort_box(levels: [str], now: str, fresh: bool) -> Dialog {
+    let rows: Vec<Entry> = []
+    if fresh { rows.push(Entry { label: "${tick(now.is_empty())}default", side: "what the model usually does", value: "" }) }
+    for l in levels { rows.push(Entry { label: "${tick(l == now)}$l", value: l.clone() }) }
+    Dialog { kind: .Effort, title: "How hard should it think?", entries: rows }
+}
+
+fn skills_box(skills: [leech.Skill]) -> Dialog {
+    let rows: Vec<Entry> = []
+    for command in [false, true] {
+        for s in skills { if s.command == command { rows.push(Entry { label: "${if command { "/" } else { "\u{24}" }}${s.name}", side: s.about.replace("\n", " "), value: "${if command { "/" } else { "\u{24}" }}${s.name}", group: if command { "Commands" } else { "Skills" } }) } }
+    }
+    Dialog { kind: .Skills, title: "Skills and commands", entries: rows, foot: "enter use" }
+}
+
+fn help_box() -> Dialog {
+    let rows: Vec<Entry> = []
+    for (keys, does, group) in [
+        ("/", "commands", "While writing"), ("\u{24}", "skills", "While writing"), ("@", "files and pictures", "While writing"), ("!", "run a command yourself", "While writing"),
+        ("ctrl+j", "new line", "While writing"), ("ctrl+v", "paste a picture", "While writing"), ("up, down", "what you said before", "While writing"),
+        ("ctrl+p", "all commands", "Anywhere"), ("ctrl+t", "think harder or less", "Anywhere"), ("ctrl+x n", "new chat", "Anywhere"), ("ctrl+x l", "older chats", "Anywhere"), ("ctrl+x m", "models", "Anywhere"),
+        ("page up, page down", "scroll, and so does the wheel", "Anywhere"), ("drag", "copy", "Anywhere"), ("esc", "stop", "Anywhere"), ("ctrl+c twice", "close leech", "Anywhere"),
+        ("y, a, n", "yes, always, no", "When it asks"),
+    ] { rows.push(Entry { label: does.clone(), side: keys.clone(), value: "", group: group.clone() }) }
+    Dialog { kind: .Help, title: "Keys", entries: rows }
+}

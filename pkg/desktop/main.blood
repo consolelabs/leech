@@ -8,7 +8,7 @@ fn seconds(s: f32) -> u64 { (s * 1.0e9).to_u64() }
 
 /// Which windows there are now, and what wakes the app up.
 fn shell(a: App, mut sh: ui.app.Shell<Win, Msg>) {
-    let motion: ui.MotionPref = if a.calm { .Reduced } else { .Full }
+    let motion: ui.MotionPref = if a.calm || a.less { .Reduced } else { .Full }
     let t = a.opening_time()
     let playing = a.opening is .Some(_) && t < leech.desktop.scene.OVER
     let steps = a.step is .Some(_) && (a.opening is .None || t >= leech.desktop.scene.SWALLOWED)
@@ -31,6 +31,11 @@ fn shell(a: App, mut sh: ui.app.Shell<Win, Msg>) {
     if a.works || steps && !a.calm { sh.every("beat", std.time.millis(if a.works { 60 } else { 40 }), .Beat) }
     else if a.typing && a.focused { sh.every("blink", std.time.millis(90), .Beat) }
     if !a.toast.is_empty() { sh.at("toast", a.toast_until, .Beat) }
+    for fd in a.wires { sh.fd(fd, .Beat) }
+    if a.tab_at() is .Some(i) && a.has_panel() && a.tabs[i].kind == .Terminal && a.focused { sh.every("cursor", std.time.millis(265), .Beat) }
+    if a.on_web() { sh.every("page", std.time.millis(300), .Beat) }
+    // For automations, and the days the chats are sorted by.
+    sh.every("minute", std.time.millis(20000), .Beat)
 }
 
 fn fonts(mut r: ui.app.Runner<Win, Msg>, dir: str) needs { ui.WindowHost } {
@@ -56,24 +61,41 @@ fn still() -> bool needs { std.sys.Process } {
 }
 
 /// What a turn of the loop does besides drawing: carries out wishes and looks in on the chats.
-fn turn(mut e: Engine, mut a: App, mut r: ui.app.Runner<Win, Msg>) needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Net, ui.desktop.CredentialHost, ui.desktop.Host } {
+fn turn(mut e: Engine, mut a: App, mut r: ui.app.Runner<Win, Msg>) needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Net, ui.desktop.CredentialHost, ui.desktop.Host, pty.PtySys, std.os.Libc, Mac } {
     let paste = a.wishes.contains(.Paste)
     // The system's folder panel would open behind the steps.
     let picks = a.step is .Some(_) && a.wishes.contains(.PickFolder)
     if picks { for id in [Win.Over, Win.Card, Win.Dim] { let _ = r.with_window(id, |mut w| w.set_visible(false)) } }
+    let paste_term = a.wishes.contains(.PasteTerm)
     let copies = e.serve(mut a)
     if picks { for id in [Win.Dim, Win.Card] { let _ = r.with_window(id, |mut w| w.set_visible(true)) }; if a.opening is .Some(_) { a.opening = .None } }
     let got = ""
     let _ = r.with_window(.Main, |mut w| {
         for c in copies { let _ = w.clipboard_write(c) }
-        if paste && w.clipboard_read() is .Some(t) { got = t.replace("\r\n", "\n").replace("\r", "\n") }
+        if paste_term && w.clipboard_read() is .Some(t) && !t.is_empty() { a.to_term(.Paste(t)) }
+        if paste && w.clipboard_read() is .Some(t) && !t.is_empty() { got = t.replace("\r\n", "\n").replace("\r", "\n") }
     })
+    if paste && got.is_empty() { e.paste_picture(mut a); r.invalidate_all() }
     if !got.is_empty() { a.edit(.Text { text: got }, false); r.invalidate_all() }
     if e.step(mut a) || !copies.is_empty() { r.invalidate_all() }
+    let window = r.window_handle(.Main)
+    if window != 0 {
+        let _ = Mac.watch(window)
+        if a.tend_web(window) { r.invalidate(.Main) }
+        let (drawn, copied) = e.tend_terms(mut a)
+        if drawn { r.invalidate(.Main) }
+        let _ = r.with_window(.Main, |mut w| { for c in copied { let _ = w.clipboard_write(c) } })
+        a.gone_tabs = []
+        a.wires = e.wires()
+    }
     a.works = e.works()
-    if a.side != e.settings.side { e.settings.side = a.side; let _: Option<()> = try e.save() }
-    a.now = std.sys.Clock.now()
+    let s = Settings { folders: e.settings.folders.clone(), keys: e.settings.keys.clone(), welcomed: e.settings.welcomed, side: a.side, details: a.details, wide: a.wide.to_u64(), active: a.active, unfolded: a.unfolded, notify: a.notify, calm: a.less, size: a.size }
+    if !a.grabbed && s != e.settings { e.settings = s; let _: Option<()> = try e.save() }
+    a.tell_time()
+    e.run_plans(mut a)
     if !a.toast.is_empty() && a.now >= a.toast_until { a.toast = ""; r.invalidate_all() }
+    if !r.is_open(.Main) { a.placed = false; a.sized = 1000 }
+    if r.is_open(.Main) && a.sized != a.size { let size = a.size; let _ = r.with_window(.Main, |mut w| { let _ = w.set_ui_scale(size) }); a.sized = size; a.stale = true; r.invalidate_all() }
     if !r.is_open(.Main) { a.placed = false } else if !a.placed { a.placed = r.send(mut a, .Main, .Ready, on); r.invalidate(.Main) }
     if a.opening is .Some(_) {
         if !a.measured {
@@ -96,14 +118,22 @@ pub fn main() -> u8 needs { std.sys.Env } {
     provide { std.sys.Host } {
         let home = "${std.sys.Env.var("HOME") ?? "."}/.leech"
         if args.len() > 0 && args[0] == "--drive" {
-            provide { ui.WindowHost, ui.desktop.CredentialHost.Memory, ui.desktop.Host.Memory } { return drive(home, args[1..].to_vec()) }
+            provide { ui.WindowHost, ui.desktop.CredentialHost.Memory, ui.desktop.Host.Memory, pty.PtySys, std.os.Libc, Mac } { return drive(home, args[1..].to_vec()) }
         }
-        provide { ui.WindowHost, ui.desktop.CredentialHost.Live, ui.desktop.Host.Live } { return live(home) }
+        provide { ui.WindowHost, ui.desktop.CredentialHost.Live, ui.desktop.Host.Live, pty.PtySys, std.os.Libc, Mac } { return live(home) }
     }
 }
 
-fn begin(mut e: Engine, mut a: App) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env, ui.desktop.CredentialHost } {
+fn App.tell_time(mut a: App) needs { std.sys.Clock } {
     a.now = std.sys.Clock.now()
+    let wall = std.sys.Clock.wall()
+    a.wall = (wall.ns / 1_000_000_000).to_u64()
+    a.zone = std.sys.Clock.zone_offset(wall) ?? 0
+}
+
+fn begin(mut e: Engine, mut a: App) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env, ui.desktop.CredentialHost } {
+    a.tell_time()
+    a.plans = leech.host.read_json<Vec<Plan>>("${e.host.home}/automations.json") ?? []
     e.show_companies(mut a)
     a.company = e.host.choice.provider.clone()
     a.model = e.host.choice.model.clone()
@@ -115,10 +145,18 @@ fn begin(mut e: Engine, mut a: App) needs { std.sys.Fs, std.sys.Process, std.sys
     }
     a.welcomed = e.settings.welcomed
     a.side = e.settings.side
+    a.details = e.settings.details
+    a.wide = std.f32.max(e.settings.wide.to_f32(), PANEL_W)
+    a.active = e.settings.active
+    a.unfolded = e.settings.unfolded
+    a.notify = e.settings.notify
+    a.less = e.settings.calm
+    a.size = std.num.min(std.num.max(e.settings.size, 800), 1500)
+    a.asks = e.host.rules.asks
     if !a.welcomed { a.opening = .Some(a.now); a.step = .Some(.Hello) }
 }
 
-fn live(home: str) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Net, ui.desktop.CredentialHost, ui.desktop.Host } {
+fn live(home: str) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Net, ui.desktop.CredentialHost, ui.desktop.Host, pty.PtySys, std.os.Libc, Mac } {
     let r = ui.app.Runner.open<Win, Msg>()
     defer r.close()
     fonts(mut r, assets())

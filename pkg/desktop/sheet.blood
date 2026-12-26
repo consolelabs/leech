@@ -1,0 +1,250 @@
+/// What the right side shows besides the chat: changes, files and the folder's tree, all laid out as lines.
+namespace leech.desktop
+
+/// The size text is drawn at. Letters are all six tenths as wide as they are tall.
+@derive(Copy)
+struct Grid { pt: f32, col: f32, line: f32 }
+
+const BIG: Grid = Grid { pt: 13.5, col: 8.1, line: 22.0 }
+const SMALL: Grid = Grid { pt: 12.5, col: 7.5, line: 20.0 }
+
+/// Lines that can be scrolled and selected.
+struct Sheet {
+    page: Page = Page {},
+    down: f32 = 0.0,
+    across: f32 = 0.0,
+    from: Option<Spot> = .None,
+    to: Option<Spot> = .None,
+    pulling: bool = false,
+    over: str = "",
+    /// Parts that aren't as they'd usually be.
+    folded: Vec<u64> = [],
+    /// Columns at the start of every line that aren't copied.
+    gutter: u64 = 0,
+}
+
+const EDGE_IN: f32 = 10.0
+
+fn Page.widest(p: Page) -> u64 {
+    let n: u64 = 0
+    for part in p.parts { for l in part.lines { if l.runs.len() > 0 { let r = l.runs[l.runs.len() - 1]; n = std.num.max(n, r.col + r.wide) } } }
+    n
+}
+
+fn Page.of(move parts: Vec<Part>) -> Page {
+    let starts: Vec<u64> = [0]
+    let at: u64 = 0
+    for x in parts { at = at + x.lines.len(); starts.push(at) }
+    Page { parts, starts, cols: 0 }
+}
+
+fn Sheet.spot(s: Sheet, x: f32, y: f32) -> Spot {
+    let last = s.page.count()
+    let line = (y + s.down) / SMALL.line
+    let col = std.f32.max((x - EDGE_IN + s.across) / SMALL.col, 0.0).to_u64()
+    if line < 0.0 || last == 0 { return Spot { line: 0, col: 0 } }
+    if line.to_u64() >= last { Spot { line: last - 1, col: 100000 } } else { Spot { line: line.to_u64(), col } }
+}
+
+fn Sheet.wheel(mut s: Sheet, dx: f32, dy: f32, wide: f32, high: f32) {
+    let end = std.f32.max(s.page.count().to_f32() * SMALL.line + 24.0 - high, 0.0)
+    let side = std.f32.max(s.page.widest().to_f32() * SMALL.col + EDGE_IN * 3.0 - wide, 0.0)
+    s.down = std.f32.min(std.f32.max(s.down + dy, 0.0), end)
+    s.across = std.f32.min(std.f32.max(s.across + dx, 0.0), side)
+}
+
+fn Sheet.picked(s: Sheet) -> str {
+    if s.from is .Some(x) && s.to is .Some(y) && x != y { s.page.text(x, y, s.gutter) } else { "" }
+}
+
+// ---- files
+
+fn language_of(path: str) -> str {
+    let name = short(path)
+    let at = name.rfind(".") ?? return ""
+    std.text.ascii_lower_str(name[at + 1..name.len()].clone())
+}
+
+/// More than this isn't laid out: a window full of it would only be slow.
+const MOST_LINES: u64 = 6000
+const MOST_WIDE: u64 = 1000
+
+priv fn number(n: u64, wide: u64) -> str { let s = "$n"; "${" ".repeat(wide - std.num.min(s.len(), wide))}$s  " }
+
+priv fn colored(mut lexer: syntax.Lexer, line: str) -> Vec<leech.host.Cell> {
+    let l = if line.len() > MOST_WIDE { "${line[0..line.floor_char_boundary(MOST_WIDE)]}…" } else { line.clone() }
+    if l.contains("\t") { l = l.replace("\t", "    ") }
+    let spans: Vec<syntax.Span> = []
+    syntax.lex_line(mut lexer, l, mut spans)
+    let out: Vec<leech.host.Cell> = []
+    for s in spans { append(mut out, cells(l[s.start..s.end].clone(), tone(s.tone))) }
+    out
+}
+
+/// A file with its lines numbered.
+fn file_sheet(path: str, text: str) -> Sheet {
+    let p = Part.new(0)
+    let lines = text.split("\n")
+    let n = if text.ends_with("\n") { lines.len() - 1 } else { lines.len() }
+    let wide = "$n".len()
+    let lexer = syntax.start(language_of(path))
+    for i in 0..std.num.min(n, MOST_LINES) {
+        let line = cells(number(i + 1, wide), "dim")
+        append(mut line, colored(mut lexer, lines[i]))
+        p.lines.push(Line { left: 0, runs: runs(line), soft: false })
+    }
+    if n > MOST_LINES { p.lines.push(Line { left: 0, runs: runs(cells("${n - MOST_LINES} more lines aren't shown", "soft")), soft: false }) }
+    Sheet { page: Page.of([move p]), gutter: wide + 2 }
+}
+
+fn told_sheet(text: str) -> Sheet {
+    let p = Part.new(0)
+    p.gap()
+    for l in text.split("\n") { p.lines.push(Line { left: 0, runs: runs(cells(l, "soft")), soft: false }) }
+    Sheet { page: Page.of([move p]) }
+}
+
+// ---- changes
+
+/// One line of a change: `+`, `-`, a space for what's around it, or `@` where some are left out.
+struct Mend { mark: u8, at: u64, text: str }
+struct Diff { path: str, added: u64 = 0, removed: u64 = 0, lines: Vec<Mend> = [], note: str = "" }
+
+priv fn count_in(word: str) -> (u64, u64) {
+    let parts = word[1..word.len()].clone().split(",")
+    (parts[0].parse_u64() ?? 0, if parts.len() > 1 { parts[1].parse_u64() ?? 0 } else { 1 })
+}
+
+/// Reads what `git diff` prints.
+fn diffs_of(text: str) -> Vec<Diff> {
+    let out: Vec<Diff> = []
+    let old: u64 = 0
+    let new: u64 = 0
+    let old_left: u64 = 0
+    let new_left: u64 = 0
+    for l in text.split("\n") {
+        if old_left == 0 && new_left == 0 && l.starts_with("diff --git ") {
+            let at = l.rfind(" b/") ?? 10
+            out.push(Diff { path: l[at + 3..l.len()].clone() })
+            continue
+        }
+        let n = out.len()
+        if n == 0 { continue }
+        if old_left > 0 || new_left > 0 {
+            let mark: u8 = if l.is_empty() { ' ' } else { l.byte(0) }
+            if mark == '\\' { continue }
+            let rest = if l.is_empty() { "" } else { l[1..l.len()].clone() }
+            if mark == '+' { out[n - 1].lines.push(Mend { mark, at: new, text: rest }); out[n - 1].added = out[n - 1].added + 1; new = new + 1; new_left = new_left.saturating_sub(1) }
+            else if mark == '-' { out[n - 1].lines.push(Mend { mark, at: old, text: rest }); out[n - 1].removed = out[n - 1].removed + 1; old = old + 1; old_left = old_left.saturating_sub(1) }
+            else { out[n - 1].lines.push(Mend { mark: ' ', at: new, text: rest }); old = old + 1; new = new + 1; old_left = old_left.saturating_sub(1); new_left = new_left.saturating_sub(1) }
+            continue
+        }
+        if l.starts_with("@@ ") {
+            let words = l.split(" ")
+            if words.len() < 3 { continue }
+            let (a, b) = count_in(words[1])
+            let (c, d) = count_in(words[2])
+            old = a; old_left = b; new = c; new_left = d
+            if !out[n - 1].lines.is_empty() || c > 1 { out[n - 1].lines.push(Mend { mark: '@', at: c, text: "" }) }
+        }
+        else if l.starts_with("+++ b/") { out[n - 1].path = l[6..l.len()].clone().trim_end() }
+        else if l.starts_with("rename from ") { out[n - 1].note = "was ${l[12..l.len()]}" }
+        else if l.starts_with("deleted file") { out[n - 1].note = "deleted" }
+        else if l.starts_with("new file") { out[n - 1].note = "new" }
+        else if l.starts_with("Binary files ") { out[n - 1].note = "not text" }
+    }
+    out
+}
+
+/// What leech changed in this chat, for a folder without Git.
+fn diffs_from(changes: Vec<Change>) -> Vec<Diff> {
+    let out: Vec<Diff> = []
+    for c in changes {
+        let d = Diff { path: c.path.clone(), note: if c.old.is_empty() { "new" } else { "" } }
+        let at: u64 = 1
+        if !c.old.is_empty() { for l in c.old.trim_end().split("\n") { d.lines.push(Mend { mark: '-', at, text: l.clone() }); at = at + 1; d.removed = d.removed + 1 } }
+        at = 1
+        if !c.new.is_empty() { for l in c.new.trim_end().split("\n") { d.lines.push(Mend { mark: '+', at, text: l.clone() }); at = at + 1; d.added = d.added + 1 } }
+        out.push(d)
+    }
+    out
+}
+
+fn counted(diffs: Vec<Diff>) -> (u64, u64) { let a: u64 = 0; let r: u64 = 0; for d in diffs { a = a + d.added; r = r + d.removed }; (a, r) }
+
+/// Many files start folded, a few start open.
+fn diff_sheet(diffs: Vec<Diff>, folded: Vec<u64>) -> Sheet {
+    let parts: Vec<Part> = []
+    let total: u64 = 0
+    for d in diffs { total = total + d.lines.len() }
+    let open_first = total <= 400
+    let widest: u64 = 60
+    for i in 0..diffs.len() {
+        let d = diffs[i]
+        let p = Part.new(0)
+        let open = open_first != folded.contains(i)
+        let head = cells("${if open { "▾" } else { "▸" }} ", "fold:$i")
+        append(mut head, cells(d.path, "fold:$i"))
+        if d.added > 0 { append(mut head, cells("  +${d.added}", "add")) }
+        if d.removed > 0 { append(mut head, cells("  −${d.removed}", "hot")) }
+        if !d.note.is_empty() { append(mut head, cells("  ${d.note}", "soft")) }
+        if d.note != "deleted" { append(mut head, cells("  ", "")); append(mut head, cells("Open", "open:${d.path}")) }
+        p.lines.push(Line { left: 0, runs: runs(head), soft: false })
+        if open {
+            let lexer = syntax.start(language_of(d.path))
+            for n in 0..std.num.min(d.lines.len(), MOST_LINES) {
+                let m = d.lines[n]
+                if m.mark == '@' { p.lines.push(Line { left: 0, runs: runs(cells("  ⋯", "dim")), soft: false }); continue }
+                let sign = if m.mark == '+' { "+" } else if m.mark == '-' { "-" } else { " " }
+                let line = cells(number(m.at, 5), "dim")
+                append(mut line, cells("$sign ", if m.mark == '+' { "add" } else { "hot" }))
+                append(mut line, colored(mut lexer, m.text))
+                let at = p.lines.len()
+                p.lines.push(Line { left: 0, runs: runs(line), soft: false })
+                if m.mark == ' ' { continue }
+                let fill: Fill = if m.mark == '+' { .New } else { .Old }
+                let last = p.blocks.len()
+                if last > 0 && p.blocks[last - 1].fill == fill && p.blocks[last - 1].to == at { p.blocks[last - 1].to = at + 1 } else { p.blocks.push(Block { fill, from: at, to: at + 1, left: 0, wide: 0 }) }
+            }
+            if d.lines.is_empty() { p.lines.push(Line { left: 0, runs: runs(cells("  Nothing in it to show", "soft")), soft: false }) }
+            p.gap()
+        }
+        for l in p.lines { if l.runs.len() > 0 { let r = l.runs[l.runs.len() - 1]; widest = std.num.max(widest, r.col + r.wide) } }
+        parts.push(p)
+    }
+    for p in mut parts { for b in mut p.blocks { b.wide = widest + 40 } }
+    Sheet { page: Page.of(move parts), folded: folded.clone(), gutter: 9 }
+}
+
+// ---- the tree
+
+struct Twig { path: str, name: str, depth: u64, folder: bool, open: bool }
+
+struct Tree { filter: str = "", open: Vec<str> = [], rows: Vec<Twig> = [], down: f32 = 0.0, over: Option<u64> = .None }
+
+priv fn grow(files: Vec<str>, open: Vec<str>, under: str, depth: u64, mut out: Vec<Twig>) {
+    let names: Vec<str> = []
+    let here: Vec<str> = []
+    for f in files {
+        if !f.starts_with(under) { continue }
+        let rest = f[under.len()..f.len()].clone()
+        let at = leech.host.seek(rest, "/")
+        if at is .Some(n) { let name = rest[0..n].clone(); if !names.contains(name) { names.push(name) } } else { here.push(rest) }
+    }
+    names.sort()
+    for k in names {
+        let path = "$under$k"
+        let on = open.contains(path)
+        out.push(Twig { path: path.clone(), name: k.clone(), depth, folder: true, open: on })
+        if on && depth < 30 { grow(files, open, "$path/", depth + 1, mut out) }
+    }
+    here.sort()
+    for k in here { out.push(Twig { path: "$under$k", name: k.clone(), depth, folder: false, open: false }) }
+}
+
+fn twigs(files: Vec<str>, open: Vec<str>, filter: str) -> Vec<Twig> {
+    let out: Vec<Twig> = []
+    if filter.trim().is_empty() { grow(files, open, "", 0, mut out); return out }
+    for f in files { if out.len() < 400 && matches(f, filter.trim()) { out.push(Twig { path: f.clone(), name: f.clone(), depth: 0, folder: false, open: false }) } }
+    out
+}

@@ -1,0 +1,246 @@
+/// The left side: what to do, and the chats. With it, the menus and small questions over everything.
+namespace leech.desktop
+
+/// What was right-clicked, or which button opened a menu.
+@derive(Eq, Show)
+enum MenuOf { Chat { folder: str, id: str }, Folder { path: str }, Plus }
+
+struct Menu { of: MenuOf, x: f32, y: f32 }
+
+/// One line of a menu. A `gap` sets it apart from what's above.
+struct Choice { symbol: str, label: str, side: str, msg: Msg, hot: bool = false, gap: bool = false }
+
+/// Something small that's asked about a chat.
+@derive(Eq, Show)
+enum Asked { Rename { folder: str, id: str }, Delete { folder: str, id: str } }
+
+const MENU_W: f32 = 216.0
+
+fn name_box() -> ui.Id { ui.key("all").child("shade").child("sheet").child("name") }
+
+fn App.title_of(a: App, folder: str, id: str) -> str {
+    for f in a.folders { if f.path == folder { for c in f.chats { if c.id == id { return c.title.clone() } } } }
+    ""
+}
+
+fn App.is_pinned(a: App, folder: str, id: str) -> bool {
+    for f in a.folders { if f.path == folder { for c in f.chats { if c.id == id { return c.pinned } } } }
+    false
+}
+
+fn App.choices(a: App) -> Vec<Choice> {
+    let .Some(m) = a.menu else { return [] }
+    match m.of {
+        .Plus => {
+            let out: Vec<Choice> = []
+            for k in [Kind.Review, Kind.Browser, Kind.Terminal, Kind.Files] { let (symbol, name, keys) = kind_words(k); out.push(Choice { symbol, label: name, side: keys, msg: .In { does: .New { kind: k } } }) }
+            out
+        }
+        .Folder { path } => [
+            Choice { symbol: "square.and.pencil", label: "New chat here", side: "", msg: .NewIn { folder: path.clone() } },
+            Choice { symbol: "folder", label: "Show in Finder", side: "", msg: .ShowPath { path: path.clone() } },
+            Choice { symbol: "xmark", label: "Take off the list", side: "", msg: .Leave { folder: path.clone() }, gap: true },
+        ],
+        .Chat { folder, id } => {
+            let pinned = a.is_pinned(folder, id)
+            [
+                Choice { symbol: "pencil", label: "Rename", side: "", msg: .Ask { what: .Rename { folder: folder.clone(), id: id.clone() } } },
+                Choice { symbol: if pinned { "pin.slash" } else { "pin" }, label: if pinned { "Unpin" } else { "Pin" }, side: "", msg: .Mark { folder: folder.clone(), id: id.clone(), what: .Pinned, on: !pinned } },
+                Choice { symbol: "doc.on.doc", label: "Copy as Markdown", side: "", msg: .CopyChat { folder: folder.clone(), id: id.clone() }, gap: true },
+                Choice { symbol: "square.and.arrow.up", label: "Save as a file…", side: "", msg: .Export { folder: folder.clone(), id: id.clone() } },
+                Choice { symbol: "archivebox", label: "Archive", side: "", msg: .Mark { folder: folder.clone(), id: id.clone(), what: .Away, on: true }, gap: true },
+                Choice { symbol: "trash", label: "Delete…", side: "", msg: .Ask { what: .Delete { folder: folder.clone(), id: id.clone() } }, hot: true },
+            ]
+        }
+    }
+}
+
+// ---- drawing
+
+/// A button that's only a picture. `label` is what a screen reader says.
+fn icon(mut v: ui.View<Msg>, key: str, symbol: str, label: str, on: bool, move msg: Msg) { icon_of(mut v, key, symbol, label, 28.0, 14.0, on, move msg) }
+fn small_icon(mut v: ui.View<Msg>, key: str, symbol: str, label: str, move msg: Msg) { icon_of(mut v, key, symbol, label, 22.0, 9.5, false, move msg) }
+
+fn icon_of(mut v: ui.View<Msg>, key: str, symbol: str, label: str, size: f32, pt: f32, on: bool, move msg: Msg) {
+    v.stack(key, ui.Box { w: .Fixed(size), h: .Fixed(size) }) { mut v =>
+        let lit = v.hover_within(v.scope_id())
+        let s = v.style(ui.Style { font: ui.Font.sized(0.0, REGULAR), radius: 4.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(rgb(LIT)), pressed_bg: .Some(rgb(PICKED)), pad: ui.Insets.zero() })
+        v.button_box("press", label, .Fill, .Fill, s, move msg)
+        let over = v.style(ui.Style { pad: ui.Insets.all((size - pt - 4.0) / 2.0) })
+        v.col("over", ui.Box { style: over, h: .Fill }) { mut v => v.system_symbol("icon", symbol, pt + 4.0, pt, 0u8, .Color { color: rgb(if lit || on { INK } else { SOFT }) }) }
+        v.decorative()
+    }
+}
+
+/// A line with a picture, words, and the keys for it.
+fn nav_row(mut v: ui.View<Msg>, key: str, n: u64, symbol: str, label: str, side: str, on: bool, move msg: Msg) {
+    v.stack_at(key, n, ui.Box { h: .Fixed(32.0) }) { mut v =>
+        let lit = on || v.hover_within(v.scope_id())
+        let s = v.style(ui.Style { pad: ui.Insets { left: 38.0, top: 7.0, right: 8.0, bottom: 7.0 }, ..row_button(on) })
+        v.button_box("press", label, .Fill, .Fill, s, move msg)
+        let over = v.style(ui.Style { pad: ui.Insets { left: 11.0, top: 7.0, right: 10.0, bottom: 7.0 } })
+        v.row("over", ui.Box { style: over, h: .Fill }) { mut v =>
+            v.system_symbol("icon", symbol, 18.0, 13.5, 0u8, .Color { color: rgb(if lit { HOT } else { SOFT }) })
+            v.spacer("room", .Fill, .Fixed(1.0))
+            if !side.is_empty() { let k = v.style(words(SOFT, mono(12.0))); v.text_box("keys", side, .Hug, .Fixed(17.0), k) }
+        }
+        v.decorative()
+    }
+}
+
+fn draw_side(a: App, mut v: ui.View<Msg>) {
+    let bg = v.style(ui.Style { bg: .Some(rgb(SIDE)), pad: ui.Insets { left: 12.0, top: 0.0, right: 12.0, bottom: 10.0 } })
+    v.col("side", ui.Box { style: bg, w: .Fixed(SIDE_W), h: .Fill, gap: 1.0 }) { mut v =>
+        fill_box(mut v, SIDE_W - 1.0, 0.0, 1.0, a.h, rgb(RULE), 0.0)
+        // The window's own buttons are on the left of this.
+        v.row("bar", ui.Box { h: .Fixed(TOP), align: .Center, justify: .End }) { mut v => icon(mut v, "hide", "sidebar.left", "Hide the left side", true, .Side) }
+        v.stack("logo", ui.Box { h: .Fixed(48.0) }) { mut v => write_text(mut v, 10.0, 0.0, 200.0, 40.0, "LEECH", RED, title(30.0)) }
+        nav_row(mut v, "do", 0, "square.and.pencil", "New chat", "⌘N", false, .New)
+        nav_row(mut v, "do", 1, "magnifyingglass", "Search", "⌘K", false, .Show { list: .Actions })
+        nav_row(mut v, "do", 2, "clock.arrow.circlepath", "Automations", "", a.planning, .Plans)
+        v.row("head", ui.Box { h: .Fixed(40.0), align: .Center, gap: 2.0, pad: ui.Insets { left: 10.0, top: 8.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            let s = v.style(words(SOFT, mono(12.5)))
+            v.text_box("t", if a.active { "By activity" } else { "By folder" }, .Fill, .Fixed(18.0), s)
+            icon(mut v, "view", if a.active { "folder" } else { "bolt" }, if a.active { "Sort the chats by folder" } else { "Sort the chats by activity" }, false, .Active)
+            icon(mut v, "open", "folder.badge.plus", "Open a folder", false, .PickFolder)
+        }
+        v.scroll("chats", ui.Box { h: .Fill, gap: 1.0 }) { mut v => if a.active { draw_active(a, mut v) } else { draw_folders(a, mut v) } }
+        nav_row(mut v, "do", 3, "gearshape", "Settings", "⌘,", false, .Settings)
+    }
+}
+
+const FEW: u64 = 12
+
+fn draw_folders(a: App, mut v: ui.View<Msg>) {
+    for i in 0..a.folders.len() {
+        let f = a.folders[i]
+        v.row_at("folder", i, ui.Box { h: .Fixed(32.0), align: .Center }) { mut v =>
+            let s = v.style(ui.Style { pad: ui.Insets.xy(10.0, 6.0), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()), color: .Some(rgb(SOFT)), hover_color: .Some(rgb(INK)), font: mono(12.5) })
+            v.button_box("name", "${if f.shut { "▸" } else { "▾" }} ${clip(short(f.path), 22)}", .Fill, .Fill, s, .Fold { folder: f.path.clone() })
+            if v.hover_within(v.scope_id()) { icon(mut v, "add", "plus", "New chat here", false, .NewIn { folder: f.path.clone() }) }
+        }
+        right_click(mut v, .Folder { path: f.path.clone() })
+        if f.shut { continue }
+        if f.chats.is_empty() { let s = v.style(ui.Style { pad: ui.Insets.xy(12.0, 4.0), ..words(SOFT, mono(12.5)) }); v.text_box("none$i", "No chats yet", .Fill, .Fixed(26.0), s) }
+        let all = a.longer.contains(f.path) || f.chats.len() <= FEW + 2
+        for n in 0..(if all { std.num.min(f.chats.len(), 200) } else { FEW }) { draw_chat(a, f.path, f.chats[n], i * 100000 + n, mut v) }
+        if !all { let s = v.style(ui.Style { color: .Some(rgb(SOFT)), ..row_button(false) }); v.button_box("more$i", "${f.chats.len() - FEW} more", .Fill, .Fixed(30.0), s, .Longer { folder: f.path.clone() }) }
+    }
+}
+
+/// Which part of the list by activity a chat is in.
+fn when_of(c: Chat, now: u64, zone: i64) -> str {
+    if c.mood == .Waits || c.mood == .Trouble { return "Needs you" }
+    if c.mood == .Busy { return "At work" }
+    let today = (now.to_i64() + zone) / 86400
+    let then = (c.at.to_i64() + zone) / 86400
+    if then >= today { "Today" } else if then == today - 1 { "Yesterday" } else if then > today - 7 { "This week" } else { "Earlier" }
+}
+
+fn draw_active(a: App, mut v: ui.View<Msg>) {
+    let ix: u64 = 0
+    let left: u64 = 100
+    let names: [str; 6] = ["Needs you", "At work", "Today", "Yesterday", "This week", "Earlier"]
+    for h in 0..6u64 {
+        let part = names[h].clone()
+        let begun = false
+        for f in a.folders { for c in f.chats {
+            if left == 0 || when_of(c, a.wall, a.zone) != part { continue }
+            if !begun { let s = v.style(ui.Style { pad: ui.Insets { left: 10.0, top: 8.0, right: 0.0, bottom: 2.0 }, ..words(if h == 0 { HOT } else { SOFT }, mono(12.5)) }); v.text_box("part$h", part, .Fill, .Fixed(30.0), s); begun = true }
+            ix = ix + 1
+            left = left - 1
+            draw_chat(a, f.path, c, ix, mut v)
+        } }
+    }
+}
+
+fn right_click(mut v: ui.View<Msg>, move of: MenuOf) {
+    v.on_input(|move e| if e.kind is .Down { button, .. } && button is .Right { .Send(.Menu { of: of.clone(), x: e.rect.x + e.x, y: e.rect.y + e.y }) } else { .Pass })
+}
+
+fn draw_chat(a: App, folder: str, c: Chat, ix: u64, mut v: ui.View<Msg>) {
+    let on = c.id == a.chat && folder == a.folder && !a.planning
+    let of = MenuOf.Chat { folder: folder.clone(), id: c.id.clone() }
+    let held = a.menu is .Some(m) && m.of == of
+    let lit = v.style(ui.Style { bg: .Some(if on { rgb(PICKED) } else if held { rgb(LIT) } else { ui.Color.clear() }), radius: 3.0 })
+    v.row_at("chat", ix, ui.Box { style: lit, h: .Fixed(32.0), align: .Center }) { mut v =>
+        let s = v.style(row_button(on))
+        v.button_box("open", clip(c.title, if c.pinned { 20 } else { 23 }), .Fill, .Fill, s, .Open { folder: folder.clone(), id: c.id.clone() })
+        if v.hover_within(v.scope_id()) || held { icon(mut v, "more", "ellipsis", "What to do with this chat", false, .Menu { of: of.clone(), x: SIDE_W - 40.0, y: a.mouse_side }) }
+        else {
+            if c.pinned { v.system_symbol("pin", "pin.fill", 16.0, 9.0, 0u8, .Color { color: rgb(SOFT) }) }
+            let (mark, color) = mood_mark(c.mood)
+            if !mark.is_empty() { let m = v.style(words(color, ui.Font.aligned(11.0, REGULAR, .Center))); v.text_box("mood", mark, .Fixed(24.0), .Fixed(16.0), m) }
+        }
+    }
+    let at = of.clone()
+    v.on_input(|move e| {
+        if e.kind is .Down { button, .. } && button is .Right { .Send(.Menu { of: at.clone(), x: e.rect.x + e.x, y: e.rect.y + e.y }) }
+        else if e.kind is .Move { .Send(.OverSide { y: e.rect.y + e.rect.h }) } else { .Pass }
+    })
+}
+
+fn draw_menu(a: App, m: Menu, mut v: ui.View<Msg>) {
+    let all = a.choices()
+    let high: f32 = 14.0
+    for c in all { high = high + 30.0 + (if c.gap { 9.0 } else { 0.0 }) }
+    let x = std.f32.max(std.f32.min(m.x, a.w - MENU_W - 8.0), 8.0)
+    let y = std.f32.max(std.f32.min(m.y, a.h - high - 8.0), 8.0)
+    let over = v.style(ui.Style { overlay: true })
+    v.col("menu", ui.Box { style: over, h: .Fill, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }) { mut v =>
+        let s = v.style(ui.Style { radius: 6.0, pad: ui.Insets.all(6.0), bg: .Some(rgb(UP)), ..sheet_style() })
+        v.col("box", ui.Box { style: s, w: .Fixed(MENU_W) }) { mut v =>
+            for i in 0..all.len() {
+                let c = all[i]
+                if c.gap { v.stack_at("gap", i, ui.Box { h: .Fixed(9.0) }) { mut v => fill_box(mut v, 6.0, 4.0, MENU_W - 26.0, 1.0, rgb(RULE), 0.0) } }
+                v.stack_at("line", i, ui.Box { h: .Fixed(30.0) }) { mut v =>
+                    let on = a.menu_at == i
+                    let b = v.style(ui.Style { pad: ui.Insets { left: 34.0, top: 7.0, right: 6.0, bottom: 6.0 }, bg: .Some(if on { rgb(PICKED) } else { ui.Color.clear() }), hover_bg: .Some(rgb(PICKED)), pressed_bg: .Some(rgb(PICKED)), radius: 3.0, color: .Some(rgb(if c.hot { HOT } else { INK })), font: mono(12.5) })
+                    v.button_box("press", c.label, .Fill, .Fill, b, .MenuTake { n: i })
+                    let o = v.style(ui.Style { pad: ui.Insets { left: 9.0, top: 7.0, right: 8.0, bottom: 6.0 } })
+                    v.row("over", ui.Box { style: o, h: .Fill }) { mut v =>
+                        v.system_symbol("icon", c.symbol, 16.0, 12.0, 0u8, .Color { color: rgb(if c.hot { HOT } else { SOFT }) })
+                        v.spacer("room", .Fill, .Fixed(1.0))
+                        if !c.side.is_empty() { let k = v.style(words(SOFT, mono(12.0))); v.text_box("keys", c.side, .Hug, .Fixed(17.0), k) }
+                    }
+                    v.decorative()
+                }
+            }
+        }
+        v.key(.Up, ui.Mods {}, .MenuMove { down: false })
+        v.key(.Down, ui.Mods {}, .MenuMove { down: true })
+        v.key(.Enter, ui.Mods {}, .MenuTake { n: a.menu_at })
+        v.key(.Escape, ui.Mods {}, .Escape)
+    }
+    v.on_input(|move e| if e.kind is .Down { .. } { .Send(.MenuShut) } else { .Pass })
+}
+
+fn draw_asked(a: App, what: Asked, mut v: ui.View<Msg>) {
+    let shade = v.style(shade_style())
+    v.col("shade", ui.Box { style: shade, h: .Fill, align: .Center, pad: ui.Insets { left: 0.0, top: std.f32.max(a.h * 0.26, 20.0), right: 0.0, bottom: 0.0 } }) { mut v =>
+        let sheet = v.style(ui.Style { pad: ui.Insets.all(18.0), ..sheet_style() })
+        v.col("sheet", ui.Box { style: sheet, w: .Fixed(440.0), gap: 12.0 }) { mut v =>
+            let h = v.style(words(INK, strong(14.0)))
+            let t = v.style(words(SOFT, mono(12.5)))
+            match what {
+                .Rename { .. } => {
+                    v.text_box("head", "Rename this chat", .Fill, .Fixed(20.0), h)
+                    let f = v.style(field_style())
+                    v.field("name", "A name", a.asked_text, ui.FieldSpec { h: .Fixed(40.0), style: f }, |move text| Msg.AskText { text })
+                }
+                .Delete { folder, id } => {
+                    v.text_box("head", "Delete this chat?", .Fill, .Fixed(20.0), h)
+                    v.text_box("title", clip(a.title_of(folder, id), 50), .Fill, .Fixed(18.0), t)
+                    v.text_box("said", "It can't be brought back. Archive it to only hide it.", .Fill, .Fixed(18.0), t)
+                }
+            }
+            v.row("ends", ui.Box { h: .Fixed(36.0), gap: 8.0, align: .Center, justify: .End }) { mut v =>
+                press(mut v, "no", "Cancel", other_button(), .Escape)
+                press(mut v, "yes", if what is .Rename { .. } { "Rename" } else { "Delete" }, main_button(), .AskYes)
+            }
+        }
+        v.key(.Enter, ui.Mods {}, .AskYes)
+        v.key(.Escape, ui.Mods {}, .Escape)
+    }
+    v.on_input(|move e| if e.kind is .Down { .. } { .Send(.Escape) } else { .Pass })
+}

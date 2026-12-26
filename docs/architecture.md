@@ -25,6 +25,16 @@ flowchart LR
 | [`deploy`](../deploy) | The Cloudflare site with the free models. |
 | [`bench`](../bench) | The benchmark. |
 
+## What the model is told
+
+[`prompt.blood`](../pkg/core/prompt.blood) writes the instructions: who leech is, how to work, and what it must not claim. After
+that come the folder, the system, the date, the skills it can use, and what `AGENTS.md` or `CLAUDE.md` says. All of that is saved in the
+chat's first row, so it stays the same for the whole chat and companies can reuse what they already read.
+
+What goes along with a message, such as a file, a picture, a skill or a command you ran yourself, is an `Extra`. It's saved in
+the message's row as it was when you sent it. [`facts.blood`](../pkg/core/facts.blood) says what each model holds, whether it can
+see pictures, and how hard it can be told to think. For a model that isn't listed, leech says less instead of guessing.
+
 ## One turn
 
 ```mermaid
@@ -124,6 +134,14 @@ flowchart LR
 - **A reply is used whole or not at all.** If it's cut off or broken, the same request is sent again.
 - **Hands remember call IDs on disk.** The same call sent twice runs once.
 
+## The terminal version
+
+[`view.blood`](../pkg/cli/view.blood) draws the whole screen as rows of cells, and only rows that changed are sent to the
+terminal. [`screen.blood`](../pkg/cli/screen.blood) remembers what each place does, for the mouse, and what was selected.
+[`dialog.blood`](../pkg/cli/dialog.blood) has the lists that open on top. What `/`, `$` and `@` offer comes from
+[`compose.blood`](../pkg/host/compose.blood) in `pkg/host`, so the Mac app offers the same. The page has its own copy in
+[`compose.js`](../page/compose.js).
+
 ## The desktop app
 
 [`app.blood`](../pkg/desktop/app.blood) holds everything on the screen, and changes it when something is pressed or typed.
@@ -135,7 +153,17 @@ Several chats can work at once, since each one is a `Talk` from `pkg/host` that 
 entry that hasn't changed keeps its lines. The leech is triangles worked out for each frame in
 [`art.blood`](../pkg/desktop/art.blood), with no pictures or video.
 
-Keys go into the Mac's Keychain. `~/.leech/desktop.json` only has the folders and which companies have a key.
+[`side.blood`](../pkg/desktop/side.blood) is the left side and the menus, [`panel.blood`](../pkg/desktop/panel.blood) the tabs on
+the right, and [`term.blood`](../pkg/desktop/term.blood) the terminal in one of them, which uses Blood's `ui.terminal`. Blood's window
+passes on no right-clicks and has no web page to show, so [`mac/leech_mac.m`](../pkg/desktop/mac/leech_mac.m) adds both: it
+watches for right-clicks and puts a `WKWebView` over the window. That view covers everything drawn there, so it's hidden while a
+menu or a list is open.
+
+[`plans.blood`](../pkg/desktop/plans.blood) has the automations, kept in `~/.leech/automations.json`. The next time is saved before a
+run starts, so a crash can skip a run but never do it twice.
+
+Keys go into the Mac's Keychain. `~/.leech/desktop.json` only has the folders, how the window is set up, and which companies have
+a key. The models you turned off are in `~/.leech/models.json`, which the terminal reads too.
 
 Finder starts apps without the PATH and keys that a shell sets up, so [`launch.sh`](../pkg/desktop/launch.sh) asks your
 shell for them first, and goes on without them after 5 seconds.

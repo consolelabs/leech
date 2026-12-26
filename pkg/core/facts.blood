@@ -1,0 +1,44 @@
+/// What's known about models, by how their names start: how much they hold, whether they look at pictures, and
+/// how hard they can be told to think. From https://models.dev and the companies' own pages, 2026-12-25.
+namespace leech
+
+@derive(Eq, Show, std.Json)
+pub struct Facts {
+    /// How many tokens fit, or 0 if that isn't known.
+    pub context: u64 = 0,
+    pub images: bool = false,
+    /// From least to most. Empty if it can't be told.
+    pub efforts: Vec<str> = [],
+}
+
+priv const ALL_FIVE: [str; 5] = ["low", "medium", "high", "xhigh", "max"]
+priv const THREE: [str; 3] = ["low", "high", "max"]
+
+priv fn some(context: u64, images: bool, efforts: [str]) -> Facts { Facts { context, images, efforts: efforts.to_vec() } }
+
+/// `model` as `provider` calls it. The first line that fits counts, so longer names come first.
+pub fn facts_of(provider: str, model: str) -> Facts {
+    let parts = model.split("/")
+    let name = parts[parts.len() - 1].clone()
+    // deploy/worker.js takes only text and no other settings.
+    if provider == "free" { return some(24000, false, []) }
+    let known: Vec<(str, Facts)> = [
+        ("claude-haiku-4", some(200_000, true, [])), ("claude-opus-4-6", some(1_000_000, true, ["low", "medium", "high", "max"])),
+        ("claude-sonnet-4-6", some(1_000_000, true, ["low", "medium", "high", "max"])), ("claude-", some(1_000_000, true, ALL_FIVE)),
+        ("gpt-6", some(1_050_000, true, ALL_FIVE)),
+        ("deepseek-v4-pro", some(1_000_000, false, ["high", "max"])), ("deepseek-", some(1_000_000, true, THREE)),
+        ("glm-5.3-flash", some(1_000_000, true, THREE)), ("glm-5.3", some(1_000_000, false, THREE)), ("glm-5.4", some(1_000_000, true, THREE)),
+        ("kimi-k3.1-pro", some(1_048_576, true, THREE)), ("qwen4-max", some(1_000_000, true, ["low", "high", "xhigh"])),
+        ("minimax-m4", some(1_000_000, true, ALL_FIVE)),
+    ]
+    for (start, f) in known {
+        if !name.starts_with(start) { continue }
+        let out = f.clone()
+        // In Anthropic's format, only Claude and DeepSeek itself are known to take an effort.
+        if format_of(provider, model) == .Some(.Messages) && !name.starts_with("claude-") && provider != "deepseek" { out.efforts = [] }
+        return out
+    }
+    Facts {}
+}
+
+priv fn format_of(id: str, model: str) -> Option<Format> { if provider(id) is .Some(p) { .Some(p.way(model).format) } else { .None } }

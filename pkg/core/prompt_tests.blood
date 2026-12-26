@@ -1,0 +1,33 @@
+namespace leech
+
+test "the instructions say where leech is and what it can reach" {
+    let none = system(Scene { app: "a page" })
+    assert none.starts_with("You are leech") && none.contains("can't reach any computer")
+    let some = system(Scene {
+        app: "a terminal", places: [("laptop", "/work")], notes: " Use tabs. ",
+        skills: [Skill { name: "pdf", about: "Fill in\nforms", path: "/s/pdf/SKILL.md" }, Skill { name: "ship", about: "x", path: "/c/ship.md", command: true }, Skill { name: "bare", path: "/b" }],
+    })
+    assert some.contains("called laptop you work in the folder /work") && some.contains("(AGENTS.md)\nUse tabs.")
+    assert some.contains("- pdf: Fill in forms (/s/pdf/SKILL.md)")
+    assert !some.contains("ship") && !some.contains("bare")
+    let long = ""
+    for _ in 0..9000u64 { long.push("é") }
+    let cut = system(Scene { app: "a terminal", notes: long })
+    assert cut.contains("(cut short)") && cut.len() < none.len() + MOST_NOTES + 200
+}
+
+test "a command's text takes what was typed after its name" {
+    let d = "\u{24}"
+    assert filled("Fix ${d}ARGUMENTS now", "a b") == "Fix a b now"
+    assert filled("${d}1 then ${d}2.", "x  y z") == "x then y."
+    assert filled("${d}1 and ${d}2", "x") == "x and "
+    assert filled("Review", "main") == "Review\n\nmain"
+    assert filled("Review", "") == "Review"
+}
+
+test "the top of a skill's file" {
+    assert front("Just text") == ("Just text", "", "")
+    assert front("---\nname: a\ndescription: \"Does: things\"\n---\n\nBody\n") == ("Body", "a", "Does: things")
+    assert front("---\ndescription: >\n  one\n  two\nname: 'b'\n---\nBody") == ("Body", "b", "one two")
+    assert front("---\nnever closed") == ("---\nnever closed", "", "")
+}

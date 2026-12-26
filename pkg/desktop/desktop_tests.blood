@@ -30,9 +30,21 @@ test "a long result is folded until someone opens it" {
     for n in 0..40u64 { lines.push("line $n\n") }
     let shown: Vec<leech.Shown> = [.Tool { call: 1, name: "shell", input: "{\"command\":\"seq 40\"}", place: "", answer: answered(lines, false) }]
     let p = laid(shown.clone(), [], 60)
-    assert all(p).contains("30 more lines") && !all(p).contains("line 20")
+    assert all(p).trim().starts_with("▸ Ran seq 40") && !all(p).contains("line 1") && p.count() == 2
     p.update(shown.view_of(), "", [0], .None, .None, 60)
     assert all(p).contains("line 39") && all(p).contains("Show less")
+    // The other way round for someone who likes to see everything.
+    p.update(shown.view_of(), "", [], .None, .None, 60, true)
+    assert all(p).contains("line 39")
+    p.update(shown.view_of(), "", [0], .None, .None, 60, true)
+    assert !all(p).contains("line 39")
+}
+
+test "a call that waits for an answer is shown whole" {
+    let shown: Vec<leech.Shown> = [.Tool { call: 1, name: "shell", input: "{\"command\":\"one\\ntwo\"}", place: "", answer: .None }]
+    let p = Page {}
+    p.update(shown.view_of(), "", [], .Some(1), .None, 60)
+    assert all(p).contains("one") && all(p).contains("two") && all(p).contains("waits for you")
 }
 
 test "a no isn't shown as something that went wrong" {

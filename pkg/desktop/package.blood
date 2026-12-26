@@ -13,8 +13,19 @@ Package {
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
         Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.terminal", source: .Blood, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
         Dep { name: "ui.tokens", source: .Blood }
         Dep { name: "md", source: .Blood }
         Dep { name: "syntax", source: .Blood }
     ]
+    ffi: Ffi {
+        symbols: ["leech_mac_*"]
+        common: Link { include_dirs: ["mac"] }
+        macos: Link {
+            c_sources: ["mac/leech_mac.m"]
+            c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra", "-Wno-unused-parameter"]
+            frameworks: ["AppKit", "WebKit"]
+        }
+        linux: Link { c_sources: ["mac/leech_stub.c"], c_flags: ["-std=c11", "-Wall", "-Wextra"] }
+    }
 }

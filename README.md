@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/consolelabs/leech/tags"><img src="https://img.shields.io/github/v/tag/consolelabs/leech?style=flat-square&amp;labelColor=0a0a0a&amp;color=dc1f3a&amp;label=version" alt="Latest version"></a>
   <a href="https://blood-lang.org"><img src="https://img.shields.io/badge/Blood-0.0.19-dc1f3a?style=flat-square&amp;labelColor=0a0a0a" alt="Built with Blood 0.0.19"></a>
-  <a href="docs/architecture.md"><img src="https://img.shields.io/badge/wasm-446%20KB-dc1f3a?style=flat-square&amp;labelColor=0a0a0a" alt="The WebAssembly is 446 KB"></a>
+  <a href="docs/architecture.md"><img src="https://img.shields.io/badge/wasm-594%20KB-dc1f3a?style=flat-square&amp;labelColor=0a0a0a" alt="The WebAssembly is 594 KB"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-dc1f3a?style=flat-square&amp;labelColor=0a0a0a" alt="License: MIT"></a>
   <a href="#not-yet"><img src="https://img.shields.io/badge/status-early-6b6b6b?style=flat-square&amp;labelColor=0a0a0a" alt="Status: early"></a>
   <a href="https://github.com/consolelabs/leech/commits/main"><img src="https://img.shields.io/github/last-commit/consolelabs/leech?style=flat-square&amp;labelColor=0a0a0a&amp;color=dc1f3a" alt="Last commit"></a>
@@ -27,7 +27,8 @@ Refresh the page while `leech` is working and it picks up where it left off. It'
 [Blood](https://blood-lang.org) on top of [clot](https://github.com/consolelabs/clot).
 
 The agent's logic runs in the tab as WebAssembly. Commands run on your computer through a small program called the
-hand, and only after you approve each one. There's a terminal version and a Mac app too.
+hand, and only after you approve each one. There's a terminal version and a Mac app too, which go ahead by themselves
+unless you tell them to ask.
 
 | 1. It asks first | 2. Refreshed while the command runs | 3. It picks up the result |
 | --- | --- | --- |
@@ -44,7 +45,7 @@ hand, and only after you approve each one. There's a terminal version and a Mac 
 **Right now:** [open the app](https://leech.console.so/app). Free models, no key and no account.
 
 **In the terminal:** install it on macOS 15 or newer with Apple silicon, or on Linux. Then open a new terminal, run
-`leech ~/some/folder`, and type `/help` to see what it can do.
+`leech ~/some/folder`, and type `/` to see what it can do.
 
 ```sh
 curl -fsSL https://leech.console.so/install | sh
@@ -75,7 +76,10 @@ git clone https://github.com/consolelabs/leech && cd leech
 ```
 
 To go on with the last chat in that folder, add `-c`. The terminal and the Mac app share their chats; the browser keeps its own. If leech ever
-crashes and your terminal stops showing what you type, run `stty sane`.
+crashes and your terminal looks wrong, run `reset`.
+
+It runs commands and changes files without asking, with every model, and asks only before it touches a `.env` file. To be asked
+each time, type `/ask`.
 
 **As a Mac app:** `./build.sh` also makes `dist/Leech.app`, for macOS 15 or newer. Move it to Applications, or open it from
 there.
@@ -89,7 +93,7 @@ open dist/Leech.app
 The first time, a leech comes out of the screen and then asks for a model, a key and a folder. To see it again, press ⌘K
 and pick "Play the opening again". If your Mac is set to reduce motion, it goes straight to the questions.
 
-<img src=".github/assets/desktop.png" alt="The Mac app, with an edit waiting for a yes">
+<img src=".github/assets/desktop.png" alt="The Mac app: chats on the left, an edit waiting for a yes, and what changed on the right">
 
 | Keys | What they do |
 | --- | --- |
@@ -99,13 +103,44 @@ and pick "Play the opening again". If your Mac is set to reduce motion, it goes 
 | ⌘, | Settings and keys |
 | ⌘↩ | Say yes to what it asks |
 | Esc | Stop, or close what's open |
-| ⌘B, ⌘1 to ⌘9 | Show or hide the chats, go to a chat |
-| @ | Mention a file |
+| ⌘B, ⌘I | Show or hide the left side, the right side |
+| ⌘1 to ⌘9 | Go to a chat |
+| ⌘E | Set how hard it thinks |
+| ⌘U | Send a file or picture along. ⌘V does the same for a picture you copied |
+| ⌃⌘R, ⌃⌘B, ⌃⌥T, ⌃⌘P | On the right: review what changed, a browser, a terminal, a file |
+| ⌥⌘W | Close the tab on the right |
 
-The app is only signed for the Mac that built it. To give it to others, it would have to be signed and notarized with an
-Apple developer account, which isn't set up.
+Right-click a chat to rename, pin, copy, save, archive or delete it. Settings has the rest: when it asks, text size, companies,
+models and the archive.
+
+**Automations** are things it does again and again, each time in a new chat. They run only while the app is open. One that's
+missed by more than an hour is left out, and the list says so. They work by the same rules as a chat: unless you change when it
+asks, they run commands and change files while you're away.
+
+To pack the app as a disk image, for dragging it to Applications:
+
+```sh
+sh pkg/desktop/dmg/make.sh dist/Leech.app dist/Leech.dmg
+```
+
+Each release has this disk image too. It isn't signed with an Apple developer account, so macOS stops it the first time. To
+open it anyway: try once, then go to **System Settings → Privacy & Security** and press **Open Anyway**.
 
 **On the web:** put the page on Cloudflare, Vercel or another host with the [deploy guide](docs/deploy.md).
+
+## What you can type
+
+These work the same in the browser, the terminal and the Mac app.
+
+| Type | What happens |
+| --- | --- |
+| `/` at the start | A list of what leech can do, and your own commands |
+| `$` | Pick a skill. Its text goes along with your message |
+| `@` | Pick a file. What it says, or shows if it's a picture, goes along |
+| `!` at the start | Runs a command yourself, right away. The model sees it with your next message |
+
+Skills and commands are the ones you may already have for other agents: `SKILL.md` folders and Markdown files in
+`.agents`, `.claude` or `.opencode` in your folder, and in `~/.agents`, `~/.claude`, `~/.config/opencode` or `~/.leech`. `AGENTS.md` or `CLAUDE.md` in the folder is read when a chat starts.
 
 ## Models
 
@@ -114,37 +149,48 @@ Apple developer account, which isn't set up.
 | Claude | API key | Anthropic doesn't let other apps use a Claude plan |
 | OpenAI | API key or ChatGPT plan | The plan works in the terminal, in the Mac app and on a page from a hand |
 | DeepSeek, OpenRouter, GLM | API key | |
+| GLM Coding Plan | The plan's API key | Counts against the plan instead of your balance |
 | OpenCode Zen and Go | API key | In the browser, start the hand with `--relay` |
 | Ollama | Nothing | Runs on your computer. Pick a model that can use tools |
 | Free model | Nothing | GLM-4.7 Flash or eight others, on [a site you deploy to Cloudflare](docs/deploy.md#the-free-models) |
 
-You can type any model name, not only the suggested ones. A chat keeps the model it started with. To add a company that
+Models are grouped by company, and each can be turned off so it isn't offered. You can type any model name, not only the
+suggested ones. A chat keeps the model it started with, but how hard it thinks can be changed at any time, for models that
+allow it. To add a company that
 speaks one of the same formats, add an entry to [`pkg/core/providers.blood`](pkg/core/providers.blood).
 
 The terminal and the Mac app also read keys from the environment: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`,
-`OPENROUTER_API_KEY`, `ZAI_API_KEY` and `OPENCODE_API_KEY`.
+`OPENROUTER_API_KEY`, `ZAI_API_KEY`, `ZAI_CODING_API_KEY` and `OPENCODE_API_KEY`.
 
 ## Features
 
 - [x] Survives a refresh at any point, including while a command runs
 - [x] Runs commands, and reads and edits real files
-- [x] Asks before every one of those, and never does one twice on its own
+- [x] The page asks before every one of those. The terminal and the Mac app ask as much as you want them to
+- [x] Never does one twice on its own
 - [x] Shows an edit as before and after when it asks
+- [x] Files, pictures, skills and your own commands, with help while you type
+- [x] Shows how full the chat is, and the tokens it used
+- [x] Sets how hard the model thinks
 - [x] Keeps chats in your browser, with no server of its own
 - [x] Add tools with a JSON file, or in the page with a little JavaScript
 - [x] Several hands in one chat, each in its own folder
+- [x] Hands on other computers, over SSH or Tailscale
 - [x] Write a hand in any language: it's four HTTP requests
 - [x] Shortens long chats: the model works from a summary, and you still see everything
 - [x] Claude, OpenAI, DeepSeek, OpenRouter, GLM, OpenCode and Ollama
 - [x] Your ChatGPT plan instead of an API key
 - [x] A terminal version, with chats that survive being killed
 - [x] A Mac app, with several chats working at once
+- [x] In the Mac app: a review of what changed, a browser, a terminal and your files, side by side with the chat
+- [x] In the Mac app: automations, which run at a time you pick
 - [x] A site of your own, with free models for visitors
 - [x] Two looks for the same chat: an app and a command line
 
 ### Not yet
 
-- [ ] Hands on other machines without a tunnel. With an SSH tunnel should work, but hasn't been tried
+- [ ] Folders on other computers in the terminal and the Mac app. Run `leech` over SSH instead
+- [ ] Signing in to OpenCode, or using a Claude plan. Both take a key for now
 - [ ] Moving a chat between the browser and the terminal
 - [ ] Switching models inside a chat
 
@@ -167,6 +213,8 @@ again.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/size-dark.png"><img src=".github/assets/size-light.png" alt="The terminal program: leech 1.5 MB, fx 7.9, nanocode 41.3. Memory for each of 1,000 open agents after one turn: leech 12 KiB, fx 84, nanocode 94, pi-durable 129." width="100%"></picture>
 
+This was measured before the terminal version filled the whole window. Its program is 1.8 MB now.
+
 Agents this small can be kept open by the thousand: 10,000 of them, one turn each, took 119 MB. The big lead is for
 short chats: by 10 turns `leech` and fx both take about 117 KiB. fx and nanocode also do much more than `leech` does, and
 `leech` doesn't come with a program that runs a swarm yet.
@@ -183,15 +231,24 @@ short chats faster too. These are the native numbers. In Chrome, opening takes a
 
 ## Safety
 
-- An approved command can do anything you can. The folder is where it starts, not a sandbox. The file tools can reach
+- The terminal and the Mac app don't ask before commands and changes unless you tell them to, with `/ask` or in Settings. They
+  do ask before a `.env` file, also when a command names one. A command that gets to it in a roundabout way isn't noticed.
+- Opening a saved chat never runs anything by itself, since a chat can come with a repository. What was waiting in it asks.
+- A command can do anything you can. The folder is where it starts, not a sandbox. The file tools can reach
   files outside it too, but only by a path that says so: a link that leads out of the folder is refused.
 - What a tool reads or prints goes to the company whose model you use.
 - In the browser, your key stays in the tab's session storage and goes only to the company it's for. The hand never gets
   it, except for OpenCode with `--relay`: then it passes the key on and doesn't save it.
-- In the terminal, a key you type is kept in memory until you close it. A ChatGPT sign-in is saved in `~/.leech`, readable
-  only by you.
-- **Always** in the terminal stops it from asking until you close it.
-- The hand listens only on this computer. It needs the token in its link, and refuses other websites.
+- In the terminal, a key you type is kept in memory until you close it, unless you choose to save it. Then it's in
+  `~/.leech/keys.json`, unencrypted and readable only by you. A ChatGPT sign-in is saved in `~/.leech` the same way.
+- The Mac app keeps keys in your Mac's Keychain. It can also use the ones the terminal saved.
+- `!` runs what you typed without asking, since you typed it.
+- **Always** stops it from asking in that folder, also after you close it. `/ask` turns it back, and makes it ask in
+  other folders too. This is kept in
+  `~/.leech/rules.json`, never in the folder, so a repository can't bring its own.
+- The browser in the Mac app opens only web pages, and gives them no camera or microphone. The model can't see or use it.
+- The hand listens only on this computer. It needs the token in its link, and refuses other websites. `--share tailscale`
+  lets your own devices reach it. `--share cloudflared` puts it on the internet, where only the token protects it.
 - A hand's tool descriptions are read by the model, so only add hands you trust.
 - Chats are stored unencrypted, in the browser or in `.leech` in your folder. Commands and their output are in `.leech` too.
 - Chats on a free model pass through the site that offers it.
@@ -221,8 +278,11 @@ once it has grown by another third.
 
 ## Releases
 
-Pushing a tag such as `v0.2.0` makes GitHub build and test `leech` and `leech-hand` for macOS and Linux, and publish them for
+Set `VERSION` in [`pkg/cli/view.blood`](pkg/cli/view.blood) first, since the terminal version shows it. Then pushing a tag such as `v0.2.0` makes GitHub build and test `leech` and `leech-hand` for macOS and Linux, and publish them for
 [`page/install`](page/install) to download. See [`release.yml`](.github/workflows/release.yml).
+
+The Mac app isn't built there. Build it with `VERSION=0.2.0 sh pkg/desktop/bundle.sh`, pack it as above, and add it with
+`gh release upload v0.2.0 dist/Leech.dmg`.
 
 ## Tests
 
@@ -230,6 +290,7 @@ Pushing a tag such as `v0.2.0` makes GitHub build and test `leech` and `leech-ha
 ./build.sh
 blood test
 node test/browser.mjs    # the page in headless Chrome, with a stand-in for Claude
+node test/page.mjs       # what you can type, the sides, models, and sharing a hand
 node test/providers.mjs  # the same, with stand-ins for the other companies
 node test/free.mjs       # the site and its free models, in Cloudflare's local server
 node test/wasm.mjs       # many chats opened and closed in leech.wasm

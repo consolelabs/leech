@@ -2,6 +2,8 @@ Workspace {
     members: ["pkg/core", "pkg/web", "pkg/hand", "pkg/host", "pkg/cli", "pkg/desktop", "bench"]
     toolchain: "0.0.19"
     grants: [
+        Grant { via: ["ui.terminal", "pty"], allow_ffi: true }
+        Grant { via: ["ui.terminal", "vt"], caps: [.Env] }
         Grant { via: ["http", "schedule"], caps: [.Clock] }
         Grant { via: ["http", "tls"], caps: [.Fs] }
         Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }

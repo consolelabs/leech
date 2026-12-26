@@ -1,0 +1,27 @@
+namespace leech.hand
+
+test "lines after a file's name" {
+    assert lines_in("a.md#20-45") == ("a.md", 20, 45) && lines_in("a.md#7") == ("a.md", 7, 7)
+    for whole in ["a.md", "a#b.md", "a.md#0", "a.md#9-3", "a.md#1-2-3", "c#"] { assert lines_in(whole) == (whole.clone(), 0, 0) }
+}
+
+test "pictures are known by how they start" {
+    assert picture_kind([0x89, 0x50, 0x4E, 0x47, 13, 10, 26, 10, 0, 0, 0, 0]) == "image/png"
+    assert picture_kind([0xFF, 0xD8, 0xFF, 0xE0, 0, 0, 0, 0, 0, 0, 0, 0]) == "image/jpeg"
+    assert picture_kind(std.bytes.of_str("RIFF1234WEBPVP8 ")) == "image/webp"
+    assert picture_kind(std.bytes.of_str("just some text")) == "" && picture_kind([]) == ""
+}
+
+test "only a plain address gets into the page's policy" {
+    for yes in ["https://box.tail1234.ts.net:8378", "http://127.0.0.1:8378"] { assert plain_address(yes) }
+    for no in ["", "https://", "box.ts.net", "https://a.b; script-src *", "https://a.b/c", "https://*", "https://u@a.b"] { assert !plain_address(no) }
+    let p = policy(["https://box.tail1234.ts.net:8378", "https://a.b; script-src *"])
+    assert p.contains(" https://box.tail1234.ts.net:8378 ") && !p.contains("a.b")
+}
+
+test "addresses in what the sharing programs say" {
+    assert tailnet_name(r#"{"Self":{"DNSName":"box.tail1234.ts.net."}}"#) == "box.tail1234.ts.net"
+    assert tailnet_name("not json") == "" && tailnet_name("{}") == ""
+    assert public_address("INF |  https://two-words.trycloudflare.com  |\nmore") == "https://two-words.trycloudflare.com"
+    assert public_address("POST https://api.trycloudflare.com failed") == ""
+}

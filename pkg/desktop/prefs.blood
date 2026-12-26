@@ -1,0 +1,183 @@
+/// Settings, as a sheet with its parts on the left.
+namespace leech.desktop
+
+@derive(Copy, Eq, Show)
+enum Chapter { General, Look, Companies, Models, Keys, Archive }
+
+@derive(Eq, Show)
+enum Pref {
+    Go { part: Chapter },
+    Asks { asks: leech.host.Asks },
+    Unfree { folder: str },
+    Unfolded,
+    Notify,
+    Calm,
+    Size { size: u64 },
+}
+
+/// An archived chat.
+struct Gone { folder: str, id: str, title: str }
+
+const SHEET_W: f32 = 820.0
+
+fn App.in_prefs(mut a: App, move d: Pref, mut c: ui.Cmds<Msg>) {
+    match move d {
+        .Go { part } => { a.part = part; if part == .Archive { a.wish(.Archived) }; if part == .Models { a.wish(.ListAll) }; if part == .Companies { c.focus(key_box(false)) } }
+        .Asks { asks } => a.wish(.Asks { asks }),
+        .Unfree { folder } => a.wish(.Unfree { folder }),
+        .Unfolded => { a.unfolded = !a.unfolded; a.opened = []; a.stale = true }
+        .Notify => { a.notify = !a.notify }
+        .Calm => { a.less = !a.less }
+        .Size { size } => { a.size = size }
+    }
+}
+
+fn draw_settings(a: App, mut v: ui.View<Msg>) {
+    let shade = v.style(shade_style())
+    let high = std.f32.min(a.h - 60.0, 600.0)
+    v.col("shade", ui.Box { style: shade, h: .Fill, align: .Center, pad: ui.Insets { left: 0.0, top: (a.h - high) / 2.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        let sheet = v.style(ui.Style { pad: ui.Insets.zero(), clip_children: true, ..sheet_style() })
+        v.row("sheet", ui.Box { style: sheet, w: .Fixed(std.f32.min(SHEET_W, a.w - 40.0)), h: .Fixed(high) }) { mut v =>
+            let side = v.style(ui.Style { pad: ui.Insets { left: 12.0, top: 18.0, right: 12.0, bottom: 12.0 }, bg: .Some(rgb(BG)) })
+            v.col("parts", ui.Box { style: side, w: .Fixed(196.0), h: .Fill, gap: 2.0 }) { mut v =>
+                v.stack("title", ui.Box { h: .Fixed(44.0) }) { mut v => write_text(mut v, 8.0, 0.0, 170.0, 34.0, "SETTINGS", RED, title(24.0)) }
+                let n: u64 = 0
+                for (part, symbol, name) in [(Chapter.General, "gearshape", "General"), (Chapter.Look, "paintbrush", "Appearance"), (Chapter.Companies, "key", "Companies"), (Chapter.Models, "cpu", "Models"), (Chapter.Keys, "command", "Shortcuts"), (Chapter.Archive, "archivebox", "Archived")] {
+                    n = n + 1
+                    nav_row(mut v, "part", n, symbol, name, "", a.part == part, .InPrefs { does: .Go { part } })
+                }
+                v.spacer("room", .Fill, .Fill)
+                press(mut v, "close", "Done", other_button(), .Escape)
+            }
+            let pad = v.style(ui.Style { pad: ui.Insets { left: 26.0, top: 24.0, right: 26.0, bottom: 20.0 } })
+            v.scroll("page", ui.Box { style: pad, h: .Fill, gap: 10.0 }) { mut v =>
+                match a.part {
+                    .General => draw_general(a, mut v),
+                    .Look => draw_look(a, mut v),
+                    .Companies => { v.col("list", ui.Box { gap: 1.0 }) { mut v => draw_companies(a, 66, mut v) }; draw_key(a, false, mut v) }
+                    .Models => draw_models(a, mut v),
+                    .Keys => draw_shortcuts(mut v),
+                    .Archive => draw_archive(a, mut v),
+                }
+            }
+        }
+        if a.part == .Companies { v.key(.Enter, ui.Mods {}, .SaveKey) }
+        sheet_keys(mut v)
+    }
+    v.on_input(|move e| if e.kind is .Down { .. } { .Send(.Escape) } else { .Pass })
+}
+
+priv fn head(mut v: ui.View<Msg>, key: str, text: str) { let s = v.style(words(HOT, mono(12.5))); v.text_box(key, text, .Fill, .Fixed(22.0), s) }
+
+/// A setting that's on or off, with what it does under its name.
+priv fn choice_row(mut v: ui.View<Msg>, key: str, name: str, about: str, on: bool, move msg: Msg) {
+    v.row(key, ui.Box { h: .Fixed(46.0), align: .Center, gap: 12.0 }) { mut v =>
+        v.col("words", ui.Box { gap: 3.0 }) { mut v =>
+            let n = v.style(words(INK, mono(13.0)))
+            let t = v.style(words(SOFT, mono(12.0)))
+            v.text_box("name", name, .Fill, .Fixed(18.0), n)
+            v.text_box("about", about, .Fill, .Fixed(17.0), t)
+        }
+        v.stack("turn", ui.Box { w: .Fixed(40.0), h: .Fixed(22.0) }) { mut v =>
+            let s = v.style(ui.Style { font: ui.Font.sized(0.0, REGULAR), pad: ui.Insets.zero(), radius: 11.0, bg: .Some(rgb(if on { RED } else { 0x332b2b })), hover_bg: .Some(rgb(if on { FILL } else { 0x4a3d3d })), pressed_bg: .Some(rgb(if on { FILL } else { 0x4a3d3d })) })
+            v.button_box("press", name, .Fill, .Fill, s, move msg)
+            v.describe_switch(on)
+            v.stack("knob", ui.Box { h: .Fill }) { mut v => fill_box(mut v, if on { 21.0 } else { 3.0 }, 3.0, 16.0, 16.0, rgb(if on { INK } else { SOFT }), 8.0) }
+            v.decorative()
+        }
+    }
+}
+
+priv fn draw_general(a: App, mut v: ui.View<Msg>) {
+    head(mut v, "h1", "When it asks")
+    v.row("asks", ui.Box { h: .Fixed(34.0), gap: 6.0 }) { mut v =>
+        for (asks, name) in [(leech.host.Asks.Secrets, "Goes ahead"), (leech.host.Asks.Changes, "Before changes"), (leech.host.Asks.Each, "Every time")] { press(mut v, name, name, pick_style(a.asks == asks), .InPrefs { does: .Asks { asks } }) }
+    }
+    let t = v.style(words(SOFT, mono(12.0)))
+    let (one, two) = match a.asks {
+        .Secrets => ("It reads, changes and runs things by itself, with every model.", "It asks before it touches a .env file."),
+        .Changes => ("It reads what's in the folder by itself.", "It asks before commands and changes, and before a .env file."),
+        .Each => ("It asks before every command, read and change.", ""),
+    }
+    v.text_box("one", one, .Fill, .Fixed(17.0), t)
+    if !two.is_empty() { v.text_box("two", two, .Fill, .Fixed(17.0), t) }
+    if a.asks != .Secrets && !a.free.is_empty() {
+        head(mut v, "h2", "Folders where you said Always")
+        for i in 0..a.free.len() {
+            v.row_at("free", i, ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
+                let s = v.style(words(INK, mono(12.5)))
+                v.text_box("path", clip(a.free[i], 62), .Fill, .Fixed(18.0), s)
+                small_icon(mut v, "drop", "xmark", "Ask in this folder again", .InPrefs { does: .Unfree { folder: a.free[i].clone() } })
+            }
+        }
+    }
+    head(mut v, "h3", "Chats")
+    choice_row(mut v, "unfolded", "Open tool calls and thinking", "Otherwise each is one line until you press it.", a.unfolded, .InPrefs { does: .Unfolded })
+    choice_row(mut v, "notify", "Tell me when it's done", "Or when it needs you, while you're in another app.", a.notify, .InPrefs { does: .Notify })
+}
+
+priv fn draw_look(a: App, mut v: ui.View<Msg>) {
+    head(mut v, "h1", "Text and everything else")
+    v.row("sizes", ui.Box { h: .Fixed(34.0), gap: 6.0 }) { mut v =>
+        for (size, name) in [(900u64, "Small"), (1000u64, "Normal"), (1150u64, "Large"), (1300u64, "Larger")] { press(mut v, name, name, pick_style(a.size == size), .InPrefs { does: .Size { size } }) }
+    }
+    head(mut v, "h2", "Motion")
+    choice_row(mut v, "calm", "Less motion", "The leech holds still, and there's no opening.", a.less, .InPrefs { does: .Calm })
+    v.row("replay", ui.Box { h: .Fixed(40.0), align: .Center }) { mut v => press(mut v, "replay", "Play the opening again", other_button(), .Replay) }
+}
+
+priv fn draw_models(a: App, mut v: ui.View<Msg>) {
+    let any = false
+    let n: u64 = 0
+    for c in a.companies {
+        if c.ready == .No { continue }
+        any = true
+        head(mut v, "h${c.id}", c.name)
+        for m in c.models {
+            n = n + 1
+            if n > 120 { continue }
+            let on = !c.off.contains(m)
+            v.row_at("model", n, ui.Box { h: .Fixed(30.0), align: .Center }) { mut v =>
+                let s = v.style(ui.Style { color: .Some(rgb(if on { INK } else { SOFT })), ..row_button(false) })
+                let side = able(c.id, m)
+                let gap: u64 = 58
+                let name = clip(m, 40)
+                v.button_box("name", "$name${" ".repeat(gap - std.num.min(columns(name) + columns(side), gap))}$side", .Fill, .Fill, s, .Switch { company: c.id.clone(), model: m.clone(), on: !on })
+                let k = v.style(ui.Style { color: .Some(rgb(if on { ADD } else { SOFT })), font: mono(12.5) })
+                v.text_box("on", if on { "on" } else { "off" }, .Fixed(36.0), .Fixed(18.0), k)
+            }
+        }
+    }
+    if n > 120 { let s = v.style(words(SOFT, mono(12.5))); v.text_box("rest", "${n - 120} more are under ⌘K, Turn models on or off", .Fill, .Fixed(20.0), s) }
+    if !any { let s = v.style(words(SOFT, mono(12.5))); v.text_box("none", "Connect a company first.", .Fill, .Fixed(20.0), s) }
+}
+
+priv fn draw_shortcuts(mut v: ui.View<Msg>) {
+    let n: u64 = 0
+    for (name, keys) in [
+        ("New chat", "⌘N"), ("Search and actions", "⌘K"), ("Open a folder", "⌘O"), ("Pick a model", "⌘/"), ("How hard it thinks", "⌘E"), ("Send a file or picture along", "⌘U"), ("Settings", "⌘,"),
+        ("Left side", "⌘B"), ("Right side", "⌘I"), ("Review", "⌃⌘R"), ("Browser", "⌃⌘B"), ("Terminal", "⌃⌥T"), ("Open file", "⌃⌘P"), ("Close this tab", "⌥⌘W"),
+        ("Chat 1 to 9", "⌘1 to ⌘9"), ("Say yes", "⌘↩"), ("New line", "⇧↩"), ("Copy the last reply", "⇧⌘C"), ("Stop, or close what's open", "esc"),
+    ] {
+        n = n + 1
+        v.row_at("key", n, ui.Box { h: .Fixed(25.0), align: .Center }) { mut v =>
+            let s = v.style(words(INK, mono(13.0)))
+            let k = v.style(words(SOFT, mono(13.0)))
+            v.text_box("name", name, .Fill, .Fixed(18.0), s)
+            v.text_box("keys", keys, .Hug, .Fixed(18.0), k)
+        }
+    }
+}
+
+priv fn draw_archive(a: App, mut v: ui.View<Msg>) {
+    if a.archive.is_empty() { let s = v.style(words(SOFT, mono(12.5))); v.text_box("none", "Chats you archive go here. Nothing in them is lost.", .Fill, .Fixed(20.0), s) }
+    for i in 0..std.num.min(a.archive.len(), 100) {
+        let g = a.archive[i]
+        v.row_at("gone", i, ui.Box { h: .Fixed(36.0), align: .Center, gap: 6.0 }) { mut v =>
+            let s = v.style(words(INK, mono(13.0)))
+            v.text_box("title", clip(g.title, 36), .Fill, .Fixed(18.0), s)
+            press(mut v, "back", "Bring back", quiet_button(), .Mark { folder: g.folder.clone(), id: g.id.clone(), what: .Away, on: false })
+            icon(mut v, "drop", "trash", "Delete it for good", false, .Delete { folder: g.folder.clone(), id: g.id.clone() })
+        }
+    }
+}

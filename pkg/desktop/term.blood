@@ -1,0 +1,181 @@
+/// Terminals on the right side. Blood's own terminal draws them; this starts a shell for each and carries
+/// what goes in and out.
+namespace leech.desktop
+
+struct Term { id: u64, pane: ui.terminal.PaneState, wide: f32 = 0.0, high: f32 = 0.0, acts: Vec<ui.terminal.PaneAction> = [] }
+
+/// A running shell. The number is its tab's.
+linear struct Running { id: u64, session: ui.terminal.LocalSession }
+
+const CELL: ui.terminal.CellMetrics = ui.terminal.CellMetrics { cell_w: 7.5, cell_h: 18.0, ascent: 13.0, descent: 4.0, pad_x: 12.0, pad_y: 8.0 }
+
+priv fn ink(c: u32) -> ui.terminal.Srgb { ui.terminal.Srgb { r: (c >> 16 & 255).to_u8(), g: (c >> 8 & 255).to_u8(), b: (c & 255).to_u8() } }
+
+priv fn term_colors() -> ui.terminal.Theme {
+    ui.terminal.Theme {
+        fg: ink(INK), bg: ink(SIDE), cursor: ink(HOT), cursor_text: ink(BG), selection_bg: ink(RED), selection_alpha: 0.35, match_bg: ink(MINE), active_match_bg: ink(RED), link_color: ink(HOT),
+        ansi: [ink(0x2b2626), ink(HOT), ink(0xa9c48a), ink(WARN), ink(0x8fb0c9), ink(0xd58aa8), ink(0x93bdb3), ink(0xd8d2ce), ink(0x7a6a6a), ink(0xff7a89), ink(ADD), ink(0xffcb8c), ink(0xb5d0e4), ink(0xebb0c6), ink(0xb8d8d0), ink(INK)],
+    }
+}
+
+fn Term.new(id: u64, wide: f32, high: f32) -> Term {
+    let size = CELL.grid_for(wide, high)
+    let pane = ui.terminal.PaneState.new(size.rows, size.cols, .Dark)
+    pane.set_custom_theme(term_colors(), .Dark)
+    pane.set_metrics(CELL, 12.5)
+    pane.mono_face = REGULAR
+    pane.bold_face = STRONG
+    pane.italic_face = REGULAR
+    pane.bold_italic_face = STRONG
+    Term { id, pane, wide, high }
+}
+
+fn App.term_at(a: App, id: u64) -> Option<u64> { for i in 0..a.terms.len() { if a.terms[i].id == id { return .Some(i) } }; .None }
+
+/// Gives the terminal that's open what was typed or done to it.
+fn App.to_term(mut a: App, move input: ui.terminal.PaneInput) {
+    let now = a.now
+    if a.term_at(a.tab) is .Some(i) { a.terms[i].pane.handle_input(input, now, mut a.terms[i].acts) }
+}
+
+fn term_box() -> ui.Id { panel_box().child("body").child("term") }
+
+fn mods_of(m: ui.Mods) -> vt.KeyMods { vt.KeyMods { shift: m.shift, alt: m.opt, ctrl: m.ctrl, super_key: m.cmd } }
+
+/// The key as a terminal has it. Plain letters come as text instead, but the space bar only comes as a key.
+fn term_key(key: ui.KeyIn, m: ui.Mods) -> Option<ui.terminal.PaneInput> {
+    if m.cmd {
+        // The rest of ⌘ is leech's own.
+        let .Char { ch } = key else { return .None }
+        if m.ctrl || m.opt { return .None }
+        if ch == 'c' { return .Some(.Copy) }
+        if ch == 'f' { return .Some(.OpenFind) }
+        return .None
+    }
+    if m.ctrl && m.opt { return .None }
+    let k: vt.Key = match key {
+        .Tab => .Tab, .Enter => .Enter, .Escape => .Escape, .Backspace => .Backspace, .Delete => .Delete, .Home => .Home, .End => .End, .PageUp => .PageUp, .PageDown => .PageDown,
+        .Left => .Left, .Right => .Right, .Up => .Up, .Down => .Down, .F { n } => .F(n),
+        .Space => { if !m.ctrl { return .Some(.Commit { text: " ", composed: false }) }; .Char(32) }
+        .Char { ch } => { if !m.ctrl { return .None }; .Char(ch) }
+        _ => return .None,
+    }
+    .Some(.Key(vt.KeyEvent { key: k, mods: mods_of(m) }))
+}
+
+fn draw_terminal(a: App, t: Tab, mut v: ui.View<Msg>) {
+    let s = v.style(ui.Style { clip_children: true })
+    v.stack("term", ui.Box { style: s, h: .Fill }) { mut v => if a.term_at(t.id) is .Some(i) { ui.terminal.view_pane(a.terms[i].pane, mut v) } }
+    let size = CELL.grid_for(a.sheet_w(), a.sheet_h())
+    v.on_input(|move e| {
+        let (col, row) = CELL.hit_cell(e.x, e.y, size)
+        let mods = mods_of(e.mods)
+        match e.kind {
+            .Text { text } => .Send(.Term { input: .Commit { text: text.clone(), composed: false } }),
+            .Composing { text, caret } => .Send(.Term { input: .Preedit { text: text.clone(), cursor: caret } }),
+            .Key { key, .. } => {
+                if e.mods.cmd && !e.mods.ctrl && !e.mods.opt && key is .Char { ch } && ch == 'v' { return .Send(.TermPaste) }
+                if term_key(key, e.mods) is .Some(input) { .Send(.Term { input }) } else { .Pass }
+            }
+            .Down { button, clicks } => if button is .Left { .Send(.Term { input: .PointerDown { button: .Left, col, row, x_pt: e.x, y_pt: e.y, clicks: if clicks >= 3 { .Triple } else if clicks == 2 { .Double } else { .Single }, mods } }) } else { .Pass },
+            .Move => .Send(.Term { input: .PointerMove { col, row, x_pt: e.x, y_pt: e.y, mods } }),
+            .Up { .. } => .Send(.Term { input: .PointerUp { button: .Left, col, row, x_pt: e.x, y_pt: e.y, mods } }),
+            .Wheel { dy, precise, .. } => .Send(.TermWheel { by: if precise { dy } else { dy * 3.0 * 18.0 }, col, row, x: e.x, y: e.y }),
+            .Focus => .Send(.Term { input: .Focus(true) }),
+            .Blur => .Send(.Term { input: .Focus(false) }),
+            _ => .Pass,
+        }
+    })
+}
+
+/// Trackpads move by less than a line at a time, so what's left over is kept.
+fn App.wheel_term(mut a: App, by: f32, col: u64, row: u64, x: f32, y: f32) {
+    a.rolled = a.rolled + by / CELL.cell_h
+    let lines = a.rolled.to_i64()
+    if lines == 0 { return }
+    a.rolled = a.rolled - lines.to_f32()
+    a.to_term(.Scroll { delta_lines: 0 - lines, mods: vt.KeyMods {}, col, row, x_pt: x, y_pt: y })
+}
+
+/// Starts shells for new tabs, ends those of closed ones, and carries what's typed and printed. What was
+/// copied comes back.
+fn Engine.tend_terms(mut e: Engine, mut a: App) -> (bool, Vec<str>) needs { pty.PtySys, std.os.Libc, std.sys.Env, ui.desktop.Host } {
+    let drawn = false
+    let copies: Vec<str> = []
+    let i: u64 = 0
+    while i < e.shells.len_linear() {
+        if !a.gone_tabs.contains(e.shells.view_linear()[i].id) { i = i + 1; continue }
+        let r = e.shells.remove(i) ?? break
+        let Running { session, .. } = move r
+        let _ = session.kill_and_close()
+    }
+    for t in a.tabs.view_of() {
+        if t.kind != .Terminal || a.term_at(t.id) is .Some(_) || a.panel_w() == 0.0 { continue }
+        let (wide, high) = (a.panel_w() - 1.0, a.sheet_h())
+        let term = Term.new(t.id, wide, high)
+        let shell = std.sys.Env.var("SHELL") ?? "/bin/sh"
+        let home = std.sys.Env.var("HOME") ?? "/"
+        let got = try ui.terminal.LocalSession.spawn_with_env(shell, ["-l"], if a.folder.is_empty() { home } else { a.folder.clone() }, CELL.grid_for(wide, high), [("TERM_PROGRAM", "leech")])
+        match move got {
+            .Ok(session) => e.shells.push_linear(Running { id: t.id, session: move session }),
+            .Err(_) => { let none: Vec<ui.terminal.PaneAction> = []; term.pane.feed(std.bytes.of_str("$shell didn't start."), a.now, mut none) }
+        }
+        a.terms.push(term)
+        drawn = true
+    }
+    let left: Vec<Term> = []
+    while !a.terms.is_empty() { let t = a.terms.try_remove(0) ?? break; if !a.gone_tabs.contains(t.id) { left.push(t) } }
+    a.terms = left
+    let over: Vec<u64> = []
+    let (wide, high) = (a.panel_w() - 1.0, a.sheet_h())
+    let (now, tab) = (a.now, a.tab)
+    for k in 0..a.terms.len() {
+        let id = a.terms[k].id
+        if id == tab && wide > 0.0 && (a.terms[k].wide != wide || a.terms[k].high != high) { a.terms[k].wide = wide; a.terms[k].high = high; a.terms[k].pane.handle_input(.Resize { width_pt: wide, height_pt: high }, now, mut a.terms[k].acts); drawn = true }
+        a.terms[k].pane.tick(now, mut a.terms[k].acts)
+        let at: Option<u64> = .None
+        for n in 0..e.shells.len_linear() { if e.shells.view_linear()[n].id == id { at = .Some(n) } }
+        if at is .Some(n) {
+            // A flood of output is taken in pieces, so the window goes on.
+            let got = std.bytes.Bytes.new()
+            for _ in 0..8u64 {
+                let r = try e.shells[n].session.poll_read(mut got)
+                if r is .Ok(.Ready(_)) { continue }
+                if r is .Ok(.Pending) { break }
+                over.push(id)
+                break
+            }
+            if got.len() > 0 { a.terms[k].pane.feed_deferred(got.view_of(), now, mut a.terms[k].acts); a.terms[k].pane.flush_snapshot(); drawn = true }
+        }
+        let none: Vec<ui.terminal.PaneAction> = []
+        let acts = std.mem.replace(mut a.terms[k].acts, move none)
+        for x in acts.view_of() {
+            match x {
+                .SendBytes(b) => { if at is .Some(n) { let _ = try e.shells[n].session.send(b.view_of()) } }
+                .ResizePty { size, pixels } => { if at is .Some(n) { let _ = try e.shells[n].session.resize(size, pixels) } }
+                .CopyText(s) => copies.push(s.clone()),
+                .OpenLink(l) => { if l is .Url(u) { let _ = try ui.desktop.Host.open_url(u) } }
+                .TitleChanged(s) => { for b in mut a.tabs { if b.id == id { b.name = one_line(s) } }; drawn = true }
+                _ => {}
+            }
+        }
+        if at is .Some(n) { if e.shells[n].session.has_pending_tx() { let _ = try e.shells[n].session.flush_tx() } }
+        if a.terms[k].pane.dirty { a.terms[k].pane.dirty = false; drawn = true }
+    }
+    // The shell was left with `exit`.
+    for id in over { a.drop_tab(id) }
+    (drawn, copies)
+}
+
+fn Engine.close_terms(mut e: Engine) needs { pty.PtySys, std.os.Libc } {
+    while e.shells.len_linear() > 0 { let r = e.shells.remove(0) ?? return; let Running { session, .. } = move r; let _ = session.kill_and_close() }
+}
+
+fn Engine.wires(e: Engine) -> Vec<i32> {
+    let out: Vec<i32> = []
+    for r in e.shells.view_linear() { if r.session.wait_handle().as_raw_fd() is .Some(fd) && fd >= 0 { out.push(fd) } }
+    out
+}
+
+/// A name a program gave itself, without anything that could upset the drawing.
+priv fn one_line(s: str) -> str { let out = ""; for ch in s.chars() { if ch >= 32 && !(ch >= 127 && ch < 160) && !(ch >= 0x200b && ch <= 0x200f) && !(ch >= 0x202a && ch <= 0x202e) && !(ch >= 0x2066 && ch <= 0x2069) { out.push_char(ch) } }; out }

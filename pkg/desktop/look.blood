@@ -36,7 +36,8 @@ fn title(pt: f32) -> ui.Font { ui.Font.sized(pt, TITLE) }
 /// What a piece of text in a chat is, and so its color. Cells carry these names.
 fn shade(look: str) -> (u32, bool) {
     if look == "bold" { return (INK, true) }
-    if look == "soft" || look == "comment" || look.starts_with("fold:") || look.starts_with("copy:") { return (SOFT, false) }
+    if look == "dim" { return (0x6b6260, false) }
+    if look == "soft" || look.starts_with("open:") || look == "comment" || look.starts_with("fold:") || look.starts_with("copy:") { return (SOFT, false) }
     if look == "hot" || look == "keyword" || look.starts_with("link:") { return (HOT, false) }
     if look == "code" || look == "add" || look == "string" { return (ADD, false) }
     if look == "number" { return (WARN, false) }

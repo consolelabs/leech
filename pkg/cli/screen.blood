@@ -1,0 +1,136 @@
+/// The whole window as rows of cells. Only rows that changed are sent to the terminal.
+namespace leech.cli
+
+/// Leech's own colors, since it covers the whole window: light on near-black, and a lighter box to write in.
+const BASE: str = "38;5;255;48;5;232"
+const PANEL: str = "38;5;255;48;5;234"
+const RAISED: str = "38;5;255;48;5;235"
+
+/// Somewhere to click, and what that does.
+struct Spot { y: u64, from: u64, to: u64, does: str }
+
+struct Screen { w: u64, h: u64, rows: Vec<Vec<leech.host.Cell>>, spots: Vec<Spot> = [], cursor: Option<(u64, u64)> = .None }
+
+fn Screen.new(w: u64, h: u64) -> Screen {
+    let rows: Vec<Vec<leech.host.Cell>> = []
+    for _ in 0..h { rows.push([]) }
+    Screen { w, h, rows }
+}
+
+priv fn space(look: str) -> leech.host.Cell { leech.host.Cell { text: " ", width: 1, look: look.clone() } }
+
+/// `cells` on a background. Their own style goes on top of it.
+fn dress(cells: [leech.host.Cell], base: str) -> Vec<leech.host.Cell> {
+    let out: Vec<leech.host.Cell> = []
+    for c in cells { out.push(leech.host.Cell { text: c.text.clone(), width: c.width, look: if c.look.is_empty() { base.clone() } else { "$base;${c.look}" } }) }
+    out
+}
+
+/// `cells` made exactly `width` wide.
+fn filled(cells: [leech.host.Cell], width: u64, base: str) -> Vec<leech.host.Cell> {
+    let out = dress(cut(cells.to_vec(), width), base)
+    let n = leech.host.span(out)
+    while n < width { out.push(space(base)); n = n + 1 }
+    out
+}
+
+/// Puts cells over what's in a row.
+fn over(row: [leech.host.Cell], x: u64, cells: [leech.host.Cell]) -> Vec<leech.host.Cell> {
+    let out: Vec<leech.host.Cell> = []
+    let n: u64 = 0
+    for c in row {
+        if n + c.width > x { break }
+        out.push(c.clone())
+        n = n + c.width
+    }
+    while n < x { out.push(space(BASE)); n = n + 1 }
+    for c in cells { out.push(c.clone()); n = n + c.width }
+    let at: u64 = 0
+    for c in row {
+        if at >= n { out.push(c.clone()) } else if at + c.width > n { out.push(space(c.look)) }
+        at = at + c.width
+    }
+    out
+}
+
+fn Screen.put(mut s: Screen, y: u64, x: u64, cells: [leech.host.Cell]) {
+    if y >= s.h || x >= s.w { return }
+    s.rows[y] = over(s.rows[y], x, cells)
+}
+
+fn Screen.spot(mut s: Screen, y: u64, from: u64, to: u64, does: str) { s.spots.push(Spot { y, from, to, does: does.clone() }) }
+
+/// What a click there does. What was drawn last is on top.
+fn Screen.at(s: Screen, x: u64, y: u64) -> str {
+    let out = ""
+    for p in s.spots { if p.y == y && x >= p.from && x < p.to { out = p.does.clone() } }
+    out
+}
+
+/// A painted line as cells again.
+fn unpaint(line: str) -> Vec<leech.host.Cell> {
+    let out: Vec<leech.host.Cell> = []
+    let look = ""
+    let at: u64 = 0
+    while at < line.len() {
+        if line.byte(at) == 27 {
+            let from = at + 2
+            while at < line.len() && line.byte(at) != 'm' { at = at + 1 }
+            look = line[from..at].clone()
+            if look == "0" { look = "" }
+            at = at + 1
+            continue
+        }
+        let c = std.text.cluster_at(line, at)
+        out.push(leech.host.Cell { text: line[at..c.end].clone(), width: c.width, look: look.clone() })
+        at = c.end
+    }
+    out
+}
+
+/// Part of the window, picked with the mouse: from where to where.
+@derive(Copy, Eq, Show)
+struct Range { x0: u64, y0: u64, x1: u64, y1: u64 }
+
+fn Range.has(r: Range, x: u64, y: u64) -> bool {
+    let down = r.y0 < r.y1 || r.y0 == r.y1 && r.x0 <= r.x1
+    let (ax, ay, bx, by) = if down { (r.x0, r.y0, r.x1, r.y1) } else { (r.x1, r.y1, r.x0, r.y0) }
+    if y < ay || y > by { return false }
+    (y > ay || x >= ax) && (y < by || x <= bx)
+}
+
+/// The rows as text for the terminal, each exactly as wide as the window.
+fn Screen.lines(s: Screen, picked: Option<Range>) -> Vec<str> {
+    let out: Vec<str> = []
+    for y in 0..s.h {
+        let row: Vec<leech.host.Cell> = []
+        let n: u64 = 0
+        for c in s.rows[y] {
+            if n + c.width > s.w { break }
+            let look = if picked is .Some(r) && r.has(n, y) { "${c.look};7" } else { c.look.clone() }
+            row.push(leech.host.Cell { text: c.text.clone(), width: c.width, look })
+            n = n + c.width
+        }
+        while n < s.w { row.push(space(BASE)); n = n + 1 }
+        out.push(paint(row))
+    }
+    out
+}
+
+/// The words in a range, without the frame around them.
+fn Screen.text_in(s: Screen, r: Range) -> str {
+    let all: Vec<str> = []
+    for y in 0..s.h {
+        let line = ""
+        let some = false
+        let n: u64 = 0
+        for c in s.rows[y] { if r.has(n, y) { some = true; if c.text != "┃" { line.push(c.text) } }; n = n + c.width }
+        if !some { continue }
+        all.push(line.trim_end())
+    }
+    // The first line starts where the mouse did. The others lose the margin they share.
+    let margin: Option<u64> = .None
+    for i in 1..all.len() { if !all[i].is_empty() { let n = all[i].len() - all[i].trim_start().len(); margin = .Some(std.num.min(margin ?? n, n)) } }
+    for i in 1..all.len() { if !all[i].is_empty() { all[i] = all[i][margin ?? 0..all[i].len()].clone() } }
+    std.text.join(all, "\n").trim()
+}

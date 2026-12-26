@@ -7,7 +7,7 @@ import { createServer } from 'node:https'
 import { connect } from 'node:net'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
-import { certificate, click, close, dir, folder, here, launch, openTab, page, refresh, shot, shows, sleep, tell, until, use } from './harness.mjs'
+import { certificate, choose, chosen, click, close, dir, enter, folder, here, launch, openTab, page, refresh, shot, shows, sleep, tell, until, use } from './harness.mjs'
 
 const HOSTS = ['api.openai.com', 'auth.openai.com', 'api.deepseek.com', 'api.z.ai', 'opencode.ai']
 const seen = [], script = [], logins = []
@@ -61,10 +61,7 @@ async function startHand(...flags) {
   hand = spawn(join(here, '../dist/leech-hand'), [...flags, folder, join(here, '../dist')], { env, stdio: ['ignore', 'ignore', 'pipe'] })
   return new Promise((ok, fail) => { let out = ''; hand.on('exit', c => fail(new Error('hand exited ' + c + ' ' + out))); hand.stderr.on('data', d => { out += d; const m = out.match(/http:\S+/); if (m) ok(m[0]) }) })
 }
-const useKey = key => page('document.querySelector("#secret").value = ' + JSON.stringify(key) + '; document.querySelector("#key").requestSubmit()')
-const fresh = async () => { await click('New chat'); await until('new chat', () => page('document.querySelector("#log").children.length === 0 && !document.querySelector("#who").hidden').catch(() => false)) }
-const pick = id => page('document.querySelector("#provider").value = ' + JSON.stringify(id) + '; document.querySelector("#provider").onchange()')
-const model = () => page('document.querySelector("#model").value')
+const fresh = async () => { await click('New chat'); await until('new chat', () => page('document.querySelector("#log").children.length === 0 && document.body.innerText.includes("laptop ")').catch(() => false)) }
 const sent = n => until('request ' + n, () => seen[n - 1]).then(r => ({ ...r, json: JSON.parse(r.body) }))
 
 try {
@@ -74,21 +71,20 @@ try {
   await shows('laptop ')
 
   // OpenAI with a key: a wrong one is asked for again, then a call and its result make a round trip.
-  await pick('openai')
-  assert.equal(await model(), 'gpt-6.3-astra')
-  // Every suggestion can be picked whatever is chosen now, and so can any other name.
-  assert.ok(await page('document.querySelector("#model").options.length') > 2 && await page('document.querySelector("#other").hidden'))
-  await page('document.querySelector("#model").value = ""; document.querySelector("#model").onchange()')
-  assert.ok(!await page('document.querySelector("#other").hidden'))
-  await page('document.querySelector("#model").selectedIndex = 0; document.querySelector("#model").onchange()')
+  await enter('OpenAI', 'sk-wrong')
+  assert.equal(await chosen(), 'gpt-6.3-astra · OpenAI')
+  // Any other name works too, and the choice can be taken back.
+  await choose('OpenAI', 'gpt-7-someday')
+  assert.equal(await chosen(), 'gpt-7-someday · OpenAI')
   await shot('6-choose')
-  await useKey('sk-wrong')
+  await choose('OpenAI', 'gpt-6.3-astra')
   const thought = { id: 'rs_1', type: 'reasoning', summary: [{ type: 'summary_text', text: 'A note first.' }], encrypted_content: 'Zm9v' }
   const call = { id: 'fc_1', type: 'function_call', status: 'completed', call_id: 'call_1', name: 'write_file', arguments: '{"path":"a.md","text":"é"}' }
   script.push({ status: 401, body: { error: { message: 'Incorrect API key' } } }, { events: [item(0, thought), item(1, call), completed] }, { events: [...said(0, 'Noted, by OpenAI.'), completed] })
   await tell('Note this')
   await shows('OpenAI rejected that API key.')
-  await useKey('sk-right')
+  await click('Connect OpenAI')
+  await enter('OpenAI', 'sk-right')
   await shows('Noted, by OpenAI.')
   const [first, second] = [await sent(2), await sent(3)]
   assert.equal(first.url, 'https://api.openai.com/v1/responses')
@@ -98,22 +94,23 @@ try {
   assert.deepEqual(second.json.input.slice(-3), [thought, call, { type: 'function_call_output', call_id: 'call_1', output: 'Saved a.md.' }])
   await refresh()
   await shows('Noted, by OpenAI.')
-  await shows('OpenAI gpt-6.3-astra')
+  await shows('gpt-6.3-astra · OpenAI')
   await shot('7-openai')
-  await click('Forget key')
+  await click('Settings'); await page('[...document.querySelectorAll("#company-list button")].find(b => b.ariaLabel === "Disconnect OpenAI").click()'); await click('Back to the chat')
 
   // Signed in with ChatGPT instead. The page comes back to the same tab, and the tokens are renewed.
   await fresh()
-  assert.equal(await page('document.querySelector("#provider").value'), 'openai', 'the last choice is remembered')
+  assert.equal(JSON.parse(await page('localStorage.used')).provider, 'openai', 'the last choice is remembered')
+  await click('Settings'); await page('[...document.querySelectorAll("#company-list button")].find(b => b.ariaLabel === "Connect OpenAI").click()')
   await click('Continue with ChatGPT')
-  await shows('Sign out of ChatGPT')
+  await until('signed in', () => page('!!sessionStorage.chatgpt').catch(() => false))
   assert.equal(await page('location.href'), link.split('#')[0])
   const [ask, code] = logins
   assert.equal(code.client_id, 'issued-1')
   assert.equal(code.redirect_uri, ask.redirect_uri)
   assert.equal(createHash('sha256').update(code.code_verifier).digest('base64url'), ask.code_challenge)
   assert.match(ask.ext_agent_host_id, /^urn:uuid:[0-9a-f-]{36}$/)
-  await until('the plan’s models', async () => await model() === 'gpt-plan')
+  await until('the plan’s models', async () => (await chosen().catch(() => '')) === 'gpt-plan · OpenAI')
   await sleep(1100)
   script.push({ events: [...said(0, 'On your plan.'), completed] })
   await tell('Hello')
@@ -130,7 +127,7 @@ try {
   assert.equal(logins.length, count)
 
   // DeepSeek speaks Anthropic's format.
-  await fresh(); await pick('deepseek'); await useKey('sk-deep')
+  await fresh(); await enter('DeepSeek', 'sk-deep')
   script.push({ events: [{ type: 'message_start', message: { usage: { input_tokens: 1 } } }, { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }, { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Hi from DeepSeek.' } }, { type: 'content_block_stop', index: 0 }, { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 1 } }, { type: 'message_stop' }] })
   await tell('Hello')
   await shows('Hi from DeepSeek.')
@@ -139,7 +136,7 @@ try {
   assert.equal(deep.headers.authorization, 'Bearer sk-deep')
 
   // GLM speaks Chat Completions, like most others.
-  await fresh(); await pick('glm'); await useKey('glm-key')
+  await fresh(); await enter('GLM', 'glm-key')
   script.push({ events: [delta({ reasoning_content: 'Which file?' }), delta({ tool_calls: [{ index: 0, id: 'c1', type: 'function', function: { name: 'read_file', arguments: '{"path"' } }] }), delta({ tool_calls: [{ index: 0, function: { arguments: ':"x"}' } }] }, 'tool_calls'), '[DONE]'] }, { events: [delta({ content: 'No such file, says GLM.' }), delta({}, 'stop'), { choices: [], usage: { prompt_tokens: 3, completion_tokens: 3 } }, '[DONE]'] })
   await tell('Read x')
   await shows('No such file, says GLM.')
@@ -151,7 +148,7 @@ try {
   assert.equal(proxied.length, 0, 'the hand has sent nothing')
 
   // OpenCode turns browsers away, so it takes a hand that was told to relay.
-  await fresh(); await pick('go'); await useKey('oc-key')
+  await fresh(); await enter('OpenCode Go', 'oc-key')
   await shows('Start a hand with --relay')
   await tell('Hello')
   await sleep(500)

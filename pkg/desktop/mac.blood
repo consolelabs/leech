@@ -1,0 +1,45 @@
+/// What the Mac app needs from AppKit and WebKit that Blood's own window doesn't have: right-clicks and pages.
+namespace leech.desktop
+
+extern service Mac {
+    fn watch(host: u64) -> i32 = "leech_mac_watch"
+    fn web_open(host: u64, id: u64, url: [u8]) -> i32 = "leech_mac_web_open"
+    fn web_place(host: u64, id: u64, x: f32, y: f32, w: f32, h: f32, shown: u32) -> i32 = "leech_mac_web_place"
+    fn web_do(id: u64, what: u32) -> i32 = "leech_mac_web_do"
+    fn web_state(id: u64, mut out: [u8]) -> u64 = "leech_mac_web_state"
+    fn web_close(id: u64) -> i32 = "leech_mac_web_close"
+}
+
+/// Whether the page of the browser tab that's open shows now.
+fn App.on_web(a: App) -> bool { if a.tab_at() is .Some(i) { a.has_panel() && a.tabs[i].kind == .Browser && !a.tabs[i].path.is_empty() } else { false } }
+
+/// Puts pages where they belong and reads what became of them. True if something has to be drawn again.
+fn App.tend_web(mut a: App, host: u64) -> bool needs { Mac } {
+    let drawn = false
+    for id in a.gone_tabs { let _ = Mac.web_close(id) }
+    for (id, url) in a.visits.view_of() { let _ = Mac.web_open(host, id, std.bytes.of_str(url)) }
+    for (id, how) in a.steers.view_of() { let _ = Mac.web_do(id, match how { .Back => 0, .Forward => 1, .Reload => 2, .Stop => 3 }) }
+    a.visits = []
+    a.steers = []
+    let on = a.on_web()
+    // Whatever opens over the window has to be over the page as well.
+    let covered = a.settings || a.list is .Some(_) || a.asked is .Some(_) || a.menu is .Some(_)
+    let x = a.w - a.panel_w() + 1.0
+    let (wide, high) = (a.sheet_w(), a.sheet_h())
+    for t in mut a.tabs {
+        if t.kind != .Browser || t.path.is_empty() { continue }
+        let _ = Mac.web_place(host, t.id, x, TOP + BAR, wide, high, if on && !covered && t.id == a.tab { 1 } else { 0 })
+        let buf: Vec<u8> = Vec.filled<u8>(9000, 0)
+        let n = Mac.web_state(t.id, mut buf)
+        if n < 4 { continue }
+        let lines = std.text.from_utf8_lossy(buf[0..n]).split("\n")
+        if lines.len() < 3 { continue }
+        let now = Web { loading: lines[0].starts_with("y"), back: lines[0].byte(1) == 'y', forward: lines[0].byte(2) == 'y', url: lines[1].clone(), title: lines[2].clone() }
+        if now == t.web { continue }
+        // What's being typed in the address isn't written over.
+        if now.url != t.web.url && !now.url.is_empty() { t.typed = now.url.clone() }
+        t.web = now
+        drawn = true
+    }
+    drawn
+}

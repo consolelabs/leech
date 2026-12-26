@@ -1,0 +1,81 @@
+namespace leech
+
+fn begun(provider: str, model: str, effort: str, mut rows: Vec<Saved>) -> Leech fails { Error } {
+    let l = Leech.new()
+    keep(mut l, mut rows, l.set_up(Setup { provider: provider.clone(), model: model.clone(), effort: effort.clone(), tools: kit() })?)?
+    l
+}
+
+fn picture() -> Extra { Extra { kind: .Image, name: "a.png", media: "image/png", body: "QUJD" } }
+
+test "pictures, files and commands go along in each format" {
+    for (who, model, want) in [
+        ("claude", "", r#"{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"QUJD"}},{"type":"text","text":"<ran_by_user command=\"ls\">\na\n</ran_by_user>"},{"type":"text","text":"<file name=\"b.md\">\nhi\n</file>"},{"type":"text","text":"look"}]}]}"#),
+        ("openai", "", r#"{"type":"message","role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,QUJD"},{"type":"input_text","text":"<ran_by_user command=\"ls\">\na\n</ran_by_user>"},{"type":"input_text","text":"<file name=\"b.md\">\nhi\n</file>"},{"type":"input_text","text":"look"}]}]}"#),
+        ("glm", "", r#"{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,QUJD"}},{"type":"text","text":"<ran_by_user command=\"ls\">\na\n</ran_by_user>"},{"type":"text","text":"<file name=\"b.md\">\nhi\n</file>"},{"type":"text","text":"look"}]}]}"#),
+    ] {
+        let rows: Vec<Saved> = []
+        let l = begun(who, model, "", mut rows)?
+        keep(mut l, mut rows, l.aside(Extra { kind: .Ran, name: "ls", body: "a" })?)?
+        assert l.phase() == .Idle && reopen(rows, rows.len())?.shown() == [.Ran { command: "ls", output: "a" }]
+        keep(mut l, mut rows, l.say_with("look", [picture(), Extra { kind: .File, name: "b.md", body: "hi" }], "")?)?
+        let r = l.request()?
+        assert r.ends_with(want)
+        assert (try std.json.Value.parse(r)) is .Ok(_)
+        assert reopen(rows, rows.len())?.request()? == r
+        assert l.shown()[1] == .User { text: "look", sent: [Sent { kind: .Image, name: "a.png" }, Sent { kind: .File, name: "b.md" }] }
+    }
+}
+
+test "a picture never reaches a model that can't look at it" {
+    for (who, model) in [("glm", "glm-5.3"), ("deepseek", "deepseek-v4-pro"), ("free", ""), ("ollama", "some-model")] {
+        let rows: Vec<Saved> = []
+        let l = begun(who, model, "", mut rows)?
+        assert (try l.say_with("look", [picture()], "")) is .Err(.NoImages)
+        assert (try l.aside(picture())) is .Err(.NoImages)
+        // Words alone stay words, which every server takes.
+        keep(mut l, mut rows, l.say_with("read", [Extra { kind: .File, name: "b", body: "hi" }], "")?)?
+        if who != "deepseek" { assert l.request()?.ends_with("{\"role\":\"user\",\"content\":\"<file name=\\\"b\\\">\\nhi\\n</file>\\n\\nread\"}]}") }
+    }
+}
+
+test "how hard to think can change between messages, and only the start of the request with it" {
+    for (who, model, first, field) in [
+        ("claude", "", "high", "\"output_config\":{\"effort\":\"E\"}"), ("openai", "", "high", "\"reasoning\":{\"effort\":\"E\""),
+        ("glm", "", "high", "\"reasoning_effort\":\"E\""), ("glm", "", "", "\"reasoning_effort\":\"E\""),
+        ("deepseek", "", "", "\"output_config\":{\"effort\":\"E\"}"), ("zen", "claude-opus-5-6", "", "\"output_config\":{\"effort\":\"E\"}"),
+    ] {
+        let rows: Vec<Saved> = []
+        let l = begun(who, model, first, mut rows)?
+        assert l.effort() == (if first.is_empty() && who == "claude" { "medium" } else { first.clone() })
+        keep(mut l, mut rows, l.say("one")?)?
+        let before = l.request()?
+        assert first.is_empty() || before.contains(field.replace("E", first))
+        assert !first.is_empty() || !before.contains(field.replace("E", "high"))
+        keep(mut l, mut rows, l.reply(.Unusable { reason: "", refused: false })?)?
+        keep(mut l, mut rows, l.say_with("two", [], "max")?)?
+        let after = l.request()?
+        assert l.effort() == "max" && after.contains(field.replace("E", "max"))
+        assert (try std.json.Value.parse(after)) is .Ok(_)
+        assert reopen(rows, rows.len())?.request()? == after
+        assert (try l.say_with("three", [], "sideways")) is .Err(_)
+    }
+    let rows: Vec<Saved> = []
+    let l = begun("openrouter", "z-ai/glm-5.4", "", mut rows)?
+    assert l.facts().efforts.is_empty() && (try l.say_with("x", [], "high")) is .Err(.BadEffort)
+}
+
+test "a chat counts what it takes up" {
+    let rows: Vec<Saved> = []
+    let l = begun("claude", "", "", mut rows)?
+    assert l.usage() == Usage { used: 0, context: 1000000, limit: 150000, sent: 0, wrote: 0 }
+    for n in [100u64, 160] {
+        keep(mut l, mut rows, l.say("go")?)?
+        keep(mut l, mut rows, l.reply(.Whole { content: "[{\"type\":\"text\",\"text\":\"ok\"}]", stop: "end_turn", uses: [], used: n, wrote: 10 })?)?
+    }
+    assert l.usage() == Usage { used: 160, context: 1000000, limit: 150000, sent: 240, wrote: 20 }
+    assert reopen(rows, rows.len())?.usage() == l.usage()
+    // Chats saved by older versions have none of the new fields.
+    let e = std.json.decode<Event>("{\"User\":{\"text\":\"hi\"}}") ?? fail Error.BadEvent
+    assert e == .User { text: "hi", extras: [], effort: "" }
+}

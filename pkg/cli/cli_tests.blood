@@ -96,3 +96,33 @@ test "an edit is shown whole, or as it came" {
     assert plain(r#"{"path":"a.txt","old_text":"","new_text":"x"}"#).contains("a.txt (new file)")
     for odd in [r#"{"path":"a","old_text":"b\r","new_text":"b"}"#, r#"{"path":"a","old_text":"b","new_text":"c","more":"d"}"#] { assert plain(odd).contains("edit_file {") }
 }
+
+test "the mouse, and whether text was pasted" {
+    assert typed(b"\x1b[<64;5;5M\x1b[<65;5;5M") == [.Wheel { up: true }, .Wheel { up: false }]
+    assert typed(b"\x1b[<0;3;2M\x1b[<32;4;2M\x1b[<0;4;2m") == [.Press { x: 2, y: 1 }, .Drag { x: 3, y: 1 }, .Release { x: 3, y: 1 }]
+    assert typed(b"\x1b[<0;0;2M\x1b[<1;;2M") == [.Other, .Other]
+    let k = Keys.new()
+    k.push(b"!ls")
+    let _ = k.next(true)
+    assert !k.pasted
+    k.push(b"\x1b[200~!ls\x1b[201~")
+    let _ = k.next(true)
+    assert k.pasted
+}
+
+test "a screen knows what's under the mouse and what was selected" {
+    let s = Screen.new(20, 3)
+    s.put(0, 0, leech.host.cells("  one", ""))
+    s.put(1, 0, leech.host.cells("  two", ""))
+    s.spot(1, 2, 5, "under")
+    s.spot(1, 3, 5, "over")
+    assert s.at(2, 1) == "under" && s.at(3, 1) == "over" && s.at(5, 1) == ""
+    assert s.text_in(Range { x0: 0, y0: 0, x1: 19, y1: 1 }) == "one\ntwo"
+}
+
+test "commands by any name people know" {
+    assert action_named("model") == "models" && action_named("exit") == "quit" && action_named("new") == "new" && action_named("nope") == ""
+    let d = commands()
+    d.query.insert("effort")
+    assert d.found().len() == 1 && d.found()[0].value == "effort"
+}

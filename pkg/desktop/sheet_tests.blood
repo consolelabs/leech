@@ -1,0 +1,32 @@
+namespace leech.desktop
+
+test "what git prints, read" {
+    let d = diffs_of("diff --git a/a.ts b/a.ts\nindex 1..2 100644\n--- a/a.ts\n+++ b/a.ts\n@@ -3,3 +3,3 @@ fn x\n one\n--- two\n+++ three\n four\ndiff --git a/n.txt b/n.txt\nnew file mode 100644\n--- /dev/null\n+++ b/n.txt\n@@ -0,0 +1 @@\n+hi\n\\ No newline at end of file\ndiff --git a/i.png b/i.png\nBinary files a/i.png and b/i.png differ\n")
+    assert d.len() == 3 && d[0].path == "a.ts" && d[0].added == 1 && d[0].removed == 1
+    assert d[0].lines.len() == 5 && d[0].lines[0].mark == '@' && d[0].lines[2].text == "-- two" && d[0].lines[3].text == "++ three" && d[0].lines[3].at == 4 && d[0].lines[4].at == 5
+    assert d[1].path == "n.txt" && d[1].note == "new" && d[1].added == 1 && d[1].lines[0].text == "hi"
+    assert d[2].path == "i.png" && d[2].note == "not text" && d[2].lines.is_empty()
+    assert counted(d) == (2, 1)
+    let s = diff_sheet(d, [])
+    let t = s.page.text(Spot { line: 0, col: 0 }, Spot { line: 1000, col: 0 })
+    assert t.contains("▾ a.ts  +1  −1") && t.contains("+ ++ three")
+    assert !diff_sheet(d, [0]).page.text(Spot { line: 0, col: 0 }, Spot { line: 1000, col: 0 }).contains("three")
+}
+
+test "a file has numbers, which aren't copied" {
+    let s = file_sheet("a.ts", "let a = 1\n\nlet b = 2\n")
+    assert s.page.count() == 3
+    s.from = .Some(Spot { line: 0, col: 0 })
+    s.to = .Some(Spot { line: 2, col: 100 })
+    assert s.picked() == "let a = 1\n\nlet b = 2"
+}
+
+priv fn names(rows: Vec<Twig>) -> str { let out = ""; for r in rows { out.push("${r.depth}${r.name} ") }; out }
+
+test "folders come first and open one at a time" {
+    let files: Vec<str> = ["b.txt", "src/z.ts", "src/lib/a.ts", "a.txt", "docs/x.md"]
+    let none: Vec<str> = []
+    assert names(twigs(files, none, "")) == "0docs 0src 0a.txt 0b.txt "
+    assert names(twigs(files, ["src"], "")) == "0docs 0src 1lib 1z.ts 0a.txt 0b.txt "
+    assert names(twigs(files, [], "LIB a")) == "0src/lib/a.ts "
+}

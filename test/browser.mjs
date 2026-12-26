@@ -6,7 +6,7 @@ import { createServer as plain } from 'node:http'
 import { createServer } from 'node:https'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
-import { certificate, click, close, dir, folder, here, launch, openTab, page, refresh, shot, shows, sleep, tell, until, use } from './harness.mjs'
+import { certificate, click, close, enter, dir, folder, here, launch, openTab, page, refresh, shot, shows, sleep, tell, until, use } from './harness.mjs'
 
 const KEY = 'sk-test-not-a-real-key'
 // ---- a stand-in for api.anthropic.com, reached through Chrome's resolver rules
@@ -96,7 +96,7 @@ try {
   use(await openTab(link))
   await shows('laptop ')
   assert.equal(await page('location.hash'), '', 'the token leaves the address bar')
-  await page('document.querySelector("#secret").value = ' + JSON.stringify(KEY) + '; document.querySelector("#key").requestSubmit()')
+  await enter('Claude', KEY)
   await tell('What is in my folder?')
 
   // 1. Refreshed while Claude was still writing. The reply was never saved, so it's asked for again.
@@ -284,6 +284,7 @@ try {
   await shows('△ Read this?')
   await shows('△ Change this?')
   await shot('6-edit-cli')
+  assert.equal(await page('document.querySelector("#main").offsetWidth === innerWidth'), true, 'without its sides the page is as wide as the window')
   const key = k => page('document.querySelector("#text").dispatchEvent(new KeyboardEvent("keydown", { key: ' + JSON.stringify(k) + ', bubbles: true, cancelable: true }))')
   await page('document.querySelector("#text").value = "a draft"')
   await key('y')
@@ -296,7 +297,7 @@ try {
   await shows('Changed it.')
   const asked = seen.length
   await page('document.querySelector("#text").value = "/help"; document.querySelector("#say").requestSubmit()')
-  await shows('/new starts a chat')
+  await shows('Start a new chat')
   assert.equal(seen.length, asked, 'commands stay here')
   await refresh()
   await shows('Changed it.')

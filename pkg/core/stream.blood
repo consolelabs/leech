@@ -6,8 +6,9 @@ namespace leech
 @derive(Eq, Show)
 pub enum Reply {
     /// `content` is in the chat's [[Format]]. `stop` is `end_turn`, `tool_use` or `max_tokens`, or the
-    /// company's own word. `used` is how many tokens the chat takes up with this reply in it.
-    Whole { content: str, stop: str, uses: Vec<Use>, used: u64 },
+    /// company's own word. `used` is how many tokens the chat takes up with this reply in it, and `wrote`
+    /// how many of them are the reply.
+    Whole { content: str, stop: str, uses: Vec<Use>, used: u64, wrote: u64 = 0 },
     /// Claude's answer to a request to shorten the chat: one block, exactly as it came.
     Summary { block: str },
     /// Cut off, refused or broken, so nothing in it may run or be sent back.
@@ -152,7 +153,7 @@ pub fn Stream.reply(s: Stream) -> Reply {
     content.push("]")
     if !useful { return .Unusable { reason: "The reply was empty.", refused: false } }
     if !uses.is_empty() && s.stop != "tool_use" { return .Unusable { reason: "The reply stopped early (${s.stop}).", refused: false } }
-    .Whole { content, stop: s.stop.clone(), uses, used: s.input + s.output }
+    .Whole { content, stop: s.stop.clone(), uses, used: s.input + s.output, wrote: s.output }
 }
 
 /// `v` as JSON with `key` set to the JSON text `json`. Every other field stays as it was.

@@ -5,7 +5,7 @@ fn key_named(name: str) -> ui.KeyIn {
     match name { "enter" => .Enter, "escape" => .Escape, "up" => .Up, "down" => .Down, "left" => .Left, "right" => .Right, "back" => .Backspace, "tab" => .Tab, _ => .Char { ch: name.byte(0).to_u32() } }
 }
 
-fn drive(home: str, args: Vec<str>) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Net, std.sys.Stdio, ui.desktop.CredentialHost, ui.desktop.Host } {
+fn drive(home: str, args: Vec<str>) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Net, std.sys.Stdio, ui.desktop.CredentialHost, ui.desktop.Host, pty.PtySys, std.os.Libc, Mac } {
     let r = if args.contains("live") { ui.app.Runner.open<Win, Msg>() } else { ui.app.Runner.open_headless<Win, Msg>(if args.contains("2x") { .Retina2x } else { .Scale1x }) }
     defer r.close()
     fonts(mut r, assets())
@@ -27,10 +27,11 @@ fn drive(home: str, args: Vec<str>) -> u8 needs { ui.WindowHost, std.sys.Fs, std
             "type" => .Some(.Text { text: rest.clone() }), "send" => .Some(.Send), "yes" => .Some(.Yes), "always" => .Some(.Always), "no" => .Some(.No), "stop" => .Some(.Stop), "again" => .Some(.Again), "giveup" => .Some(.GiveUp),
             "new" => .Some(.New), "next" => .Some(.Next), "back" => .Some(.Back), "company" => .Some(.Company { id: rest.clone() }), "keytext" => .Some(.KeyText { text: rest.clone() }), "savekey" => .Some(.SaveKey), "replay" => .Some(.Replay), "quit" => .Some(.Quit), "skip" => .Some(.Skip),
             "settings" => .Some(.Settings), "signin" => .Some(.SignIn), "models" => .Some(.Show { list: .Models }), "actions" => .Some(.Show { list: .Actions }), "query" => .Some(.Query { text: rest.clone() }), "go" => .Some(.Go), "down" => .Some(.Down), "escape" => .Some(.Escape),
-            "key" => .Some(.Key { key: key_named(rest), cmd: false, shift: false, opt: false, ctrl: false }), "fold" => .Some(.Side), "wheel" => .Some(.Wheel { dy: 0.0 - (rest.parse_u64() ?? 0).to_f32() }), _ => .None,
+            "key" => .Some(.Key { key: key_named(rest), cmd: false, shift: false, opt: false, ctrl: false }), "fold" => .Some(.Side), "details" => .Some(.Details), "changes" => .Some(.In { does: .New { kind: .Review } }), "files" => .Some(.In { does: .New { kind: .Files } }), "browser" => .Some(.In { does: .New { kind: .Browser } }), "terminal" => .Some(.In { does: .New { kind: .Terminal } }), "tab" => .Some(.In { does: .Pick { id: rest.parse_u64() ?? 0 } }), "plans" => .Some(.Plans), "active" => .Some(.Active), "part" => .Some(.InPrefs { does: .Go { part: match rest { "look" => .Look, "companies" => .Companies, "models" => .Models, "keys" => .Keys, "archive" => .Archive, _ => .General } } }), "offer" => .Some(.Show { list: .Offer }), "efforts" => .Some(.Show { list: .Efforts }), "effort" => .Some(.Effort { effort: rest.clone() }), "wheel" => .Some(.Wheel { dy: 0.0 - (rest.parse_u64() ?? 0).to_f32() }), _ => .None,
         }
         if m is .Some(x) { let _ = r.send(mut a, win, x.clone(), on) }
         if what == "focus" { a.typing = true; a.focused = true }
+        if what == "attach" { a.attach(rest) }
         if what == "folder" { a.wish(.Look { folder: rest.clone() }) }
         if what == "use" { a.wish(.Choose { company: rest.split(" ")[0].clone(), model: if rest.split(" ").len() > 1 { rest.split(" ")[1].clone() } else { "" } }) }
         if what == "open" { for f in a.folders.view_of() { for c in f.chats { if c.title.starts_with(rest) { a.wishes.push(.Open { folder: f.path.clone(), id: c.id.clone() }) } } } }
@@ -41,10 +42,14 @@ fn drive(home: str, args: Vec<str>) -> u8 needs { ui.WindowHost, std.sys.Fs, std
         if what == "at" { a.opening = .Some(std.sys.Clock.now() - (rest.parse_u64() ?? 0) * 1_000_000); if a.step is .None { a.step = .Some(.Hello) } }
         if what == "pick" { a.from = .Some(Spot { line: 0, col: 0 }); a.to = .Some(Spot { line: rest.parse_u64() ?? 0, col: 30 }) }
         // These go in where the system's own clicks and keys do, so they also try the drawing's idea of where things are.
+        if what == "right" { let at = rest.split(" "); let h = r.window_handle(win); let x = (at[0].parse_u64() ?? 0).to_i64() * 16; let y = (at[1].parse_u64() ?? 0).to_i64() * 16; let _ = ui.WindowHost.post_event(h, ui.engine.EV_MOVE.to_u64(), 0, x, y); for k in [ui.engine.EV_DOWN, ui.engine.EV_UP] { let _ = ui.WindowHost.post_event(h, k.to_u64(), 65536, x, y) } }
         if what == "click" { let at = rest.split(" "); let h = r.window_handle(win); let x = (at[0].parse_u64() ?? 0).to_i64() * 16; let y = (at[1].parse_u64() ?? 0).to_i64() * 16; for k in [ui.engine.EV_MOVE, ui.engine.EV_DOWN, ui.engine.EV_UP] { let _ = ui.WindowHost.post_event(h, k.to_u64(), 0, x, y) } }
+        // The sum of 1 for ⌘, 2 for ⇧, 4 for ⌥ and 8 for ⌃, then the key.
+        if what == "combo" { let at = rest.split(" "); let _ = ui.WindowHost.post_event(r.window_handle(win), ui.engine.EV_KEY.to_u64(), at[0].parse_u64() ?? 0, at[1].byte(0).to_i64(), 0) }
+        if what == "drag" { let at = rest.split(" "); let h = r.window_handle(win); let y = (at[1].parse_u64() ?? 0).to_i64() * 16; let (x, to) = ((at[0].parse_u64() ?? 0).to_i64() * 16, (at[2].parse_u64() ?? 0).to_i64() * 16); for (k, x) in [(ui.engine.EV_MOVE, x), (ui.engine.EV_DOWN, x), (ui.engine.EV_MOVE, (x + to) / 2), (ui.engine.EV_MOVE, to), (ui.engine.EV_UP, to)] { let _ = ui.WindowHost.post_event(h, k.to_u64(), 0, x, y); let _ = r.next(mut a, shell, draw, on) } }
         if what == "keys" { for b in std.bytes.of_str(rest) { let _ = ui.WindowHost.post_event(r.window_handle(win), ui.engine.EV_TEXT.to_u64(), 0, 0, b.to_i64()) } }
         if what == "tap" || what == "cmd" {
-            let code: i64 = match rest { "enter" => 13, "escape" => 27, "up" => 63232, "down" => 63233, "left" => 63234, "back" => 127, _ => rest.byte(0).to_i64() }
+            let code: i64 = match rest { "enter" => 13, "escape" => 27, "up" => 63232, "down" => 63233, "left" => 63234, "back" => 127, "space" => 32, _ => rest.byte(0).to_i64() }
             let _ = ui.WindowHost.post_event(r.window_handle(win), ui.engine.EV_KEY.to_u64(), if what == "cmd" { 1 } else { 0 }, code, 0)
         }
         let begun = std.sys.Clock.now()
@@ -60,7 +65,7 @@ fn drive(home: str, args: Vec<str>) -> u8 needs { ui.WindowHost, std.sys.Fs, std
             std.sys.Clock.sleep(std.time.millis(10))
         }
         if what == "say" { std.sys.Stdio.eprintln(a.page.text(Spot { line: 0, col: 0 }, Spot { line: 1000000, col: 0 })) }
-        if what == "state" { std.sys.Stdio.eprintln("${a.mood} ${a.company} ${a.model} always=${a.always} step=${a.step is .Some(_)} chats=${if a.folders.is_empty() { 0 } else { a.folders[0].chats.len() }} problem=${a.problem} toast=${a.toast}") }
+        if what == "state" { std.sys.Stdio.eprintln("${a.mood} ${a.company} ${a.model} effort=${a.effort} used=${leech.host.fullness(a.usage)} changes=${a.changes.len()} draft=${a.draft.text} always=${a.always} step=${a.step is .Some(_)} chats=${if a.folders.is_empty() { 0 } else { a.folders[0].chats.len() }} tabs=${a.tabs.len()} menu=${a.menu is .Some(_)} problem=${a.problem} toast=${a.toast}") }
         if what == "shot" {
             let shown: Win = if rest.contains("over") || a.step is .Some(_) && a.opening is .Some(_) && a.opening_time() < leech.desktop.scene.SWALLOWED { .Over } else if a.step is .Some(_) { .Card } else { .Main }
             r.invalidate_all()

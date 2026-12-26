@@ -1,0 +1,32 @@
+namespace leech.host
+
+priv fn host_with(asks: Asks) -> Host { Host { home: "/nowhere/.leech", choice: Choice { provider: "", model: "" }, typed: [], rules: Rules { asks, free: ["/tmp/free"] } } }
+
+test "files with secrets are known by their names" {
+    for yes in [".env", "a/.env", "prod.env", ".env.local", ".ENV", "/x/.env.production"] { assert secret(yes) }
+    for no in [".env.example", "env", "src/env.ts", "environment", ".envrc.md", ".env/readme"] { assert !secret(no) }
+    for yes in ["cat .env", "cat ./.env|head", "source '.env.local'", "cp a/.env b"] { assert names_secret(yes) }
+    for no in ["ls", "cat .env.example", "node -e process.env.HOME", "echo environment"] { assert !names_secret(no) }
+}
+
+test "what goes ahead without asking" {
+    provide { std.sys.Host } {
+        let read = r#"{"path":"a.txt"}"#
+        let env = r#"{"path":"x/../.env"}"#
+        let far = r#"{"path":"/usr/a.txt"}"#
+        let run = r#"{"command":"ls"}"#
+        let each = host_with(.Each)
+        assert !each.lets("/tmp", "read_file", read) && !each.lets("/tmp", "shell", run)
+        let some = host_with(.Changes)
+        assert some.lets("/tmp", "read_file", read) && !some.lets("/tmp", "read_file", env) && !some.lets("/tmp", "read_file", far)
+        assert !some.lets("/tmp", "read_file", r#"{"path":"../usr/a.txt"}"#)
+        assert !some.lets("/tmp", "edit_file", read) && !some.lets("/tmp", "shell", run) && !some.lets("/tmp", "mine", "{}")
+        for h in [host_with(.Secrets)] {
+            assert h.lets("/tmp", "edit_file", read) && h.lets("/tmp", "shell", run) && h.lets("/tmp", "read_file", far) && h.lets("/tmp", "mine", "{}")
+            assert !h.lets("/tmp", "read_file", env) && !h.lets("/tmp", "edit_file", env) && !h.lets("/tmp", "shell", r#"{"command":"cat .env"}"#)
+            assert !h.lets("/tmp", "shell", "not json") && !h.lets("/tmp", "read_file", r#"{"path":"/nowhere/.leech/keys.json"}"#)
+        }
+        // Always, in one folder only.
+        assert some.lets("/tmp/free", "shell", run) && !each.lets("/tmp/other", "shell", run) && each.lets("/tmp/free", "shell", run)
+    }
+}

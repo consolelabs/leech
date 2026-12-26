@@ -1,0 +1,11 @@
+namespace leech.host
+
+test "a chat as Markdown" {
+    let shown: Vec<leech.Shown> = [
+        .User { text: "Count\n" }, .Thinking { text: "hm" },
+        .Tool { call: 1, name: "computer_shell", input: r#"{"command":"seq 2"}"#, place: "", answer: .Some(leech.Answer { text: "1\n```\n", is_error: false }) },
+        .Text { text: "Two." },
+    ]
+    let t = as_markdown("Count", shown.view_of())
+    assert t == "# Count\n\n## You\n\nCount\n\n## leech\n\n```sh\n\u{24} seq 2\n```\n\n````\n1\n```\n````\n\nTwo.\n\n"
+}

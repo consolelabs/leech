@@ -26,24 +26,21 @@
 <aside id="side" aria-label="Chats and hands">
   <a class="logo" href="./" aria-label="leech"><svg class="mark" aria-hidden="true"><use href="#lee"/></svg><span class="word">leech</span></a>
   <button id="fresh" class="dash">New chat</button>
-  <div><h2>Chats</h2><ul id="chats"></ul></div>
+  <div class="grow"><h2>Chats</h2><input id="find" type="search" autocomplete="off" aria-label="Search chats" placeholder="Search chats"><ul id="chats"></ul></div>
   <div class="low">
     <h2>Hands</h2>
     <div id="hands"></div>
     <button id="more" class="dash">Add hand</button>
+    <button id="set" class="plain">Settings</button>
   </div>
 </aside>
 <div id="main">
   <header id="top">
-    <button id="menu" aria-expanded="false" aria-controls="side">Menu</button>
-    <div id="with"></div>
-    <div id="who" hidden>
-      <select id="provider" aria-label="Company"></select>
-      <select id="model" aria-label="Model"></select>
-      <input id="other" autocomplete="off" spellcheck="false" aria-label="Model name" placeholder="Model name" hidden>
-    </div>
-    <button id="forget" hidden></button>
+    <button id="menu" class="plain" aria-expanded="false" aria-controls="side">Menu</button>
+    <div id="where"></div>
     <div id="look" role="group" aria-label="Look"><button data-to="chat">Chat</button><button data-to="cli">CLI</button></div>
+    <button id="room" class="plain" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8"/><circle id="ring" cx="10" cy="10" r="8" pathLength="100" stroke-dasharray="0 100"/></svg><span id="used"></span></button>
+    <button id="details" class="plain" aria-expanded="false" aria-controls="panel">Details</button>
   </header>
   <main id="scroll">
     <div id="empty" hidden><div class="hi"><svg aria-hidden="true"><use href="#lee"/></svg>What should it sink its teeth into?</div><div class="banner"><span class="word">leech</span><small>type /help for commands<br>y and n answer questions</small></div></div>
@@ -52,27 +49,71 @@
   <footer id="foot">
     <p id="status" role="status"></p>
     <p id="about" hidden></p>
-    <form id="key" hidden>
-      <input id="secret" type="password" autocomplete="off">
-      <button class="btn">Use key</button>
-      <button id="plan" type="button" class="btn no">Continue with ChatGPT</button>
-      <a id="get" target="_blank" rel="noreferrer">Get a key</a>
-    </form>
-    <form id="say">
-      <textarea id="text" rows="1" aria-label="Message" placeholder="Ask for something"></textarea>
-      <button class="btn">Send</button>
-    </form>
+    <div id="box">
+      <div id="hints" role="listbox" aria-label="Suggestions" hidden></div>
+      <form id="say">
+        <div id="attached" hidden></div>
+        <textarea id="text" rows="1" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="hints" aria-label="Message" placeholder="Ask for something, or type / @ $ !"></textarea>
+        <div id="tools">
+          <button id="attach" type="button" class="plain" aria-label="Attach files or pictures">+</button>
+          <input id="file" type="file" multiple hidden>
+          <button id="model" type="button" class="plain"></button>
+          <select id="effort" aria-label="How hard it thinks" hidden></select>
+          <button id="send" class="btn">Send</button>
+        </div>
+      </form>
+    </div>
     <div id="line"></div>
   </footer>
 </div>
-<dialog id="guide" aria-labelledby="guide-name">
-  <header><h2 id="guide-name">Add a hand</h2><button id="shut">Close</button></header>
+<aside id="panel" aria-label="Details of this chat">
+  <div id="tabs" role="tablist"><button role="tab" data-tab="chat">This chat</button><button role="tab" data-tab="changes">Changes</button><button role="tab" data-tab="files">Files</button></div>
+  <div id="sheet" role="tabpanel"></div>
+</aside>
+<dialog id="models" class="sheet" aria-labelledby="models-name">
+  <header><h2 id="models-name">Pick a model</h2><button class="plain" data-close>Close</button></header>
+  <p id="models-note" class="soft" hidden>This chat keeps its model. Picking another starts a new chat.</p>
+  <input id="find-model" type="search" autofocus role="combobox" aria-expanded="true" aria-controls="model-list" autocomplete="off" spellcheck="false" aria-label="Search models" placeholder="Search, or type any model's name">
+  <div id="model-list" role="listbox" aria-label="Models"></div>
+  <footer><button id="to-connect" class="plain">Connect a company</button><button id="to-offer" class="plain">Turn models on or off</button></footer>
+</dialog>
+<dialog id="settings" aria-label="Settings">
+  <nav>
+    <button class="plain" data-close>Back to the chat</button>
+    <h2>Settings</h2>
+    <button data-tab="companies">Companies</button>
+    <button data-tab="offer">Models</button>
+    <button data-tab="keys">Keys and marks</button>
+  </nav>
+  <div>
+    <section id="set-companies"><h2>Companies</h2><p class="soft">Who runs the models. Connect one with its API key, or with a plan you already pay for.</p><div id="company-list"></div></section>
+    <section id="set-offer" hidden><h2>Models</h2><p class="soft">Choose which models show up when you pick one.</p><input id="find-offer" type="search" autocomplete="off" spellcheck="false" aria-label="Search models" placeholder="Search, or type a name to add"><div id="offer-list"></div></section>
+    <section id="set-keys" hidden><h2>Keys and marks</h2>
+      <dl><dt>/</dt><dd>At the start: commands, and your own from .claude/commands or .opencode/commands</dd><dt>@</dt><dd>Sends a file from a hand's folder along</dd><dt>$</dt><dd>Sends a skill along</dd><dt>!</dt><dd>At the start: runs a command on your hand yourself</dd><dt>Enter</dt><dd>Sends. Shift+Enter starts a new line</dd><dt>↑ ↓ Tab</dt><dd>Pick from the suggestions</dd><dt>Esc</dt><dd>Closes what's open</dd></dl>
+    </section>
+  </div>
+</dialog>
+<dialog id="connect" class="sheet" aria-labelledby="connect-name">
+  <header><h2 id="connect-name"></h2><button class="plain" data-close>Close</button></header>
+  <button id="plan" type="button" class="btn">Continue with ChatGPT</button>
+  <p id="or" class="soft">Or use an API key:</p>
+  <form id="key">
+    <input id="secret" type="password" autocomplete="off">
+    <button class="btn">Use key</button>
+    <a id="get" target="_blank" rel="noreferrer">Get a key</a>
+  </form>
+  <p id="key-goes" class="soft" role="status"></p>
+  <div id="needs-relay" hidden><p id="relay-why" class="soft"></p><button id="relay-guide" class="plain">Show the command</button></div>
+</dialog>
+<dialog id="guide" class="sheet" aria-labelledby="guide-name">
+  <header><h2 id="guide-name">Add a hand</h2><button id="shut" class="plain" data-close>Close</button></header>
   <p class="soft">A hand is a small program that lets leech work in a folder on your computer. It asks you before every step.</p>
   <h3>1. Install it, the first time only</h3>
   <p class="soft">In a terminal, on macOS with Apple silicon or on Linux. It adds the commands leech and leech-hand.</p>
   <div class="code"><pre>curl -fsSL https://leech.console.so/install | sh</pre><button data-copy>copy</button></div>
   <h3>2. Start it</h3>
-  <p class="soft">In a new terminal. Put the folder you want to work in at the end, and leave the terminal open.</p>
+  <div id="far" role="group" aria-label="Where the folder is"><button data-far="here">This computer</button><button data-far="ssh">Over SSH</button><button data-far="tailscale">Over Tailscale</button></div>
+  <p id="far-how" class="soft"></p>
   <div class="code"><pre id="start"></pre><button data-copy>copy</button></div>
   <h3>3. Paste the link it prints</h3>
   <form id="add">

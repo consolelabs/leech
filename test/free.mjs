@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
-import { close, dir, folder, here, launch, openTab, page, shot, shows, sleep, tell, until, use } from './harness.mjs'
+import { click, close, dir, folder, here, launch, openTab, page, shot, shows, sleep, tell, until, use } from './harness.mjs'
 
 const openPort = async () => { const s = createServer().listen(0, '127.0.0.1'); await new Promise(r => s.on('listening', r)); const { port } = s.address(); await new Promise(r => s.close(r)); return String(port) }
 const sitePort = await openPort(), handPort = await openPort(), site = 'http://127.0.0.1:' + sitePort, SECRET = 'sk-test-not-a-real-key', seen = [], script = []
@@ -67,8 +67,9 @@ try {
   await refused(404, await chat(says('hi')))
   await launch('MAP nowhere.test 127.0.0.1')
   use(await openTab(site + '/app'))
-  await until('the page is up', () => page('document.querySelector("#provider")?.value === "claude"').catch(() => false))
-  assert.ok(!(await page('document.querySelector("#provider").innerText')).includes('Free'))
+  await until('the page is up', () => page('document.querySelector("#model")?.textContent === "Connect a company"').catch(() => false))
+  await click('Settings')
+  assert.ok(!(await page('document.querySelector("#company-list").innerText')).includes('Free'))
 
   // Every way of serving the page sends the same policy.
   hand = spawn(join(here, '../dist/leech-hand'), ['--port', handPort, folder, join(here, '../dist')], { stdio: 'ignore' })
@@ -89,14 +90,15 @@ try {
   assert.equal(nine[0], 'glm-4.7-flash')
   await refused(400, await ask(words('hi')))
   await page.send('Page.reload')
-  await until('free is chosen', () => page('document.querySelector("#provider")?.value === "free" && document.querySelector("#model").value === "glm-4.7-flash" && document.querySelector("#key").hidden').catch(() => false))
-  assert.deepEqual(await page('[...document.querySelectorAll("#model option")].map(o => o.value)'), nine, 'all of them can be picked')
+  await until('free is chosen', () => page('document.querySelector("#model")?.textContent === "glm-4.7-flash · Free model"').catch(() => false))
+  assert.deepEqual(await page('document.querySelector("#model").click(); [...document.querySelectorAll("#model-list .row b")].map(o => o.textContent)'), nine, 'all of them can be picked')
+  await page('document.querySelector("#models").close()')
   await shows('goes through this site to Cloudflare')
   await shot('9-free')
   script.push(reply('Hello from Cloudflare.'))
   await tell('Hello')
   await shows('Hello from Cloudflare.')
-  await shows('Free model glm-4.7-flash')
+  await shows('glm-4.7-flash · Free model')
   const sent1 = seen.at(-1)
   assert.equal(sent1.url, '/gateway')
   assert.equal(sent1.json.id, 'default')
@@ -152,12 +154,12 @@ try {
   seen.length = 0
   await page('sessionStorage.clear(), localStorage.clear()')
   await page.send('Page.reload')
-  await until('free is chosen', () => page('document.querySelector("#provider")?.value === "free" && document.querySelector("#key").hidden').catch(() => false))
+  await until('free is chosen', () => page('document.querySelector("#model")?.textContent === "gpt-6-luna · Free model"').catch(() => false))
   await shows('goes through this site to OpenAI')
   script.push(answer('Hello from Luna.'))
   await tell('Hello')
   await shows('Hello from Luna.')
-  await shows('Free model gpt-6-luna')
+  await shows('gpt-6-luna · Free model')
   const [first] = seen
   assert.equal(first.headers.authorization, 'Bearer ' + SECRET)
   assert.equal(first.json.input[0].type, 'additional_tools')

@@ -18,15 +18,19 @@ priv fn params_for(format: Format, s: Setup, extra: str, model: str) -> str {
         })
     }
     let system = std.json.encode(s.system)
-    let effort = std.json.encode(s.effort)
+    let can = facts_of(s.provider, model).efforts
+    // Claude and OpenAI are always told. The others go by their own idea unless someone picked.
+    let effort = std.json.encode(if s.effort.is_empty() { "medium" } else { s.effort.clone() })
     let out = "{\"model\":${std.json.encode(model)},\"stream\":true$extra"
     match format {
         .Claude => {
             out.push(",\"max_tokens\":64000,\"thinking\":{\"type\":\"adaptive\",\"display\":\"summarized\"}")
-            out.push(",\"output_config\":{\"effort\":$effort},\"fallbacks\":\"default\"$CACHE")
+            if !(can.is_empty() && model.starts_with("claude-haiku-4")) { out.push(",\"output_config\":{\"effort\":$effort}") }
+            out.push(",\"fallbacks\":\"default\"$CACHE")
             out.push(",\"system\":$system,\"tools\":[$tools]}")
         }
         .Messages => {
+            if !s.effort.is_empty() && can.contains(s.effort) { out.push(",\"output_config\":{\"effort\":$effort}") }
             out.push(",\"max_tokens\":32000,\"system\":$system")
             if !tools.is_empty() { out.push(",\"tools\":[$tools]") }
             out.push("}")
@@ -38,6 +42,7 @@ priv fn params_for(format: Format, s: Setup, extra: str, model: str) -> str {
             out.push("{\"type\":\"message\",\"role\":\"developer\",\"content\":$system}]}")
         }
         .Chat => {
+            if !s.effort.is_empty() && can.contains(s.effort) { out.push(",\"reasoning_effort\":$effort") }
             out.push(",\"stream_options\":{\"include_usage\":true}")
             if !tools.is_empty() { out.push(",\"tools\":[$tools]") }
             out.push(",\"messages\":[{\"role\":\"system\",\"content\":$system}]}")
@@ -52,6 +57,68 @@ priv fn head(format: Format, params: str) -> str {
         .Claude | .Messages => "${params[0..params.len() - 1]},\"messages\":[",
         .Responses | .Chat => "${params[0..params.len() - 2]},",
     }
+}
+
+/// Where a request's start says how hard to think, in each format.
+priv const EFFORT_AT: [str; 3] = ["\"output_config\":{\"effort\":\"", "\"reasoning\":{\"effort\":\"", "\"reasoning_effort\":\""]
+
+/// The same start with another effort in it. What comes before the instructions is all leech's own.
+priv fn with_effort(format: Format, head: str, effort: str) -> str {
+    let mark = EFFORT_AT[match format { .Claude | .Messages => 0, .Responses => 1, .Chat => 2 }].clone()
+    let stream = "\"stream\":true"
+    let .Ok(first) = try head.find(stream) else { return head.clone() }
+    let after = first + stream.len()
+    let system = (try head.find("\"system\"")).ok() ?? head.len()
+    if (try head.find(mark)) is .Ok(at) && at < system {
+        let from = at + mark.len()
+        let end = (try head.find_from("\"", from)).ok() ?? return head.clone()
+        return "${head[0..from]}$effort${head[end..head.len()]}"
+    }
+    let close = if format is .Claude | .Messages { "\"}" } else { "\"" }
+    if format is .Responses { return head.clone() }
+    "${head[0..after]},$mark$effort$close${head[after..head.len()]}"
+}
+
+/// How the start of a request says to think, or nothing if it doesn't.
+priv fn effort_in(format: Format, params: str) -> str {
+    let v = std.json.Value.parse(params) ?? std.json.Value.Null
+    match format {
+        .Claude | .Messages => if v.get_view("output_config") is .Some(o) { str_at(o, "effort") } else { "" },
+        .Responses => if v.get_view("reasoning") is .Some(o) { str_at(o, "effort") } else { "" },
+        .Chat => str_at(v, "reasoning_effort"),
+    }
+}
+
+/// What a person sent along, in words the model can tell apart from theirs.
+priv fn told(e: Extra) -> str {
+    match e.kind {
+        .Ran => "<ran_by_user command=${std.json.encode(e.name)}>\n${e.body}\n</ran_by_user>",
+        .Skill => "<skill name=${std.json.encode(e.name)}>\n${e.body}\n</skill>",
+        _ => "<file name=${std.json.encode(e.name)}>\n${e.body}\n</file>",
+    }
+}
+
+/// A message with what goes along: pictures first, then files, then the words.
+priv fn full_message(format: Format, text: str, extras: [Extra]) -> str {
+    if extras.is_empty() { return user_message(format, text) }
+    let parts: Vec<str> = []
+    let words: Vec<str> = []
+    for e in extras {
+        if e.kind != .Image { words.push(told(e)); continue }
+        let url = std.json.encode("data:${e.media};base64,${e.body}")
+        parts.push(match format {
+            .Claude | .Messages => "{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":${std.json.encode(e.media)},\"data\":${std.json.encode(e.body)}}}",
+            .Responses => "{\"type\":\"input_image\",\"image_url\":$url}",
+            .Chat => "{\"type\":\"image_url\",\"image_url\":{\"url\":$url}}",
+        })
+    }
+    words.push(text.clone())
+    // Not every server takes a list where words alone would do.
+    if parts.is_empty() && format is .Chat { return user_message(format, std.text.join(words, "\n\n")) }
+    let kind = if format is .Responses { "input_text" } else { "text" }
+    for w in words { parts.push("{\"type\":\"$kind\",\"text\":${std.json.encode(w)}}") }
+    let all = std.text.join(parts, ",")
+    if format is .Responses { "{\"type\":\"message\",\"role\":\"user\",\"content\":[$all]}" } else { "{\"role\":\"user\",\"content\":[$all]}" }
 }
 
 priv fn user_message(format: Format, text: str) -> str {

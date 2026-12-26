@@ -33,14 +33,94 @@ fn connect(url: &str) -> Result<Conn> {
 
 def presses():
     # Real clicks and keys, from the first step to an answer, in a home of its own.
-    home = DIR + '/other-home'; os.makedirs(home)
+    home = DIR + '/other-home'; os.makedirs(home); ask_first(home)
     script[:] = [calls('echo hi > hi.txt'), says('Said hi.')]
     out = drive(['click 457 564', 'click 200 380', 'click 476 564', 'keys ' + KEY, 'click 476 564', 'folder ' + WORK, 'click 476 564', 'click 464 564', 'state',
-        'keys Say hi', 'tap back', 'keys i.', 'tap enter', 'wait waits', 'click 1071 661', 'wait idle', 'click 330 128', 'say',
-        'cmd k', 'keys model', 'tap enter', 'tap down', 'tap enter', 'state', 'cmd ,', 'tap escape', 'cmd ,', 'cmd k', 'tap escape', 'cmd b', 'cmd b', 'click 100 191', 'state', 'say'], {'HOME': home})
+        'keys a b', 'state', 'cmd a', 'tap back', 'keys Say', 'tap space', 'keys hi', 'state', 'tap back', 'keys i.', 'tap enter', 'wait waits', 'click 898 661', 'wait idle', 'click 298 128', 'say',
+        'cmd k', 'keys model', 'tap enter', 'tap down', 'tap enter', 'state', 'cmd ,', 'tap escape', 'cmd ,', 'cmd k', 'tap escape', 'cmd b', 'cmd b', 'click 100 285', 'state', 'say'], {'HOME': home})
+    assert 'draft=a b always' in out and 'draft=Say hi always' in out, out # The space bar comes as a key of its own, not as text.
     assert '▾ Thinking' in out and out.count('Said hi.') == 2 and 'glm-5.3' in out, out
     assert out.strip().endswith('Said hi.') and open(WORK + '/hi.txt').read() == 'hi\n', out
     os.remove(WORK + '/hi.txt'); shutil.rmtree(WORK + '/.leech')
+
+def more():
+    # What goes along with a message, a command of one's own, the effort, the right side, and models on and off.
+    env = {'ZAI_API_KEY': KEY}
+    for d in ('.claude/skills/tidy', '.claude/commands', 'src'): os.makedirs(WORK + '/' + d, exist_ok=True)
+    with open(WORK + '/src/app.ts', 'w') as f: f.write('export const app = 1\n')
+    with open(WORK + '/.claude/skills/tidy/SKILL.md', 'w') as f: f.write('---\nname: tidy\ndescription: Tidies a folder\n---\nPut things away.\n')
+    with open(WORK + '/.claude/commands/explain.md', 'w') as f: f.write('---\ndescription: Explains something\n---\nExplain $ARGUMENTS in one line.\n')
+    import base64
+    with open(WORK + '/dot.png', 'wb') as f: f.write(base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='))
+    full = says('Seen it all.'); full['events'][-1]['usage'] = {'prompt_tokens': 12000, 'completion_tokens': 400, 'total_tokens': 12400}
+    script[:] = [full, uses('edit_file', path='src/app.ts', old_text='app = 1', new_text='app = 2'), says('Explained.')]
+    out = drive(['use glm glm-5.4', 'new', 'effort high', 'focus', 'type /', shot('commands'), 'type exp', 'key tab', 'state', 'type the ring with $ti', 'key enter', 'type and @app', shot('hints'), 'key enter', 'attach ' + WORK + '/dot.png', 'state', 'send', 'wait Seen it all', 'wait idle', 'say', 'state', shot('usage'),
+        'type !echo mine; echo mine >> own.txt', shot('own'), 'send', 'wait You ran this', 'wait idle', 'effort max', 'type Go on', 'send', 'wait waits', 'yes', 'wait Explained', 'wait idle', 'changes', shot('changes'), 'state', 'details', shot('no-details'), 'details'], env)
+    first, second = seen[-3]['json'], seen[-2]['json']
+    assert first['reasoning_effort'] == 'high' and second['reasoning_effort'] == 'max', out
+    text = json.dumps(first['messages'][-1])
+    assert 'Explain the ring with $tidy and @src/app.ts @dot.png in one line.' in text and 'Put things away.' in text and 'export const app = 1' in text and 'data:image/png;base64,' in text, text
+    assert 'mine' in json.dumps(second['messages']) and open(WORK + '/own.txt').read() == 'mine\n'
+    assert '▣ dot.png' in out and 'used=12.4k (1%)' in out and 'changes=1' in out, out
+    # One that can't look at pictures says so, and nothing is lost.
+    count = len(seen)
+    out = drive(['new', 'use glm glm-5.3', 'attach ' + WORK + '/dot.png', 'send', 'state'], env)
+    assert "can't look at pictures" in out and 'draft=@dot.png' in out and len(seen) == count, out
+    # The effort isn't carried to a model that doesn't have it. The key can be one the terminal saved.
+    with open(HOME + '/.leech/keys.json', 'w') as f: json.dump([{'provider': 'glm', 'key': 'glm-saved-by-the-terminal'}, {'provider': 'openai', 'key': 'openai-saved'}], f)
+    with open(BIN + '/osascript', 'w') as f: f.write('#!/bin/sh\nif [ "$1" = - ]; then cp "%s/dot.png" "$2"; else echo false; fi\n' % WORK)
+    os.chmod(BIN + '/osascript', 0o755)
+    done = {'type': 'response.completed', 'response': {'usage': {'input_tokens': 1, 'output_tokens': 1}}}
+    script[:] = [says('With a saved key.'), {'events': [{'type': 'response.output_item.done', 'output_index': 0, 'item': {'type': 'message', 'role': 'assistant', 'content': [{'type': 'output_text', 'text': 'No effort.'}]}}, done]}]
+    out = drive(['use glm glm-5.4', 'new', 'effort max', 'focus', 'cmd v', 'state', 'type what is this', 'send', 'wait With a saved key', 'wait idle', 'use openai gpt-plan', 'state', 'type Hi', 'send', 'wait No effort', 'wait idle'])
+    first, second = seen[-2], seen[-1]
+    assert first['headers']['Authorization'] == 'Bearer glm-saved-by-the-terminal' and first['json']['reasoning_effort'] == 'max', first
+    assert '-picture-' in out and 'data:image/png;base64,' in json.dumps(first['json']['messages'][-1]), out
+    assert second['headers']['Authorization'] == 'Bearer openai-saved' and second['json']['model'] == 'gpt-plan' and second['json']['reasoning'].get('effort') != 'max', second
+    os.remove(HOME + '/.leech/keys.json'); os.remove(BIN + '/osascript')
+    # A model that's turned off isn't offered, here or in the terminal.
+    drive(['offer', shot('offer'), 'query glm-5.3', 'go', 'escape', 'models', shot('models-off')], env)
+    assert json.load(open(HOME + '/.leech/models.json'))['off'] == ['glm/glm-5.3']
+    os.remove(HOME + '/.leech/models.json')
+    for f in ('dot.png', 'own.txt'): os.remove(WORK + '/' + f)
+    shutil.rmtree(WORK + '/.claude'); shutil.rmtree(WORK + '/src')
+
+def around():
+    # The menu of a chat, the tabs on the right with a real shell in one, going ahead unasked, and automations.
+    env = {'ZAI_API_KEY': KEY}; home = DIR + '/third-home'; os.makedirs(home + '/.leech'); env['HOME'] = home
+    work = DIR + '/third'; os.makedirs(work + '/src'); open(work + '/src/app.ts', 'w').write('export const app = 1\n'); open(work + '/.env', 'w').write('SECRET=1\n')
+    with open(home + '/.leech/desktop.json', 'w') as f: json.dump({'folders': [work], 'welcomed': True, 'keys': [], 'side': True}, f)
+    title = lambda: [open(work + '/.leech/.chats/' + n).read() for n in os.listdir(work + '/.leech/.chats') if n.endswith('.title')]
+    script[:] = [calls('echo free > free.txt'), uses('read_file', path='.env'), says('Left it.')]
+    out = drive(['use glm glm-5.4', 'type First', 'send', 'wait waits', 'state', shot('secret'), 'no', 'wait idle', 'say',
+        'right 100 285', 'state', shot('menu'), 'click 150 306', 'cmd a', 'keys Two', 'tap space', 'keys words', shot('rename'), 'tap enter', 'state',
+        'right 100 285', 'click 150 336', 'state', shot('pinned'), 'right 100 285', 'tap escape', 'state', 'active', shot('activity'), 'active'], env)
+    assert open(work + '/free.txt').read() == 'free\n' and 'Mood.Waits' in out and 'SECRET' not in seen[-1]['body'], out
+    assert out.count('menu=true') == 1 and title() == ['Two words'], (out, title())
+    out = drive(['right 100 285', 'click 150 474', shot('delete'), 'tap escape', 'right 100 285', 'click 150 444', 'state', 'settings', 'part archive', shot('archive'), 'escape', 'state'], env)
+    assert 'chats=0' in out and title() == ['Two words'], out
+    for part in ('general', 'look', 'companies', 'models', 'keys'): drive(['settings', 'part ' + part, shot('settings-' + part)], env)
+
+    out = drive(['terminal', 'watch 1500', 'click 900 300', 'keys touch', 'tap space', 'keys typed.txt', 'tap enter', 'watch 1000', shot('terminal'), 'files', shot('tree'), 'changes', 'browser', shot('browser'), 'state', 'click 1256 23', 'state', shot('right-hidden')], env)
+    # The keys for the tabs, also while the terminal has the cursor. None of them does what ⌘ alone does.
+    out = drive(['combo 9 r', 'state', 'combo 9 b', 'state', 'combo 9 p', 'state', 'combo 12 t', 'watch 800', 'click 900 300', 'combo 9 r', 'state', 'click 900 300', 'combo 5 w', 'state', shot('combo')], env)
+    assert re.findall(r'tabs=(\d)', out) == ['1', '2', '3', '4', '3'], out
+    assert json.load(open(home + '/.leech/desktop.json'))['side'] is True
+    # What was typed for a chat is still there after a look at the automations.
+    assert 'draft=half a thought' in drive(['type half a thought', 'plans', 'type something else', 'plans', 'state'], env)
+    # The edge of the right side can be dragged.
+    drive(['files', 'drag 736 400 640', shot('wider'), 'settings', 'part look', 'click 614 162', 'escape', shot('larger')], env)
+    kept = json.load(open(home + '/.leech/desktop.json')); assert kept['wide'] > 600 and kept['size'] == 1150, kept
+    assert os.path.exists(work + '/typed.txt') and 'tabs=4' in out, out
+
+    now = int(time.time()); plan = lambda id, prompt, next: {'id': id, 'folder': work, 'prompt': prompt, 'often': 'Daily', 'minute': 540, 'day': 1, 'on': True, 'next': next, 'last': 0, 'chat': '', 'note': ''}
+    with open(home + '/.leech/automations.json', 'w') as f: json.dump([plan('a', 'Tidy up', now - 5), plan('b', 'Too late', now - 7200), plan('c', 'Not yet', now + 7200)], f)
+    script[:] = [says('Planned and done.')]; count = len(seen)
+    out = drive(['watch 2500', 'plans', shot('automations'), 'plans', 'open Tidy', 'wait Planned and done', 'wait idle', 'say'], env)
+    a, b, c = json.load(open(home + '/.leech/automations.json'))
+    assert len(seen) == count + 1 and a['chat'] and a['last'] >= now and a['next'] > now, (a, out)
+    assert 'missed' in b['note'] and not b['chat'] and b['next'] > now and c['next'] == now + 7200 and not c['chat'], (b, c)
+    drive(['watch 1500'], env); assert len(seen) == count + 1, 'an automation runs once'
 
 def rest():
     # Two chats at once: one goes on while the other is answered.
@@ -87,7 +167,7 @@ def main():
     with open(WORK + '/real.txt', 'w') as f: f.write('one\ntwo\n')
     script[:] = [{'status': 429, 'error': 'Slow down', 'headers': {'Retry-After': '1'}}, calls('echo one >> ran.txt; ls'), uses('edit_file', path='real.txt', old_text='two', new_text='2 ✓'), says(SAMPLE)]
     out = drive(['use glm', 'focus', 'type Why is it slow?', shot('typed'), 'send', 'wait waits', shot('asks'), 'yes', 'wait 2 ✓', 'wait waits', shot('edit'), 'yes', 'wait idle', shot('reply'), 'say', 'state'], env)
-    assert 'Changed real.txt.' in out and 'Copy' in out and '84 ms  │ 2 ms' in out, out
+    assert '▸ Changed real.txt  +1 −1' in out and 'Copy' in out and '84 ms  │ 2 ms' in out, out
     assert open(WORK + '/ran.txt').read() == 'one\n' and open(WORK + '/real.txt').read() == 'one\n2 ✓\n'
     assert seen[-1]['headers']['Authorization'] == 'Bearer ' + KEY
 
@@ -106,14 +186,17 @@ def main():
     # No for an answer, a reply stopped halfway, a refusal, and a yes to everything from then on.
     script[:] = [calls('echo no > no.txt'), says('Fine, I left it.')]
     out = drive(['new', 'type Do it', 'send', 'wait waits', 'no', 'wait idle', 'say'], env)
-    assert 'chose not to run' in out and 'Fine, I left it.' in out and not os.path.exists(WORK + '/no.txt'), out
+    assert 'not run' in out and 'Fine, I left it.' in out and not os.path.exists(WORK + '/no.txt'), out
     script[:] = [{'events': [delta({'content': 'I will go on and on'})], 'hang': True}, {'status': 400, 'error': 'That model is on holiday, and so are its many friends, who all went to the seaside together and will not be back before Monday'}, says('Back now.')]
     out = drive(['new', 'type Go on', 'send', 'wait on and on', shot('streaming'), 'stop', 'wait idle', 'say', 'type Again', 'send', 'wait trouble', shot('trouble'), 'again', 'wait idle', 'say', 'state'], env)
     assert 'You stopped this.' in out and 'Back now.' in out, out
     script[:] = [calls('seq 1 40', 'echo two >> ran.txt'), says('Both done.')]
     out = drive(['new', 'type Count', 'send', 'wait waits', 'always', 'wait idle', shot('always'), 'say', 'unfold 3', 'say', 'state'], env)
-    assert open(WORK + '/ran.txt').read() == 'one\ntwo\n' and '30 more lines' in out and 'Show less' in out and 'always=true' in out, out
+    assert open(WORK + '/ran.txt').read() == 'one\ntwo\n' and out.count('▸ Ran seq 1 40') == 1 and out.count('\n39\n') == 1 and 'Show less' in out and 'always=true' in out, out
+    ask_first(HOME)
     rest()
+    more()
+    around()
 
 try: main(); print('ok: real clicks and keys, the opening, a key, approvals, edits, Markdown, lists, stopping and retrying')
 finally: shutil.rmtree(DIR, ignore_errors=True)

@@ -1,0 +1,38 @@
+namespace leech.host
+
+test "what a mark at the cursor asks for" {
+    assert trigger("/mo", 3) == .Some(Trigger { mark: "/", from: 0, query: "mo" })
+    assert trigger("say /mo", 7) is .None
+    assert trigger("/etc/hosts", 10) is .None
+    assert trigger("look at @src/a", 14) == .Some(Trigger { mark: "@", from: 8, query: "src/a" })
+    assert trigger("use \u{24}ti now", 7) == .Some(Trigger { mark: "\u{24}", from: 4, query: "ti" })
+    assert trigger("me@example.com", 14) is .None
+    assert trigger("@a ", 3) is .None
+}
+
+test "the closest names come first" {
+    let all: Vec<Hint> = []
+    for n in ["src/reapply.ts", "app/main.ts", "src/app.ts", "zzz"] { all.push(Hint { kind: .File, name: n.clone() }) }
+    let names: Vec<str> = []
+    for h in best(all, "app", 9) { names.push(h.name.clone()) }
+    assert names == ["src/app.ts", "app/main.ts", "src/reapply.ts"]
+    assert best(all, "", 2).len() == 2
+}
+
+test "only a picked file goes along, and only while it's still in the text" {
+    assert has_word("see @a.ts, then", "@a.ts") && has_word("see @a.ts.", "@a.ts") && has_word("@a.ts", "@a.ts")
+    assert !has_word("see @a.tsx", "@a.ts") && !has_word("me@a.ts", "@a.ts") && !has_word("see @a.ts.bak", "@a.ts")
+}
+
+test "numbers people can read" {
+    assert short(950) == "950" && short(12_400) == "12.4k" && short(12_040) == "12k" && short(162_400) == "162k" && short(1_000_000) == "1M" && short(1_250_000) == "1.2M"
+    assert fullness(leech.Usage { used: 0, context: 9, limit: 0, sent: 0, wrote: 0 }) == ""
+    assert fullness(leech.Usage { used: 12_400, context: 200_000, limit: 0, sent: 0, wrote: 0 }) == "12.4k (6%)"
+    assert fullness(leech.Usage { used: 12_400, context: 0, limit: 0, sent: 0, wrote: 0 }) == "12.4k"
+}
+
+test "models are on until they're turned off, and typed ones are kept" {
+    let p = Prefs { off: ["glm/a"], more: ["glm/mine", "openai/other"] }
+    assert !p.on("glm", "a") && p.on("glm", "b") && p.on("openai", "a")
+    assert company_named("glm") is .Some(c) && p.models(c).contains("mine") && !p.models(c).contains("other")
+}

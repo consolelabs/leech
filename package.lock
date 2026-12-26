@@ -48,6 +48,14 @@ Lock {
       caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
     }
     LockedDep {
+      name: "image"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      commit: "2d107f137191b2c89b36998034017627a48fbf34"
+      hash: "blake3:8bbd11cf72a1f4dae27dc1684b514d5a66e6db7beefcf4b3d622576faa857f55"
+      path: "pkg/image"
+    }
+    LockedDep {
       name: "md"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
@@ -56,6 +64,15 @@ Lock {
       hash: "blake3:e00de515ca627eee7c5994d9ee306fbb96bf5bed17738e44288c567a6d47d207"
       path: "pkg/md"
       deps: ["ansi"]
+    }
+    LockedDep {
+      name: "pty"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      commit: "2d107f137191b2c89b36998034017627a48fbf34"
+      hash: "blake3:bd285ac199a953fe4733a748978423634666b2e01800c60b148c0acb51723b7a"
+      path: "pkg/pty"
+      allow_ffi: true
     }
     LockedDep {
       name: "schedule"
@@ -160,6 +177,18 @@ Lock {
       path: "pkg/ui/render_plan"
     }
     LockedDep {
+      name: "ui.terminal"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.19"
+      commit: "2d107f137191b2c89b36998034017627a48fbf34"
+      hash: "blake3:6163562d2f1d9c995c5eba803be5c1c63f347ae49b331f4df9341ee6192cff79"
+      path: "pkg/ui/terminal"
+      deps: ["http", "image", "pty", "ui", "ui.tokens", "vt"]
+      caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler]
+      allow_ffi: true
+    }
+    LockedDep {
       name: "ui.tokens"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
@@ -167,6 +196,16 @@ Lock {
       commit: "2d107f137191b2c89b36998034017627a48fbf34"
       hash: "blake3:db5ea6549ef6ee23afd65321f0324c072e05348af920ddf2c9ce1329601d0f77"
       path: "pkg/ui/tokens"
+    }
+    LockedDep {
+      name: "vt"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      commit: "2d107f137191b2c89b36998034017627a48fbf34"
+      hash: "blake3:4bcf09da2d30ec863a4c74f1225a95a8d55a6c28b5a13c43a10912e9dba0c357"
+      path: "pkg/vt"
+      deps: ["ui.tokens"]
+      caps: [.Env]
     }
   ]
 }

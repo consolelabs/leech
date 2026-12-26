@@ -57,6 +57,19 @@ priv fn future_path(full: str) -> str needs { std.sys.Fs } {
     tidy(full)
 }
 
+/// Where a path from a call really leads, whether something is there or not.
+pub fn real_path(folder: str, path: str) -> Option<str> needs { std.sys.Fs } {
+    let named = try full_path(folder, path)
+    let .Ok(full) = named else { return .None }
+    let found = try std.sys.Fs.resolve(full)
+    .Some(if found is .Ok(real) { real } else { future_path(full) })
+}
+
+pub fn inside(folder: str, real: str) -> bool needs { std.sys.Fs } {
+    let home = std.sys.Fs.resolve(folder) ?? folder.clone()
+    real == home || real.starts_with("$home/")
+}
+
 /// The file behind a path, following links, and its text. Only real text: a stand-in for a bad byte would be
 /// written back by an edit.
 priv fn text_of(folder: str, path: str) -> (str, str) needs { std.sys.Fs } fails { Refused } {

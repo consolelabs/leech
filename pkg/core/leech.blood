@@ -18,14 +18,50 @@ pub struct Ask {
 @derive(Eq, Show, std.Json)
 pub struct Answer { pub text: str, pub is_error: bool }
 
+@derive(Copy, Eq, Show, std.Json)
+pub enum ExtraKind {
+    /// A picture. `body` is base64 and `media` its type, such as `image/png`.
+    Image,
+    /// A file's text.
+    File,
+    /// A SKILL.md someone picked.
+    Skill,
+    /// A command someone ran themselves, and what came out.
+    Ran,
+}
+
+/// What a person sends along with a message.
+@derive(Eq, Show, std.Json)
+pub struct Extra { pub kind: ExtraKind, pub name: str, pub media: str = "", pub body: str }
+
+@derive(Eq, Show, std.Json)
+pub struct Sent { pub kind: ExtraKind, pub name: str }
+
+/// How much room a chat takes up, in tokens.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Usage {
+    /// What it held at the latest reply. 0 before the first, and right after it was shortened.
+    pub used: u64,
+    /// How much its model holds, or 0 if that isn't known.
+    pub context: u64,
+    /// It's shortened once it holds more than this.
+    pub limit: u64,
+    /// Everything sent and written so far, over all requests.
+    pub sent: u64,
+    pub wrote: u64,
+}
+
 @derive(Eq, Show, std.Json)
 priv enum Event {
     /// Everything in a request except its messages, and whom it goes to. A model can reject a chat whose
     /// instructions or tools change halfway, so this is saved once and never rebuilt.
     Setup { params: str, tools: Vec<Tool> = [], shorten_at: u64 = 150000, provider: str = "claude", format: Format = .Claude },
-    User { text: str },
+    /// `effort` is how hard to think from here on, if that changed.
+    User { text: str, extras: Vec<Extra> = [], effort: str = "" },
+    /// Something that goes along with the next message, saved as soon as it's there.
+    Aside { extra: Extra },
     /// The reply exactly as it came, in the chat's format.
-    Reply { content: str, stop: str, used: u64 = 0 },
+    Reply { content: str, stop: str, used: u64 = 0, wrote: u64 = 0 },
     /// The model's summary of the chat up to its latest reply, or none if it didn't write one. Everything
     /// it covers stays in the history, but isn't sent again. Claude's is a content block, others' is text.
     Shortened { block: Option<str> },
@@ -46,6 +82,10 @@ pub enum Error {
     UnknownCall,
     UnknownProvider,
     NoModel,
+    /// This chat's model doesn't look at pictures.
+    NoImages,
+    /// This chat's model can't be told to think that hard.
+    BadEffort,
     /// A tool's name is taken or not allowed, or its schema isn't for an object.
     BadTool { name: str },
 }
@@ -78,7 +118,9 @@ pub struct Open { pub call: u64, pub need: Need, pub ask: Ask }
 
 @derive(Eq, Show, std.Json)
 pub enum Shown {
-    User { text: str },
+    User { text: str, sent: Vec<Sent> = [] },
+    /// A command the person ran, and what came out.
+    Ran { command: str, output: str },
     Text { text: str },
     Thinking { text: str },
     Tool { call: u64, name: str, input: str, place: str, answer: Option<Answer> },
@@ -119,6 +161,11 @@ pub struct Leech {
     priv used: u64,
     priv limit: u64,
     priv shorten_at: u64,
+    priv sent: u64,
+    priv wrote: u64,
+    priv effort: str,
+    /// What goes along with the next message.
+    priv asides: Vec<Extra>,
     priv turn: Turn,
     /// The calls of the latest reply, in the order the model made them.
     priv calls: Vec<Call>,
@@ -127,7 +174,7 @@ pub struct Leech {
 }
 
 pub fn Leech.new() -> Leech {
-    Leech { history: clot.Clot.new(), seen: 0, provider: "", model: "", format: .Claude, head: "", tools: [], messages: "", cut: 0, used: 0, limit: 0, shorten_at: 0, turn: Turn { at: 0, cut: 0, used: 0, before: .None, note: 0 }, calls: [], phase: .Idle, shown: [] }
+    Leech { history: clot.Clot.new(), seen: 0, provider: "", model: "", format: .Claude, head: "", tools: [], messages: "", cut: 0, used: 0, limit: 0, shorten_at: 0, sent: 0, wrote: 0, effort: "", asides: [], turn: Turn { at: 0, cut: 0, used: 0, before: .None, note: 0 }, calls: [], phase: .Idle, shown: [] }
 }
 
 pub fn Leech.phase(l: Leech) -> Phase { l.phase }
@@ -138,6 +185,10 @@ pub fn Leech.next_seq(l: Leech) -> u64 { l.history.next_seq() }
 /// Whom this chat talks to. It keeps them for good. See [[provider]] and [[Provider.way]].
 pub fn Leech.provider(l: Leech) -> str { l.provider.clone() }
 pub fn Leech.model(l: Leech) -> str { l.model.clone() }
+/// How hard its model thinks, or nothing if it was never told.
+pub fn Leech.effort(l: Leech) -> str { l.effort.clone() }
+pub fn Leech.facts(l: Leech) -> Facts { facts_of(l.provider, l.model) }
+pub fn Leech.usage(l: Leech) -> Usage { Usage { used: l.used, context: l.facts().context, limit: l.limit, sent: l.sent, wrote: l.wrote } }
 /// What to give [[Stream.new]] for this chat's replies.
 pub fn Leech.format(l: Leech) -> Format { l.format }
 
@@ -214,11 +265,28 @@ pub fn Leech.set_up(l: Leech, setup: Setup) -> clot.Row fails { Error } {
     l.row(d)?
 }
 
-pub fn Leech.say(l: Leech, text: str) -> clot.Row fails { Error } {
+pub fn Leech.say(l: Leech, text: str) -> clot.Row fails { Error } { l.say_with(text, [], "")? }
+
+/// Says something with files or pictures. `effort` changes how hard the model thinks from here on, unless
+/// it's empty. A picture a model can't take would spoil the chat for good, so it's turned down here.
+pub fn Leech.say_with(l: Leech, text: str, extras: [Extra], effort: str) -> clot.Row fails { Error } {
     if !l.is_set_up() { fail .NotSetUp }
     if l.phase != .Idle { fail .Busy }
+    let can = l.facts()
+    for e in extras { if e.kind == .Image && !can.images { fail .NoImages } }
+    if !effort.is_empty() && !can.efforts.contains(effort) { fail .BadEffort }
     let d = l.history.draft()
-    d.entry(event(.User { text: text.clone() }))
+    d.entry(event(.User { text: text.clone(), extras: extras.to_vec(), effort: if effort == l.effort { "" } else { effort.clone() } }))
+    l.row(d)?
+}
+
+/// Saves something to go along with the next message, such as what a command printed.
+pub fn Leech.aside(l: Leech, extra: Extra) -> clot.Row fails { Error } {
+    if !l.is_set_up() { fail .NotSetUp }
+    if l.phase != .Idle { fail .Busy }
+    if extra.kind == .Image && !l.facts().images { fail .NoImages }
+    let d = l.history.draft()
+    d.entry(event(.Aside { extra: extra.clone() }))
     l.row(d)?
 }
 
@@ -240,8 +308,8 @@ pub fn Leech.reply(l: Leech, reply: Reply) -> clot.Row fails { Error } {
     match reply {
         .Summary { .. } => d.entry(event(.Stopped { reason: "The model sent a summary instead of a reply.", refused: false })),
         .Unusable { reason, refused } => d.entry(event(.Stopped { reason: reason.clone(), refused })),
-        .Whole { content, stop, uses, used } => {
-            d.entry(event(.Reply { content: content.clone(), stop: stop.clone(), used }))
+        .Whole { content, stop, uses, used, wrote } => {
+            d.entry(event(.Reply { content: content.clone(), stop: stop.clone(), used, wrote }))
             for u in uses {
                 let ask = Ask { tool_use_id: u.id.clone(), name: u.name.clone(), input: u.input.clone(), place: HERE.clone() }
                 let wrong: Option<str> = .Some("There is no tool called ${u.name}.")
@@ -326,18 +394,31 @@ priv fn Leech.fold(mut l: Leech, e: Event) {
             l.provider = provider.clone()
             l.format = format
             l.head = head(format, params)
+            l.effort = effort_in(format, params)
             l.model = str_at(std.json.Value.parse(params) ?? std.json.Value.Null, "model")
             l.tools = tools.clone()
             l.shorten_at = shorten_at
             l.limit = shorten_at
         }
-        .User { text } => {
+        .User { text, extras, effort } => {
             l.turn = Turn { at: l.messages.len(), cut: l.cut, used: l.used, before: .None, note: 0 }
-            l.push_message(user_message(l.format, text))
-            l.shown.push(.User { text: text.clone() })
+            if !effort.is_empty() { l.head = with_effort(l.format, l.head, effort); l.effort = effort.clone() }
+            let all = l.asides.clone()
+            for x in extras { all.push(x.clone()) }
+            l.asides = []
+            l.push_message(full_message(l.format, text, all))
+            let sent: Vec<Sent> = []
+            for x in extras { sent.push(Sent { kind: x.kind, name: x.name.clone() }) }
+            l.shown.push(.User { text: text.clone(), sent })
             l.phase = .Model
         }
-        .Reply { content, stop, used } => {
+        .Aside { extra } => {
+            l.asides.push(extra.clone())
+            if extra.kind == .Ran { l.shown.push(.Ran { command: extra.name.clone(), output: extra.body.clone() }) }
+        }
+        .Reply { content, stop, used, wrote } => {
+            l.sent = l.sent + used - std.num.min(used, wrote)
+            l.wrote = l.wrote + wrote
             l.cut = l.messages.len()
             l.used = used
             l.push_message(reply_message(l.format, content))

@@ -14,6 +14,12 @@ pub struct Config {
     pub offers: Vec<Offer>,
     /// Whether it sends requests for companies that turn browsers away.
     pub relay: bool,
+    /// The user's home folder, where their own skills are.
+    pub home: str = "",
+    /// Where else this hand can be reached, such as `https://box.tail1234.ts.net:8377`. Empty if nowhere.
+    pub shared: str = "",
+    /// Hands on other computers that the page served here may use.
+    pub others: Vec<str> = [],
 }
 
 pub service Setup default FixedSetup {
@@ -26,6 +32,9 @@ pub layer FixedSetup(config: Config): Setup { fn config() -> Config { config.clo
 struct Hello { name: str, folder: str, tools: Vec<Tool>, relay: bool }
 
 @derive(std.Json)
+struct Pick { kind: leech.ExtraKind, name: str, command: bool = false }
+
+@derive(std.Json)
 struct Run { tool: str, @std.Json(raw: true) input: str }
 
 priv const HELLO: u32 = 3
@@ -36,14 +45,18 @@ priv const SIGNED_IN: u32 = 10
 priv const START_ASK: u32 = 11
 priv const HEAR_ASK: u32 = 12
 priv const STOP_ASK: u32 = 13
+priv const AROUND: u32 = 20
+priv const PICK: u32 = 21
 priv const FILES: u32 = 100
 
 /// What the app is made of, and what kind each is.
-priv const PAGE: [(str, str, str); 12] = [
+priv const PAGE: [(str, str, str); 14] = [
     ("/", "app.html", "text/html; charset=utf-8"),
     ("/style.css", "style.css", "text/css; charset=utf-8"),
     ("/look.js", "look.js", "text/javascript; charset=utf-8"),
     ("/app.js", "app.js", "text/javascript; charset=utf-8"),
+    ("/compose.js", "compose.js", "text/javascript; charset=utf-8"),
+    ("/settings.js", "settings.js", "text/javascript; charset=utf-8"),
     ("/chat.js", "chat.js", "text/javascript; charset=utf-8"),
     ("/chatgpt.js", "chatgpt.js", "text/javascript; charset=utf-8"),
     ("/tools.js", "tools.js", "text/javascript; charset=utf-8"),
@@ -55,10 +68,11 @@ priv const PAGE: [(str, str, str); 12] = [
 ]
 
 /// The page holds an API key and can approve commands, so nothing else may load into it, frame it or
-/// receive data from it. Other hands are on this computer too, or tunnelled to it.
+/// receive data from it. Other hands are on this computer too, or tunnelled to it, or on a tailnet, or named in `others`.
 /// The companies' addresses come from the core's list of providers.
-pub fn policy() -> str {
-    let to = "'self' http://127.0.0.1:*"
+pub fn policy(others: [str]) -> str {
+    let to = "'self' http://127.0.0.1:* https://*.ts.net:*"
+    for o in others { if plain_address(o) { to.push(" $o") } }
     for p in leech.providers() {
         if p.chatgpt { to.push(" https://auth.openai.com") }
         if p.relay { continue }
@@ -70,7 +84,7 @@ pub fn policy() -> str {
             if origin.starts_with("https:") && !to.contains(origin) { to.push(" $origin") }
         }
     }
-    "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; connect-src $to; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' blob: data:; connect-src $to; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 }
 
 pub layer Hand: http.App needs { Setup, std.sys.Fs, std.sys.Process } {
@@ -78,6 +92,8 @@ pub layer Hand: http.App needs { Setup, std.sys.Fs, std.sys.Process } {
         for i in 0..PAGE.len() { b.add(.Get, PAGE[i].0, FILES + i.to_u32())? }
         b.add(.Get, "/auth/callback", SIGNED_IN)?
         b.add(.Get, "/hello", HELLO)?
+        b.add(.Get, "/around", AROUND)?
+        b.add(.Post, "/pick", PICK)?
         b.add(.Post, "/calls/{id}", START_CALL)?
         b.add(.Get, "/calls/{id}", LOOK_CALL)?
         b.add(.Post, "/calls/{id}/stop", STOP_CALL)?
@@ -100,8 +116,10 @@ pub layer Hand: http.App needs { Setup, std.sys.Fs, std.sys.Process } {
 /// in these headers.
 priv fn from_here(req: http.Request, origin: str, c: Config) -> bool {
     let host = "127.0.0.1:${c.port}"
-    if !origin.is_empty() && origin != "http://$host" && origin != c.origin { return false }
-    req.header("host") == .Some(host)
+    if !origin.is_empty() && origin != "http://$host" && origin != c.origin && (c.shared.is_empty() || origin != c.shared) { return false }
+    let asked = req.header("host") ?? ""
+    // Shared, it also goes by one other name, and only that one.
+    asked == host || !c.shared.is_empty() && "https://$asked" == c.shared
 }
 
 /// Lets a page served by another hand read the response. `from_here` has already checked it.
@@ -114,18 +132,18 @@ priv fn for_page(move r: http.Response, origin: str) -> http.Response {
         .with_header("Vary", "Origin")
 }
 
-priv fn page(dir: str, name: str, kind: str) -> http.Response needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn page(dir: str, name: str, kind: str, others: [str]) -> http.Response needs { std.sys.Fs } fails { std.sys.IoError } {
     if dir.is_empty() { return http.Response.status(404) }
     http.Response.bytes(200, std.sys.Fs.read("$dir/$name")?)
         .with_content_type(kind)
-        .with_header("Content-Security-Policy", policy())
+        .with_header("Content-Security-Policy", policy(others))
         .with_header("Cache-Control", "no-cache")
         .with_header("X-Content-Type-Options", "nosniff")
 }
 
 priv fn answer(req: http.Request, c: Config) -> http.Response needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     let route = req.route_id
-    if route >= FILES { let (_, name, kind) = PAGE[(route - FILES).to_u64()]; return page(c.page, name, kind)? }
+    if route >= FILES { let (_, name, kind) = PAGE[(route - FILES).to_u64()]; return page(c.page, name, kind, c.others)? }
     // ChatGPT sends people back here. The page finishes signing in, so the tokens never come through here.
     if route == SIGNED_IN { return http.Response.empty(302).with_header("Location", "/?${std.text.from_utf8_lossy(req.query())}").with_header("Referrer-Policy", "no-referrer") }
 
@@ -135,6 +153,13 @@ priv fn answer(req: http.Request, c: Config) -> http.Response needs { std.sys.Fs
         let tools: Vec<Tool> = []
         for o in c.offers { tools.push(o.tool.clone()) }
         return http.Response.json(200, Hello { name: c.name.clone(), folder: c.folder.clone(), tools, relay: c.relay })
+    }
+
+    if route == AROUND { return http.Response.json(200, around(c.home, c.folder)?) }
+    if route == PICK {
+        let asked = try std.json.decode_bytes<Pick>(req.body_bytes())
+        let .Ok(p) = asked else { return http.Response.status(400) }
+        return http.Response.json(200, if p.kind == .Skill { pick_skill(skills_for(c.home, c.folder)?, p.name, p.command) } else { pick(c.folder, p.name) })
     }
 
     let id = req.param(0) ?? ""
@@ -179,6 +204,10 @@ struct Args {
     origin: str,
     @cli.Command(help: "Also send requests to companies that turn browsers away, such as OpenCode")
     relay: bool,
+    @cli.Command(help: "Also reach it from your other devices: tailscale, or cloudflared for a public address", default: "")
+    share: str,
+    @cli.Command(help: "Addresses of hands elsewhere that this page may use, with commas between them", default: "")
+    hands: str,
     @cli.Command(positional: true, help: "FOLDER [PAGE]")
     paths: Vec<str>,
 }
@@ -188,7 +217,7 @@ pub fn main() -> u8 needs { std.sys.Env } fails { std.sys.IoError, std.os.Errno,
         let parsed = try cli.parse<Args>(std.os.args())
         let a = match move parsed { .Ok(a) => a, .Err(u) => { return cli.report(u) } }
         if a.paths.is_empty() || a.paths.len() > 2 || !good_id(a.name) || a.name.len() > 32 {
-            std.sys.Stdio.eprintln("usage: leech-hand [--name NAME] [--port PORT] [--tools DIR] [--origin URL] [--relay] FOLDER [PAGE]")
+            std.sys.Stdio.eprintln("usage: leech-hand [--name NAME] [--port PORT] [--tools DIR] [--origin URL] [--relay] [--share tailscale|cloudflared] [--hands URL,URL] FOLDER [PAGE]")
             return 2
         }
         let folder = std.sys.Fs.resolve(a.paths[0])?
@@ -204,11 +233,29 @@ pub fn main() -> u8 needs { std.sys.Env } fails { std.sys.IoError, std.os.Errno,
         if is_link(records) { std.sys.Stdio.eprintln("$records is a link, so leech won't use it. Remove it first."); return 2 }
         std.sys.Fs.make_dir_all(records)?
         drop_asks("$records/.asks")?
+        let others: Vec<str> = []
+        for o in a.hands.split(",") {
+            if o.is_empty() { continue }
+            if !plain_address(o) { std.sys.Stdio.eprintln("$o isn't an address --hands can take. It looks like https://box.tail1234.ts.net:8378"); return 2 }
+            others.push(o.clone())
+        }
+        let shared = if a.share.is_empty() { "" } else {
+            try { share(a.share, a.port, records)? } catch {
+                NotShared { why } => { std.sys.Stdio.eprintln(why); return 1 }
+                std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
+            }
+        }
         let token = std.enc.hex_str(std.sys.Random.bytes(16)?.view_of())
         let page = if a.paths.len() == 2 { a.paths[1].clone() } else { "" }
         std.sys.Stdio.eprintln("Approved commands run in $folder")
         std.sys.Stdio.eprintln("${if page.is_empty() { "Add this hand to the page:" } else { "Open" }} http://127.0.0.1:${a.port}/#$token")
-        let config = Config { name: a.name.clone(), folder, records, page, token, port: a.port, origin: a.origin.clone(), offers, relay: a.relay }
+        if !shared.is_empty() {
+            std.sys.Stdio.eprintln("${if page.is_empty() { "From your other devices, add" } else { "From your other devices, open" }} $shared/#$token")
+            if a.share == "cloudflared" { std.sys.Stdio.eprintln("This address is on the public internet. Anyone who has the whole link can approve commands on this computer, so don't pass it on.") }
+            else { std.sys.Stdio.eprintln("Only devices on your tailnet can reach it. It stops when this hand does.") }
+        }
+        let home = std.sys.Env.var("HOME") ?? ""
+        let config = Config { home, shared, others, name: a.name.clone(), folder, records, page, token, port: a.port, origin: a.origin.clone(), offers, relay: a.relay }
         // A relayed request holds a whole chat.
         let limits = http.ServeOptions { config: http.Config { max_body: if a.relay { 64 << 20 } else { 1 << 20 } } }
         provide { FixedSetup(config), Hand } { http.serve_with(a.port, limits, |_| .Continue)? }

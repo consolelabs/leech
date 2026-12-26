@@ -4,8 +4,9 @@
 import tabTools from './tools.js'
 import * as chatgpt from './chatgpt.js'
 import { Leech, OP, read, reopen, store, write } from './chat.js'
+import { Hints, attach, best, hasWord, trigger } from './compose.js'
+import { $, company, el, firstPick, forget, hasKey, keyFor, look, onPlan, openConnect, openModels, openSettings, page, pick, picked, ready, relayHelp, saveUsed, short, usable } from './settings.js'
 
-const $ = id => document.getElementById(id)
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 
 // ---- hands: anything that answers the calls described in the README
@@ -41,7 +42,22 @@ async function connect() {
   })
   hands = found
   unreachable = missing
+  for (const name of around.keys()) if (!hands.has(name)) around.delete(name)
+  await lookAround()
 }
+
+// What's in each hand's folder to point at: { files, skills, notes }. Not every hand can say.
+const around = new Map()
+let looked = 0
+async function lookAround() {
+  looked = Date.now()
+  await Promise.all([...hands.values()].map(async h => {
+    if (!h.tools.some(t => t.name === 'shell')) return
+    const a = await talk(h, '/around').catch(() => null)
+    if (Array.isArray(a?.files) && Array.isArray(a.skills)) around.set(h.name, { files: a.files.map(String), skills: a.skills, notes: String(a.notes ?? '') })
+  }))
+}
+const skills = () => [...around].flatMap(([place, a]) => a.skills.map(s => ({ ...s, place })))
 
 // Safari counts a hand's http address as unsafe on an https page, even on this computer (WebKit bug 171934).
 const blocked = url => location.protocol === 'https:' && url.startsWith('http:') && navigator.vendor.startsWith('Apple')
@@ -59,21 +75,27 @@ const hand = (name, ...rest) => {
 
 // ---- the model
 
-const asked = new Leech(), all = JSON.parse(asked.text(OP.providers))
-asked.close()
+const core = new Leech(), all = JSON.parse(core.text(OP.providers))
 // The site may offer models that need no key. deploy/worker.js answers here if so.
 const free = all.find(p => p.id === 'free')
 free.models = await fetch(free.ways[0].url.replace('/v1/chat/completions', '')).then(async r => r.ok ? (await r.json()).models ?? [] : []).catch(() => [])
-const providers = free.models.length ? all : all.filter(p => p !== free)
-const provider = () => providers.find(p => p.id === (state.set_up ? state.provider : $('provider').value)) ?? { id: '', name: state.provider === 'free' ? free.name : state.provider, ways: [] }
-
-// A key, or a ChatGPT sign-in, kept for this tab only. One that needs no key is always ready.
-const onPlan = p => p.chatgpt && chatgpt.signedIn()
-const hasKey = p => !p.keys || onPlan(p) || !!sessionStorage['key:' + p.id]
-const keyFor = p => onPlan(p) ? chatgpt.token() : sessionStorage['key:' + p.id] ?? ''
-const forget = p => { if (onPlan(p)) chatgpt.signOut(); else delete sessionStorage['key:' + p.id] }
-const relay = () => [...hands.values()].find(h => h.relay)
-const ready = p => hasKey(p) && (!p.relay || !!relay())
+page.providers = free.models.length ? all : all.filter(p => p !== free)
+page.facts = (provider, model) => JSON.parse(core.text(OP.facts, JSON.stringify({ provider, model })))
+page.relay = () => [...hands.values()].find(h => h.relay)
+page.changed = p => { if (p) problem = ''; render(); wake() }
+page.guide = relay => guide(relay)
+page.picked = (id, name) => {
+  if (state.set_up && (state.provider !== id || state.model !== name)) { pick(id, name); return go(crypto.randomUUID()) }
+  pick(id, name)
+  problem = ''
+  render()
+  $('text').focus()
+}
+const relay = page.relay
+// Whom this chat goes to, or would if it began now.
+const provider = () => company(state.set_up ? state.provider : picked.provider) ?? { id: '', name: state.provider === 'free' ? free.name : state.provider, ways: [], models: [] }
+const model = () => state.set_up ? state.model : picked.model
+const facts = () => state.set_up ? state.facts : page.facts(picked.provider, picked.model)
 
 const RETRY = new Set([408, 429, 500, 502, 503, 504, 529])
 
@@ -192,6 +214,33 @@ async function runHere({ call, ask }) {
   await finish(call, answer, failed)
 }
 
+// A command the person runs on a hand themselves. What came out goes along with their next message. Its
+// name is stored before it's sent, so a refresh finds it again and never sends it twice.
+let own = JSON.parse(sessionStorage['own:' + chat] ?? 'null'), ownTrouble = ''
+const dropOwn = () => { own = null; ownTrouble = ''; delete sessionStorage['own:' + chat] }
+async function runOwn(command) {
+  const h = [...hands.values()].find(h => h.tools.some(t => t.name === 'shell'))
+  if (!h) { note = 'Connect a hand to run commands. Add hand shows how.'; return false }
+  await begin('! ' + command)
+  own = { seq: state.next_seq, id: 'own-' + crypto.randomUUID(), place: h.name, command }
+  sessionStorage['own:' + chat] = JSON.stringify(own)
+  followOwn(true)
+  return true
+}
+async function followOwn(start) {
+  const { id, place, command } = own, path = '/calls/' + id
+  ownTrouble = ''
+  render()
+  try {
+    let now = start ? await hand(place, path, 'POST', JSON.stringify({ tool: 'shell', input: { command } })).catch(() => hand(place, path)) : await hand(place, path)
+    while (now === 'Running') { await sleep(300); now = await hand(place, path) }
+    if (now === 'Unknown') note = place + ' has no record of ' + command + '. It may not have run.'
+    else await commit(OP.aside, JSON.stringify({ kind: 'Ran', name: command, media: '', body: now === 'Lost' ? 'This was interrupted. It may have run, fully or in part.' : now.Done.output }))
+    dropOwn()
+  } catch (e) { ownTrouble = e.message }
+  render()
+}
+
 async function run() {
   for (;;) {
     again = false
@@ -213,12 +262,6 @@ async function run() {
 // ---- drawing
 
 const status = words => { $('status').textContent = words }
-function el(kind, name, words) {
-  const e = document.createElement(kind)
-  if (name) e.className = name
-  if (words !== undefined) e.textContent = words
-  return e
-}
 function button(words, act, name = 'btn no') {
   const b = el('button', name, words)
   b.onclick = async () => { b.disabled = true; try { await act() } catch (e) { problem = e.message } b.disabled = false; render(); wake() }
@@ -303,8 +346,24 @@ function drawHands() {
   $('menu').textContent = unreachable.length ? 'Menu (!)' : 'Menu'
 }
 
+// A command the person ran, as it's running or done.
+function drawRan(command, output) {
+  const box = el('div', 'tool ran'), title = el('header')
+  title.append(el('span', '', 'You ran'))
+  box.append(title, el('pre', 'sh', spell(command)))
+  if (output) box.append(el('pre', 'out', output))
+  return box
+}
+const MARKS = { Image: '▣ ', File: '@', Skill: '$', Ran: '! ' }
+function drawUser({ text, sent }) {
+  const box = el('div', 'user', text)
+  if (sent?.length) { const along = el('div', 'sent'); along.append(...sent.map(s => el('span', '', MARKS[s.kind] + s.name))); box.append(along) }
+  return box
+}
+
 const draw = {
-  User: s => el('div', 'user', s.text),
+  User: drawUser,
+  Ran: s => drawRan(s.command, s.output),
   Text: s => markdown(s.text),
   Thinking: s => { const box = el('details', 'thinking'); box.append(el('summary', '', 'Thought about it'), s.text); return box },
   Tool: drawTool,
@@ -313,41 +372,80 @@ const draw = {
 }
 
 function drawModel() {
-  const p = provider(), needsKey = !hasKey(p)
-  $('who').hidden = state.set_up
-  $('with').hidden = !state.set_up
+  const p = provider(), can = facts(), none = !state.set_up && !usable()
   $('about').hidden = state.set_up || p !== free
   $('about').textContent = 'Free, up to a daily limit. What you send goes through this site to ' + (model().startsWith('gpt-6') ? 'OpenAI.' : 'Cloudflare.')
-  $('with').textContent = state.set_up ? p.name + ' ' + state.model : ''
-  $('other').hidden = p === free || $('model').value !== ''
-  $('key').hidden = !needsKey
-  $('secret').placeholder = p.name + ' API key, kept in this tab only'
-  $('secret').ariaLabel = p.name + ' API key'
-  $('get').href = p.keys ?? ''
-  $('plan').hidden = !p.chatgpt || !chatgpt.possible
-  $('forget').hidden = needsKey || !p.keys
-  $('forget').textContent = onPlan(p) ? 'Sign out of ChatGPT' : 'Forget key'
+  $('model').textContent = none ? 'Connect a company' : model() ? model() + ' · ' + p.name : 'Pick a model'
+  const effort = state.set_up ? state.effort : can.efforts.includes(picked.effort) ? picked.effort : ''
+  const wanted = can.efforts.includes(nextEffort) ? nextEffort : effort
+  // Once a chat has an effort, it can be changed but not taken back.
+  const choices = [...(state.set_up && state.effort ? [] : ['']), ...can.efforts]
+  if ($('effort').dataset.of !== choices.join()) { $('effort').dataset.of = choices.join(); $('effort').replaceChildren(...choices.map(e => new Option(e ? e[0].toUpperCase() + e.slice(1) : 'Default', e))) }
+  $('effort').value = wanted
+  $('effort').hidden = none || !can.efforts.length
 }
+// Picked for the next message, which is what makes it count.
+let nextEffort = ''
 
-// The models to pick from, and Other for any name. The free ones are all there is.
-const model = () => ($('model').value || (provider() === free ? '' : $('other').value)).trim()
-async function suggest() {
-  const p = provider()
-  const fill = (names, chosen) => {
-    $('model').replaceChildren(...[...new Set(names)].map(n => new Option(n)), ...(p === free ? [] : [new Option('Other…', '')]))
-    $('model').value = names.includes(chosen) ? chosen : ''
-    drawModel()
+// ---- the right side
+
+const SHEETS = ['chat', 'changes', 'files']
+let sheet = SHEETS.includes(localStorage.sheet) ? localStorage.sheet : 'chat', sheetFrom = ''
+const calls = name => state.shown.flatMap(s => s.Tool && s.Tool.answer && !s.Tool.answer.is_error && (name === 'edit_file' ? s.Tool.place !== 'Here' && s.Tool.name === s.Tool.place + '_edit_file' : s.Tool.place === 'Here' && s.Tool.name === name) ? [{ place: s.Tool.place, args: JSON.parse(s.Tool.input) }] : [])
+
+function drawPanel() {
+  const changes = new Map(), files = new Map(calls('write_file').map(c => [c.args.path, c.args.text]))
+  for (const c of calls('edit_file')) { const key = c.place + ': ' + c.args.path; changes.set(key, [...(changes.get(key) ?? []), c.args]) }
+  const { used, context, limit, sent, wrote } = state.usage, full = context ? Math.min(100, Math.round(used * 100 / context)) : 0
+  $('room').hidden = !used
+  $('used').textContent = short(used)
+  $('ring').setAttribute('stroke-dasharray', full + ' 100')
+  $('room').ariaLabel = 'This chat holds ' + short(used) + ' tokens' + (context ? ', ' + full + '% of what fits' : '')
+  for (const b of $('tabs').children) {
+    const n = { changes: changes.size, files: files.size }[b.dataset.tab]
+    b.textContent = { chat: 'This chat', changes: 'Changes', files: 'Files' }[b.dataset.tab] + (n ? ' ' + n : '')
+    b.ariaSelected = String(b.dataset.tab === sheet)
   }
-  const used = p.id === last_used.provider ? last_used.model : ''
-  $('other').value = ''
-  fill(p !== free && used ? [...p.models, used] : p.models, p !== free && used || (p.models.includes(used) ? used : p.models[0]))
-  const more = onPlan(p) ? await chatgpt.models().catch(() => [])
-    : p.models.length ? [] : await fetch(p.ways[0].url.replace('/chat/completions', '/models')).then(async r => ((await r.json()).data ?? []).map(m => m.id)).catch(() => [])
-  if (!more.length || provider() !== p) return
-  // Someone may have picked or typed a name by now.
-  const now = model()
-  fill(more, more.includes(now) ? now : $('other').value ? '' : more[0])
+  const notes = [...around].filter(([, a]) => a.notes).map(([place]) => place), from = JSON.stringify([sheet, state.usage, state.shown.length, state.calls.length, model(), provider().name, state.set_up, usable(), $('effort').value, notes, skills().map(s => s.name)])
+  // What someone unfolded or selected stays while nothing here changed.
+  if (from === sheetFrom) return
+  sheetFrom = from
+  const out = []
+  if (sheet === 'chat') {
+    const meter = el('div', 'meter'), bar = el('i')
+    bar.style.width = full + '%'
+    meter.append(bar)
+    out.push(el('h2', '', 'Context'), el('p', '', !used ? 'Counted once the first reply is in.' : short(used) + (context ? ' of ' + short(context) + ' tokens, ' + full + '%' : ' tokens')))
+    if (used && context) out.push(meter)
+    if (used && limit) out.push(el('p', 'soft', 'Past ' + short(limit) + ', older messages are summed up.'))
+    const list = el('dl'), line = (a, b) => list.append(el('dt', '', a), el('dd', '', b))
+    const known = state.set_up || (usable() && model())
+    line('Model', known ? model() : 'none yet'); line('Company', known ? provider().name : 'none yet')
+    if (known && facts().efforts.length) line('Effort', $('effort').value || 'default')
+    line('Your messages', String(state.shown.filter(s => s.User).length))
+    line('Sent in all', short(sent) + ' tokens'); line('Written in all', short(wrote) + ' tokens')
+    out.push(el('h2', '', 'This chat'), list)
+    if (notes.length) out.push(el('h2', '', 'Instructions'), el('p', 'soft', 'New chats read AGENTS.md or CLAUDE.md on ' + notes.join(', ') + '.'))
+    const mine = skills().filter(s => !s.command)
+    if (mine.length) out.push(el('h2', '', 'Skills'), ...mine.map(s => { const b = el('button', 'row'); b.append(el('b', '', '$' + s.name), el('span', '', s.about)); b.onclick = () => insert('$' + s.name + ' '); return b }))
+  }
+  if (sheet === 'changes') {
+    if (!changes.size) out.push(el('p', 'soft', 'Files that leech changes on your hands show up here.'))
+    for (const [key, all] of changes) { const d = el('details'), s = el('summary', '', key); d.open = changes.size < 4; d.append(s, ...all.map(a => { const box = drawEdit(a) ?? el('div', 'tool'); box.querySelector('.path')?.remove(); box.classList.add('tool'); return box })); out.push(d) }
+  }
+  if (sheet === 'files') {
+    if (!files.size) out.push(el('p', 'soft', 'Notes and drafts that leech writes in this chat show up here. They stay in this browser.'))
+    for (const [path, text] of files) {
+      const d = el('details'), save = el('button', 'plain', 'Download')
+      save.onclick = () => { const a = el('a'); a.href = URL.createObjectURL(new Blob([text])); a.download = path.split('/').at(-1); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000) }
+      d.append(el('summary', '', path), el('pre', '', text), save)
+      out.push(d)
+    }
+  }
+  $('sheet').replaceChildren(...out)
 }
+for (const b of $('tabs').children) b.onclick = () => { sheet = localStorage.sheet = b.dataset.tab; drawPanel() }
+$('room').onclick = e => { e.stopPropagation(); sheet = localStorage.sheet = 'chat'; leechLook.panel(); drawPanel() }
 
 // What was drawn for each entry, and from what. One that hasn't changed keeps its element, so what someone
 // has selected, scrolled or unfolded in it stays.
@@ -363,42 +461,62 @@ function render() {
   const view = $('scroll'), low = view.clientHeight + view.scrollTop > view.scrollHeight - 80
   const boxes = state.shown.map(drawEntry)
   if (partial) { const now = markdown(partial); (now.lastElementChild ?? now).classList.add('cur'); boxes.push(now) }
-  if (problem) { boxes.push(el('div', 'error', problem)); if (state.phase !== 'Idle') { const again = el('div'); again.append(button('Try again', () => { problem = '' }, 'btn')); boxes.push(again) } }
+  if (own) {
+    const box = drawRan(own.command), acts = el('div', 'acts')
+    if (ownTrouble) acts.append(el('div', 'error', ownTrouble), button('Try again', () => { followOwn() }, 'btn'), button('Give up on it', dropOwn))
+    else acts.append(el('div', 'soft cur', 'Running '), button('Stop', () => hand(own.place, '/calls/' + own.id + '/stop', 'POST')))
+    box.append(acts)
+    boxes.push(box)
+  }
+  if (problem) { boxes.push(el('div', 'error', problem)); if (state.phase !== 'Idle') { const again = el('div', 'again'), p = provider(); again.append(!hasKey(p) && p.keys ? button('Connect ' + p.name, () => openConnect(p.id), 'btn') : button('Try again', () => { problem = '' }, 'btn')); boxes.push(again) } }
   if (note) boxes.push(el('div', 'stopped', note))
   boxes.forEach((b, i) => { if ($('log').children[i] !== b) $('log').insertBefore(b, $('log').children[i] ?? null) })
   while ($('log').children.length > boxes.length) $('log').lastElementChild.remove()
   $('empty').hidden = boxes.length > 0
   drawHands()
   drawModel()
+  drawPanel()
   const p = provider()
   // Chats from before tools were pluggable saved no list of them, so their calls have nowhere to go.
   const old = state.set_up && !state.tools.length && tabTools.length > 0
-  $('say').querySelector('button').disabled = state.phase !== 'Idle' || old
-  status(old ? 'This chat was made by an older leech. You can read it, but start a new one to go on.' : problem ? '' : state.phase === 'Model' ? !hasKey(p) ? 'Waiting for an API key' : !ready(p) ? relayHelp(p) : state.shortening ? 'Shortening the chat' : 'Working' : !ready(p) && hasKey(p) ? relayHelp(p) : '')
+  $('send').disabled = state.phase !== 'Idle' || old || !!own || sending
+  status(old ? 'This chat was made by an older leech. You can read it, but start a new one to go on.' : problem ? '' : state.phase === 'Model' ? !hasKey(p) ? 'Waiting for ' + p.name + ' to be connected' : !ready(p) ? relayHelp(p) : state.shortening ? 'Shortening the chat' : 'Working' : !ready(p) && hasKey(p) ? relayHelp(p) : '')
+  $('where').textContent = [[...hands.values()].map(h => h.folder.split('/').at(-1) || h.name)[0], title()].filter(Boolean).join(' / ')
+  $('say').dataset.shell = $('text').value.startsWith('!') ? 'yes' : ''
   $('line').textContent = (state.calls.some(c => c.need === 'Approval') ? 'y to say yes, n to say no' : '/help') + '  ·  ' + ([...hands.keys()].join(', ') || 'no hand connected')
   if (low) view.scrollTop = view.scrollHeight
 }
 
-const relayHelp = p => p.name + " can't be reached from a browser. Start a hand with --relay on this computer. Add hand has the command."
-
 function go(id) { sessionStorage.chat = id; location.reload() }
 
 $('fresh').onclick = () => go(crypto.randomUUID())
-$('key').onsubmit = e => { e.preventDefault(); const key = $('secret').value.trim(); if (key) { sessionStorage['key:' + provider().id] = key; $('secret').value = ''; problem = ''; render(); wake() } }
-$('plan').onclick = () => chatgpt.signIn().catch(e => { problem = e.message; render() })
-$('forget').onclick = () => { forget(provider()); render() }
-$('model').onchange = () => { drawModel(); if (!$('other').hidden) $('other').focus() }
-$('provider').onchange = () => { problem = ''; suggest(); render() }
-// The command fits this page: its address, a free name and port beside other hands, and --relay if the model needs it.
-function guide() {
-  const n = hands.size
-  $('start').textContent = 'leech-hand --origin ' + location.origin + (n ? ` --name laptop-${n + 1} --port ${8377 + n}` : '') + (provider().relay && !relay() ? ' --relay' : '') + ' ~/some/folder'
-  $('guide').showModal()
+$('set').onclick = () => openSettings()
+$('model').onclick = () => {
+  if (!state.set_up && !usable()) return openSettings('companies')
+  $('models-note').hidden = !state.set_up
+  openModels()
 }
-$('more').onclick = guide
-$('shut').onclick = () => $('guide').close()
+$('effort').onchange = () => { nextEffort = $('effort').value; if (!state.set_up || nextEffort) picked.effort = nextEffort; saveUsed(); render() }
+$('find').oninput = () => drawChats()
+// The command fits this page: its address, a free name and port beside other hands, and --relay if the model needs it.
+let far = 'here'
+const FAR = {
+  here: 'In a new terminal. Put the folder you want to work in at the end, and leave the terminal open.',
+  ssh: 'For a folder on another computer. Install leech there first, then run this here with your server and folder. SSH carries everything, so nothing else has to be opened.',
+  tailscale: 'For a folder on another computer on your tailnet. Install leech there, then run this on it. Only your own devices can reach it, and it stops when the hand does.',
+}
+function guide(relayToo = provider().relay && !relay()) {
+  const n = hands.size, port = 8377 + (n || far !== 'here' ? Math.max(n, 1) : 0)
+  const command = 'leech-hand --origin ' + location.origin + (n || far !== 'here' ? ' --name ' + (far === 'here' ? 'laptop-' + (n + 1) : 'server') + ' --port ' + port : '') + (relayToo === true ? ' --relay' : '')
+  for (const b of $('far').children) b.ariaPressed = String(b.dataset.far === far)
+  $('far-how').textContent = FAR[far]
+  $('start').textContent = far === 'ssh' ? `ssh -t -L ${port}:127.0.0.1:${port} you@server .leech/bin/${command} some/folder` : command + (far === 'tailscale' ? ' --share tailscale' : '') + ' ~/some/folder'
+  $('link').placeholder = far === 'tailscale' ? 'https://….ts.net:…' : 'http://127.0.0.1:…'
+  if (!$('guide').open) $('guide').showModal()
+}
+for (const b of $('far').children) b.onclick = () => { far = b.dataset.far; guide() }
+$('more').onclick = () => guide()
 $('guide').onclick = e => {
-  if (e.target === $('guide')) $('guide').close() // outside the box
   if (!e.target.matches('[data-copy]')) return
   const say = words => { e.target.textContent = words; setTimeout(() => { e.target.textContent = 'copy' }, 1500) }
   navigator.clipboard?.writeText(e.target.previousElementSibling.textContent).then(() => say('copied'), () => say('select it'))
@@ -411,7 +529,89 @@ $('add').onsubmit = e => {
   reconnect()
 }
 $('link').oninput = () => $('link').setCustomValidity('')
-$('text').onkeydown = e => { if (answered(e)) e.preventDefault(); else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('say').requestSubmit() } }
+
+// ---- the message box
+
+const hints = new Hints($('hints'), $('text'), (h, enter) => {
+  hints.show([])
+  if (h.kind === 'Action' && enter) { $('text').value = ''; h.run(); render(); return }
+  const t = trigger($('text').value, $('text').selectionStart)
+  if (!t) return
+  if (h.kind === 'File') picks.set(h.name, h.place)
+  $('text').setRangeText(h.mark + h.name + ' ', t.from, t.from + 1 + t.query.length, 'end')
+})
+// Files picked from the list, by name, and the hand each is on. Something that only looks like one stays plain text.
+const picks = new Map()
+const actions = () => Object.entries(commands).map(([name, [about, run]]) => ({ kind: 'Action', mark: '/', name: name.slice(1), about, run }))
+let hinted = ''
+async function suggest() {
+  const box = $('text'), t = box.selectionStart === box.selectionEnd && !box.value.startsWith('!') && trigger(box.value, box.selectionStart)
+  if (!t) { hinted = ''; hints.show([]); return }
+  const list = () => t.mark === '@' ? [...around].flatMap(([place, a]) => a.files.map(name => ({ kind: 'File', mark: '@', name, place, about: around.size > 1 ? place : '' })))
+    : [...(t.mark === '/' ? actions() : []), ...skills().filter(s => s.command === (t.mark === '/')).map(s => ({ kind: s.command ? 'Command' : 'Skill', mark: t.mark, name: s.name, about: s.about }))]
+  hints.show(best(list(), t.query, t.mark === '/' ? 20 : 10))
+  // Commands make new files, so the folder is read again for every new word.
+  if (hinted === t.mark + t.from && Date.now() - looked < 5000) return
+  hinted = t.mark + t.from
+  const was = box.value
+  await lookAround()
+  if (box.value === was && document.activeElement === box) hints.show(best(list(), t.query, t.mark === '/' ? 20 : 10))
+}
+$('text').oninput = () => { suggest(); render() }
+$('text').onblur = () => hints.show([])
+function insert(words) { const box = $('text'); box.setRangeText((box.selectionStart && !/\s/.test(box.value[box.selectionStart - 1]) ? ' ' : '') + words, box.selectionStart, box.selectionEnd, 'end'); box.focus() }
+
+// Pictures and files that go along with the next message.
+let attached = []
+function drawAttached() {
+  $('attached').hidden = !attached.length
+  $('attached').replaceChildren(...attached.map(a => {
+    const b = el('button', a.kind === 'Image' ? 'pic' : '')
+    b.type = 'button'
+    b.ariaLabel = 'Take out ' + a.name
+    if (a.kind === 'Image') { const i = el('img'); i.src = 'data:' + a.media + ';base64,' + a.body; i.alt = ''; b.append(i) }
+    b.append(el('span', '', a.name), el('i', '', '×'))
+    b.onclick = () => { attached = attached.filter(x => x !== a); drawAttached(); $('text').focus() }
+    return b
+  }))
+}
+async function take(files) {
+  problem = ''
+  for (const f of files) {
+    try {
+      const a = await attach(f)
+      if (a.kind === 'Image' && !facts().images) throw new Error(model() + " can't look at pictures. Pick a model that says pictures.")
+      for (let n = 2, name = a.name; attached.some(x => x.name === a.name); n++) a.name = name.replace(/(\.[^.]*)?$/, end => ' ' + n + end)
+      attached.push(a)
+    } catch (e) { problem = e.message }
+  }
+  drawAttached()
+  render()
+}
+$('attach').onclick = () => $('file').click()
+$('file').onchange = async () => { const files = [...$('file').files]; $('file').value = ''; await take(files); $('text').focus() }
+$('text').onpaste = e => { const files = [...e.clipboardData.files]; if (files.length && !e.clipboardData.getData('text/plain')) { e.preventDefault(); take(files) } }
+const carries = e => e.dataTransfer?.types.includes('Files')
+addEventListener('dragover', e => { if (carries(e)) { e.preventDefault(); document.body.classList.add('drop') } })
+addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drop') })
+addEventListener('drop', e => { if (carries(e)) { e.preventDefault(); document.body.classList.remove('drop'); take([...e.dataTransfer.files]) } })
+
+// What a message turns into when it's sent: a command filled in, and everything it points at.
+async function outgoing(text) {
+  const extras = [...attached], get = async (place, kind, name, command = false) => {
+    const { extra, why } = await hand(place, '/pick', 'POST', JSON.stringify({ kind, name, command }))
+    if (!extra) throw new Error(why)
+    return extra
+  }
+  const [, name, given] = text.match(/^\/(\S+)\s*([^]*)$/) ?? [], command = name && skills().find(s => s.command && s.name === name)
+  let words = text
+  if (command) words = core.text(OP.filled, JSON.stringify({ text: (await get(command.place, 'Skill', name, true)).body, given }))
+  for (const [file, place] of picks) if (hasWord(text, '@' + file)) extras.push(await get(place, 'File', file))
+  for (const s of new Map(skills().filter(s => !s.command).map(s => [s.name, s])).values()) if (hasWord(text, '$' + s.name)) extras.push(await get(s.place, 'Skill', s.name))
+  return { text: words, extras }
+}
+
+$('text').onkeydown = e => { if (hints.key(e) || answered(e)) e.preventDefault(); else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('say').requestSubmit() } }
 
 // In the command line look, y, n, the arrows and Enter answer the first question, but only once it's on screen.
 function answered(e) {
@@ -425,35 +625,69 @@ function answered(e) {
 }
 
 const commands = {
-  '/help': () => { note = '/new starts a chat\n/chats opens an older one\n/hands shows the computers it can use\n/model picks the model of a new chat\n/chat switches to the chat look\ny and n answer a question, and so do the arrows and Enter' },
-  '/new': () => go(crypto.randomUUID()),
-  '/chats': () => leechLook.menu(true),
-  '/hands': () => { leechLook.menu(true); guide() },
-  '/model': () => { if (state.set_up) note = 'A chat keeps its model. Start one with /new to pick another.'; else { $('model').focus(); try { $('model').showPicker() } catch {} } }, // some browsers can't open it from here
-  '/chat': () => leechLook.show('chat'),
+  '/new': ['Start a new chat', () => go(crypto.randomUUID())],
+  '/chats': ['Open an older chat', () => { leechLook.menu(true); $('find').focus() }],
+  '/models': ['Pick a model', () => $('model').click()],
+  '/effort': ['Set how hard it thinks', () => { if ($('effort').hidden) note = "This model can't be told how hard to think."; else { $('effort').focus(); try { $('effort').showPicker() } catch {} } }], // some browsers can't open it from here
+  '/connect': ['Connect a company, or take its key out', () => openSettings('companies')],
+  '/offer': ['Turn models on or off', () => openSettings('offer')],
+  '/hands': ['Add a hand', () => guide()],
+  '/attach': ['Send a file or picture along', () => $('file').click()],
+  '/usage': ['See how much this chat takes up', () => $('room').onclick(new Event('click'))],
+  '/copy': ['Copy the last reply', () => { const last = state.shown.findLast(s => s.Text)?.Text.text; note = last ? 'Copied the last reply.' : 'There is no reply yet.'; if (last) navigator.clipboard?.writeText(last).catch(() => { note = "The browser didn't allow copying."; render() }) }],
+  '/look': ['Switch between the chat and the command line look', () => leechLook.show(document.body.dataset.look === 'cli' ? 'chat' : 'cli')],
+  '/help': ['See what you can type', () => { note = Object.entries(commands).map(([name, [about]]) => name.padEnd(10) + about).join('\n') + '\n@ sends a file along, $ a skill, and ! runs a command yourself\ny and n answer a question, and so do the arrows and Enter' }],
 }
+
+const title = () => list.find(c => c.id === chat)?.title ?? ''
+// Saves whom this chat goes to and what it can use. That can't change afterwards.
+async function begin(words) {
+  if (state.set_up) return
+  await write('chats', s => s.put({ title: words.slice(0, 60), at: Date.now() }, chat))
+  const tools = [...offer(tabTools, 'Here'), ...[...hands.values()].flatMap(h => offer(h.tools, h.name))]
+  const notes = [...around].filter(([, a]) => a.notes).map(([place, a]) => around.size > 1 ? 'On ' + place + ':\n' + a.notes : a.notes).join('\n\n')
+  await commit(OP.setUp, JSON.stringify({ provider: picked.provider, model: picked.model, tools, effort: facts().efforts.includes(picked.effort) ? picked.effort : '', places: [...hands.values()].map(({ name, folder }) => ({ name, folder })), notes, skills: skills().filter(s => !s.command).map(({ name, about, path, command }) => ({ name, about, path, command })) }))
+  Object.assign(list.find(c => c.id === chat), { title: words.slice(0, 60), at: Date.now() })
+  drawChats()
+  saveUsed()
+}
+
+let sending = false
 $('say').onsubmit = async e => {
   e.preventDefault()
+  if (!state) return
   note = ''
-  const command = document.body.dataset.look === 'cli' && Object.hasOwn(commands, $('text').value.trim()) && commands[$('text').value.trim()]
-  if (command) { $('text').value = ''; command(); render(); $('scroll').scrollTop = $('scroll').scrollHeight; return }
-  const words = $('text').value.trim(), name = model()
-  if (words && state && !state.set_up && !name) { $($('other').hidden ? 'model' : 'other').focus(); return }
-  if (!words || !state || $('say').querySelector('button').disabled) return
-  $('text').value = ''
+  hints.show([])
+  const words = $('text').value.trim(), action = Object.hasOwn(commands, words) && commands[words]
+  if (action) { $('text').value = ''; action[1](); render(); $('scroll').scrollTop = $('scroll').scrollHeight; return }
+  if ((!words && !attached.length) || $('send').disabled) return
+  // Nothing is lost: the words stay in the box until there's someone to send them to.
+  if (!state.set_up && !usable()) return openSettings('companies')
+  if (!state.set_up && !model()) return openModels()
+  if (!state.set_up && !hasKey(provider())) return openConnect(provider().id)
   problem = ''
+  sending = true
+  render()
   try {
-    if (!state.set_up) {
-      await write('chats', s => s.put({ title: words.slice(0, 60), at: Date.now() }, chat))
-      const all = [...offer(tabTools, 'Here'), ...[...hands.values()].flatMap(h => offer(h.tools, h.name))]
-      await commit(OP.setUp, JSON.stringify({ provider: provider().id, model: name, tools: all }))
-      const mine = list.find(c => c.id === chat)
-      mine.title = words.slice(0, 60)
-      drawChats()
-      localStorage.used = JSON.stringify({ provider: state.provider, model: state.model })
+    if (words.startsWith('!')) {
+      if (words.slice(1).trim() && await runOwn(words.slice(1).trim())) $('text').value = ''
+    } else {
+      const out = await outgoing(words)
+      if (out.extras.some(x => x.kind === 'Image') && !facts().images) throw new Error(model() + " can't look at pictures. Take the picture out, or pick a model that says pictures.")
+      $('text').value = ''
+      try {
+        await begin(words || attached[0].name)
+        await commit(OP.say, JSON.stringify({ ...out, effort: facts().efforts.includes(nextEffort) ? nextEffort : '' }))
+      } catch (error) { $('text').value = words; throw error }
+      nextEffort = ''
+      picks.clear()
+      attached = []
+      drawAttached()
     }
-    await commit(OP.say, words)
-  } catch (error) { $('text').value = words; problem = error.message; render() }
+  } catch (error) { problem = error.message }
+  sending = false
+  render()
+  $('scroll').scrollTop = $('scroll').scrollHeight
   wake()
 }
 
@@ -466,10 +700,13 @@ status('')
 const [ids, infos] = await Promise.all([read('chats', s => s.getAllKeys()), read('chats', s => s.getAll())])
 const list = ids.map((id, i) => ({ id, ...infos[i] })).sort((a, b) => b.at - a.at)
 if (!ids.includes(chat)) list.unshift({ id: chat, title: 'New chat' })
+const age = at => { const m = Math.max(0, (Date.now() - at) / 60000); return !at ? '' : m < 1 ? 'now' : m < 60 ? Math.floor(m) + 'm' : m < 1440 ? Math.floor(m / 60) + 'h' : Math.floor(m / 1440) + 'd' }
 function drawChats() {
-  $('chats').replaceChildren(...list.map(c => {
+  const found = best(list.map(c => ({ ...c, name: c.title })), $('find').value.trim(), 500)
+  $('chats').replaceChildren(...found.map(c => {
     const li = el('li'), b = el('button', '', c.title)
     if (c.id === chat) b.ariaCurrent = 'true'
+    if (c.at) b.dataset.age = age(c.at)
     b.onclick = () => go(c.id)
     li.append(b)
     return li
@@ -483,10 +720,9 @@ try { leech = await reopen(chat) } catch (e) {
 }
 state = leech.state()
 
-const last_used = JSON.parse(localStorage.used ?? '{}')
-for (const p of providers) $('provider').append(new Option(p.name, p.id, false, p.id === last_used.provider))
-await chatgpt.finish().then(() => { if (chatgpt.signedIn() && !state.set_up) $('provider').value = 'openai' }, e => { problem = e.message })
-if (!state.set_up) suggest()
+firstPick()
+await chatgpt.finish().then(() => { if (chatgpt.signedIn() && !state.set_up && picked.provider !== 'openai') pick('openai', company('openai').models[0]) }, e => { problem = e.message })
+look(provider())
 
 async function reconnect() {
   await connect()
@@ -497,6 +733,9 @@ async function reconnect() {
   wake()
 }
 await connect()
+// If the chat has moved on since, what the command printed is already in it.
+if (own && own.seq !== state.next_seq) dropOwn()
+if (own) followOwn()
 onhashchange = () => { if (location.hash) reconnect() }
 render()
 $('scroll').scrollTop = $('scroll').scrollHeight

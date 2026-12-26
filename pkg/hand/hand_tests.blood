@@ -16,7 +16,7 @@ test "nothing in a request can add to curl's settings" {
 }
 
 test "the page may talk to every company it can reach, and to nobody else" {
-    let p = policy()
+    let p = policy([])
     for yes in ["https://api.anthropic.com ", "https://api.openai.com ", "https://auth.openai.com ", "https://api.z.ai;", "'self' "] { assert p.contains(yes) }
     assert !p.contains("opencode") && !p.contains("11434")
 }

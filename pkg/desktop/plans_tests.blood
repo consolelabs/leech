@@ -1,0 +1,21 @@
+namespace leech.desktop
+
+test "when an automation runs next" {
+    // Monday, 5 January 2026, 08:00 in UTC.
+    let now: u64 = 1767600000
+    assert next_run(.Daily, 540, 0, now, 0) == now + 3600
+    assert next_run(.Daily, 420, 0, now, 0) == now + 23 * 3600
+    assert next_run(.Hourly, 15, 0, now, 0) == now + 900
+    assert next_run(.Hourly, 0, 0, now, 0) == now + 3600
+    assert next_run(.Weekly, 540, 1, now, 0) == now + 3600
+    assert next_run(.Weekly, 420, 1, now, 0) == now + 7 * 86400 - 3600
+    assert next_run(.Weekdays, 420, 0, now + 4 * 86400, 0) == now + 7 * 86400 - 3600
+    // Seven hours ahead it's already 15:00.
+    assert next_run(.Daily, 540, 0, now, 7 * 3600) == now + 18 * 3600
+    assert often_words(.Weekly, 545, 1) == "Every Monday at 09:05" && when_words(now + 86400, now, 0) == "tomorrow at 08:00"
+}
+
+test "an address someone types" {
+    for (typed, url) in [("localhost:3000", "http://localhost:3000"), ("example.com/a", "https://example.com/a"), ("http://x.dev", "http://x.dev"), ("127.0.0.1:80", "http://127.0.0.1:80")] { assert address_of(typed) == url }
+    for no in ["", "hello", "two words.com", "javascript:alert(1)", "file:///etc/passwd", "ftp://a.b", "data:text/html,x"] { assert address_of(no) == "" }
+}

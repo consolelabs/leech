@@ -41,11 +41,11 @@
   <div><div class="tab"><header><span>leech · run the tests</span><button class="btn" id="kill">Kill the tab</button></header><div class="in"><div data-look="cli"><div class="log" id="demo"></div></div></div><div class="dead" id="dead" hidden><b>dead</b><span class="soft" id="deadt"></span></div></div>
   <p class="soft" style="margin-top:12px">a simulation. kill it as often as you like.</p></div></section>
 
- <section class="sec"><div><h2>It asks before it bites</h2><p>nothing touches your computer without a yes. you see the exact command, or the exact change, before it happens.</p></div>
+ <section class="sec"><div><h2>It asks before it bites</h2><p>in the browser, nothing touches your computer without a yes. you see the exact command, or the exact change, before it happens.</p></div>
   <div class="tool wait" id="bite"><header><span><b>edit_file</b> on laptop</span><em>waiting for you</em></header><div><pre class="path">build.sh</pre><pre class="before">- cd "$(dirname "$0")"</pre><pre class="after">+ cd "$(dirname "$0")"
 + mkdir -p dist</pre></div><pre class="out" hidden>Changed build.sh.</pre><div class="acts"><div class="q">△ Change this?</div><button class="btn yes">Change it</button><button class="btn no">Don't</button></div></div></section>
 
- <section class="sec"><div><h2>One brain, many hands</h2><p>the agent runs in the tab as 446 KB of WebAssembly. a hand is a small program that runs commands on your computer. connect several, or write your own.</p><p><a href="docs#hands">how hands work →</a></p></div>
+ <section class="sec"><div><h2>One brain, many hands</h2><p>the agent runs in the tab as 594 KB of WebAssembly. a hand is a small program that runs commands on your computer. connect several, or write your own.</p><p><a href="docs#hands">how hands work →</a></p></div>
   <div class="bh"><div><h3>the tab</h3>thinks, asks, remembers<ul><li>chats, saved in your browser</li><li>notes, private to each chat</li><li>your key, kept in this tab only</li></ul></div><div><h3>the hands</h3>do what you approved<ul><li>laptop <span class="soft">~/projects/site</span></li><li>notes <span class="soft">~/notes</span></li><li>yours <span class="soft">any language, four HTTP requests</span></li></ul></div></div></section>
 
  <section class="sec"><div><h2>Two faces</h2><p>a chat app, or a command line. switch whenever you like. it's the same chat.</p><p>there's a <a href="docs#start">real terminal version</a> too.</p></div>

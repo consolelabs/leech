@@ -1,0 +1,43 @@
+/// A chat as a document of its own.
+namespace leech.host
+
+/// Longer than any row of backticks in what goes between.
+priv fn fence(text: str) -> str {
+    let most: u64 = 2
+    let row: u64 = 0
+    for b in std.bytes.of_str(text) { row = if b == '`' { row + 1 } else { 0 }; if row > most { most = row } }
+    "`".repeat(most + 1)
+}
+
+priv fn block_of(language: str, text: str) -> str { let f = fence(text); "$f$language\n${text.trim_end()}\n$f\n\n" }
+
+pub fn as_markdown(title: str, shown: [leech.Shown]) -> str {
+    let out = "# ${title.replace("\n", " ")}\n\n"
+    let whose = ""
+    for s in shown {
+        let who = match s { .User { .. } | .Ran { .. } => "You", _ => "leech" }
+        if who != whose { out.push("## $who\n\n"); whose = who }
+        match s {
+            .User { text, sent } => { out.push("${text.trim()}\n\n"); for x in sent { out.push("- ${x.name}\n") }; if !sent.is_empty() { out.push("\n") } }
+            .Ran { command, output } => { out.push(block_of("sh", "\u{24} $command")); if !output.trim().is_empty() { out.push(block_of("", output)) } }
+            .Text { text } => out.push("${text.trim()}\n\n"),
+            .Thinking { .. } => {}
+            .Tool { name, input, answer, .. } => {
+                let tool = tool_of(name)
+                if tool == "shell" && command_of(input) is .Some(c) { out.push(block_of("sh", "\u{24} $c")) }
+                else if tool == "edit_file" && edit_of(input) is .Some(e) {
+                    let lines = ""
+                    if !e.old.is_empty() { for l in e.old.trim_end().split("\n") { lines.push("- $l\n") } }
+                    if !e.new.is_empty() { for l in e.new.trim_end().split("\n") { lines.push("+ $l\n") } }
+                    out.push("Changed `${e.path}`\n\n")
+                    out.push(block_of("diff", lines))
+                    continue
+                } else { out.push("$tool `${path_of(input) ?? input}`\n\n"); if tool == "read_file" { continue } }
+                if answer is .Some(a) && !a.text.trim().is_empty() { out.push(block_of("", a.text)) }
+            }
+            .Stopped { reason } => out.push("*${reason}*\n\n"),
+            .Shortened => {}
+        }
+    }
+    out
+}

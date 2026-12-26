@@ -19,7 +19,8 @@ pub struct Setup {
     pub provider: str = "claude",
     /// The provider's first suggestion if empty.
     pub model: str = "",
-    pub effort: str = "medium",
+    /// How hard to think, one of its [[Facts]]. The company's usual if empty.
+    pub effort: str = "",
     pub system: str = "You are a helpful agent.",
     pub tools: Vec<Tool> = [],
     /// Shorten the chat once it takes up more tokens than this.

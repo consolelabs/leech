@@ -25,15 +25,34 @@ priv const APPROVE: u32 = 10
 priv const FINISH: u32 = 11
 priv const PROVIDERS: u32 = 12
 priv const WAY: u32 = 13
+priv const FACTS: u32 = 14
+priv const ASIDE: u32 = 15
+priv const FILLED: u32 = 16
+priv const FRONT: u32 = 17
 
 @derive(std.Json)
-struct Choice { provider: str, model: str, tools: Vec<leech.Tool> }
+struct Choice { provider: str, model: str, tools: Vec<leech.Tool>, effort: str = "", places: Vec<Place> = [], notes: str = "", skills: Vec<leech.Skill> = [] }
+
+@derive(std.Json)
+struct Place { name: str, folder: str }
+
+@derive(std.Json)
+struct Say { text: str, extras: Vec<leech.Extra> = [], effort: str = "" }
+
+@derive(std.Json)
+struct Which { provider: str, model: str }
+
+@derive(std.Json)
+struct Fill { text: str, given: str }
+
+@derive(std.Json)
+struct Front { body: str, name: str, about: str }
 
 @derive(std.Json)
 struct Sender { key: str, chat: str }
 
 @derive(std.Json)
-struct State { phase: leech.Phase, set_up: bool, provider: str, model: str, shortening: bool, next_seq: u64, tools: Vec<leech.Tool>, calls: Vec<leech.Open>, shown: Vec<leech.Shown> }
+struct State { phase: leech.Phase, set_up: bool, provider: str, model: str, effort: str, facts: leech.Facts, usage: leech.Usage, shortening: bool, next_seq: u64, tools: Vec<leech.Tool>, calls: Vec<leech.Open>, shown: Vec<leech.Shown> }
 
 @export("chat_open")
 pub fn chat_open() -> u64 {
@@ -75,14 +94,33 @@ fn Chat.run(mut c: Chat, op: u32, arg: u64, input: [u8]) fails { leech.Error } {
     else if op == STATE {
         let l = c.leech.clone()
         c.out = std.bytes.of_str(std.json.encode(State {
-            phase: l.phase(), set_up: l.is_set_up(), provider: l.provider(), model: l.model(), shortening: l.shortening(), next_seq: l.next_seq(), tools: l.tools().to_vec(), calls: l.calls(), shown: l.shown().to_vec(),
+            phase: l.phase(), set_up: l.is_set_up(), provider: l.provider(), model: l.model(), effort: l.effort(), facts: l.facts(), usage: l.usage(), shortening: l.shortening(), next_seq: l.next_seq(), tools: l.tools().to_vec(), calls: l.calls(), shown: l.shown().to_vec(),
         }))
     }
     else if op == SET_UP {
         let choice = std.json.decode_bytes<Choice>(input) ?? fail .BadTool { name: "(unreadable list)" }
-        c.keep(c.leech.set_up(leech.Setup { provider: choice.provider.clone(), model: choice.model.clone(), tools: choice.tools.clone() })?)
+        let places: Vec<(str, str)> = []
+        for p in choice.places { places.push((p.name.clone(), p.folder.clone())) }
+        let system = leech.system(leech.Scene { app: "a page in the user's browser", reads: "Your replies are shown as formatted Markdown. The files you make with write_file stay in the page, next to the chat.", places, notes: choice.notes.clone(), skills: choice.skills.clone() })
+        c.keep(c.leech.set_up(leech.Setup { provider: choice.provider.clone(), model: choice.model.clone(), tools: choice.tools.clone(), effort: choice.effort.clone(), system })?)
     }
-    else if op == SAY { c.keep(c.leech.say(text(input))?) }
+    else if op == SAY {
+        let s = std.json.decode_bytes<Say>(input) ?? fail .BadEvent
+        c.keep(c.leech.say_with(s.text, s.extras, s.effort)?)
+    }
+    else if op == ASIDE { c.keep(c.leech.aside(std.json.decode_bytes<leech.Extra>(input) ?? fail .BadEvent)?) }
+    else if op == FACTS {
+        let w = std.json.decode_bytes<Which>(input) ?? fail .BadEvent
+        c.out = std.bytes.of_str(std.json.encode(leech.facts_of(w.provider, w.model)))
+    }
+    else if op == FILLED {
+        let f = std.json.decode_bytes<Fill>(input) ?? fail .BadEvent
+        c.out = std.bytes.of_str(leech.filled(f.text, f.given))
+    }
+    else if op == FRONT {
+        let (body, name, about) = leech.front(text(input))
+        c.out = std.bytes.of_str(std.json.encode(Front { body, name, about }))
+    }
     else if op == REQUEST { c.out = std.bytes.of_str(c.leech.request()?) }
     else if op == STREAM_START { c.stream = leech.Stream.new(c.leech.format()) }
     else if op == STREAM_PUSH { c.out = std.bytes.of_str(c.stream.push(input)) }

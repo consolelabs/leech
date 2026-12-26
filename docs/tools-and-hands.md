@@ -7,9 +7,23 @@ A tool is something the model can ask for. A hand is a small program that runs t
 | Tool | Where it runs | Asks first | What it does |
 | --- | --- | --- | --- |
 | `read_file`, `write_file` | The browser tab | No | The chat's own notes. They aren't files on your computer. |
-| `shell` | A hand, or the terminal | Yes | Runs a command |
-| `read_file` | A hand, or the terminal | Yes | Reads a real file, up to 28,000 bytes at a time |
-| `edit_file` | A hand, or the terminal | Yes | Replaces one piece of text in a real file, or creates a file |
+| `shell` | A hand, the terminal or the Mac app | On the page | Runs a command |
+| `read_file` | A hand, the terminal or the Mac app | On the page | Reads a real file, up to 28,000 bytes at a time |
+| `edit_file` | A hand, the terminal or the Mac app | On the page | Replaces one piece of text in a real file, or creates a file |
+
+The terminal and the Mac app ask as much as you want, the same for every model:
+
+| Setting | It asks before |
+| --- | --- |
+| **Goes ahead**, which is how it starts | `.env` files |
+| **Before changes**, or `/ask` | The same, commands, edits, and files outside the folder |
+| **Every time** | Everything |
+
+Calls that were waiting in a chat when it was opened always ask, and nothing goes ahead until you've said something or said yes,
+since a chat can come with a cloned repository.
+
+It's kept in `~/.leech/rules.json`, for the terminal and the Mac app together. If that file can't be read, it asks every time. The rules are in
+[`rules.blood`](../pkg/host/rules.blood).
 
 `edit_file` changes nothing unless the old text is in the file exactly once, so what you approve is what happens. The file is
 replaced in one step and keeps its permissions. Both file tools take UTF-8 text files of up to 10 MB, and can reach files outside
@@ -62,12 +76,34 @@ in front, such as `laptop_shell` and `notes_shell`.
 
 A hand's `edit_file` is shown as before and after if its input is exactly `path`, `old_text` and `new_text`.
 
-A hand on another machine should work the same way through an SSH tunnel, though this hasn't been tried yet.
-Build `leech-hand` for that machine and use the same port on both ends:
+### A folder on another computer
+
+Install leech there first. **Add hand** in the page has these commands ready to copy, with a name and port filled in.
+
+**Over SSH.** Run this on your own computer. SSH carries everything, so nothing else has to be opened. Use the same port on both
+ends:
 
 ```sh
-ssh -L 8379:127.0.0.1:8379 server ./leech-hand --name server --port 8379 /srv
+ssh -t -L 8379:127.0.0.1:8379 you@server .leech/bin/leech-hand --name server --port 8379 /srv
 ```
+
+**Over Tailscale.** Run this on the other computer. It prints a second link, which starts with `https://` and ends in your tailnet's
+name. Only devices on your tailnet can reach it, and sharing stops when the hand does:
+
+```sh
+leech-hand --share tailscale --name server --port 8379 /srv
+```
+
+HTTPS has to be turned on for your tailnet. If the page is on the web, add its address with `--origin`, as always.
+
+**Over the internet.** `--share cloudflared` opens a public address with Cloudflare's `cloudflared`. Anyone who has the whole link
+can approve commands on that computer, so prefer the other two. The page has to be told about the address when it's served by
+another hand: start that one with `--hands https://….trycloudflare.com`.
+
+If a hand serves the page too, its shared link opens leech itself, so you can use it from a phone or tablet.
+
+So far both kinds of sharing have only been tested with stand-ins for the two programs, and the SSH command hasn't been run
+against a real server.
 
 ### Reach companies that turn browsers away
 
@@ -87,6 +123,13 @@ A hand is a small HTTP server on `127.0.0.1`, in any language.
 | `GET /calls/ID` | Its state |
 | `POST /calls/ID/stop` | Stops it and answers with its state |
 
+Two more are optional. Without them, the page just doesn't offer what they're for:
+
+| Request | Answer |
+| --- | --- |
+| `GET /around` | What the page can point at: files, skills, and what `AGENTS.md` says |
+| `POST /pick` | The contents of a file or skill that the person picked |
+
 A state is `"Unknown"`, `"Running"`, `"Lost"` or `{"Done": {"output": "text", "is_error": false}}`.
 
 - A name is made of `a-z`, `0-9` and `-`. Every `input_schema` needs `"type": "object"`.
@@ -97,4 +140,4 @@ A state is `"Unknown"`, `"Running"`, `"Lost"` or `{"Done": {"output": "text", "i
 - Print a link, `http://127.0.0.1:PORT/#TOKEN`, and require `Authorization: Bearer TOKEN`.
 - Allow only the page's address in CORS, and refuse any other `Host` or `Origin`.
 
-The user approves every call to a hand. A hand can't turn that off.
+On the page, the user approves every call to a hand. A hand can't turn that off.

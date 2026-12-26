@@ -1,0 +1,139 @@
+/// Help while writing: what `/`, `$` and `@` offer, and what goes along with the message that's sent.
+namespace leech.host
+
+@derive(Copy, Eq, Show)
+pub enum HintKind {
+    /// Something the app does itself.
+    Action,
+    /// A command someone wrote, in a file.
+    Command,
+    Skill,
+    File,
+}
+
+@derive(Eq, Show)
+pub struct Hint { pub kind: HintKind, pub name: str, pub about: str = "" }
+
+/// Where in the text a hint would go, and what's been typed of it.
+@derive(Eq, Show)
+pub struct Trigger { pub mark: str, pub from: u64, pub query: str }
+
+/// `/` counts only at the very start. `$` and `@` count at the start of any word.
+pub fn trigger(text: str, at: u64) -> Option<Trigger> {
+    let from = at
+    while from > 0 && text.byte(from - 1) > 32 { from = from - 1 }
+    if from >= text.len() || from == at { return .None }
+    let mark = text.byte(from)
+    if !(mark == '@' || mark == '$' || mark == '/' && from == 0) { return .None }
+    let query = text[from + 1..at].clone()
+    if mark == '/' && query.contains("/") { return .None }
+    .Some(Trigger { mark: text[from..from + 1].clone(), from, query })
+}
+
+/// How well `name` fits, lower is better. None if it doesn't.
+pub fn fits(name: str, query: str) -> Option<u64> {
+    if query.is_empty() { return .Some(0) }
+    let n = std.text.ascii_lower_str(name)
+    let q = std.text.ascii_lower_str(query)
+    let parts = n.split("/")
+    let last = parts[parts.len() - 1].clone()
+    if n == q || last == q { return .Some(0) }
+    if last.starts_with(q) { return .Some(1000 + n.len()) }
+    if n.starts_with(q) { return .Some(2000 + n.len()) }
+    if last.contains(q) { return .Some(3000 + n.len()) }
+    if n.contains(q) { return .Some(4000 + n.len()) }
+    // All its letters, in order.
+    let at: u64 = 0
+    for i in 0..n.len() { if at < q.len() && n.byte(i) == q.byte(at) { at = at + 1 } }
+    if at == q.len() { .Some(5000 + n.len()) } else { .None }
+}
+
+/// The best of `all` for `query`, at most `most`. Those that fit equally well keep their order.
+pub fn best(all: [Hint], query: str, most: u64) -> Vec<Hint> {
+    let scored: Vec<(u64, u64)> = []
+    for i in 0..all.len() { if fits(all[i].name, query) is .Some(s) { scored.push((s, i)) } }
+    scored.sort()
+    let out: Vec<Hint> = []
+    for (_, i) in scored { if out.len() >= most { break }; out.push(all[i].clone()) }
+    out
+}
+
+/// What's in a folder to point at, read when it's first needed.
+pub struct Shelf { pub files: Vec<str> = [], pub skills: Vec<leech.Skill> = [], pub read: bool = false, pub at: u64 = 0 }
+
+/// What `t` can turn into. `actions` are the app's own.
+pub fn Shelf.hints(s: Shelf, t: Trigger, actions: [Hint], most: u64) -> Vec<Hint> {
+    let all: Vec<Hint> = []
+    if t.mark == "@" { for f in s.files { all.push(Hint { kind: .File, name: f.clone() }) } }
+    else {
+        let command = t.mark == "/"
+        if command { for a in actions { all.push(a.clone()) } }
+        for k in s.skills { if k.command == command { all.push(Hint { kind: if command { .Command } else { .Skill }, name: k.name.clone(), about: k.about.clone() }) } }
+    }
+    best(all, t.query, most)
+}
+
+/// The files that were picked from the list. Something that only looks like one stays plain text.
+pub struct Picks { pub files: Vec<str> = [] }
+
+pub fn Picks.add(mut p: Picks, file: str) { if !p.files.contains(file) { p.files.push(file.clone()) } }
+
+/// Whether `mark` is in `text` as a word of its own.
+priv fn has_word(text: str, mark: str) -> bool {
+    let from: u64 = 0
+    while from < text.len() {
+        let at = try text.find_from(mark, from)
+        let .Ok(n) = at else { return false }
+        let end = n + mark.len()
+        let after = end == text.len() || text.byte(end) <= 32 || text.byte(end) == ',' || text.byte(end) == '.' && (end + 1 == text.len() || text.byte(end + 1) <= 32)
+        if (n == 0 || text.byte(n - 1) <= 32) && after { return true }
+        from = end
+    }
+    false
+}
+
+/// What a message turns into when it's sent.
+pub struct Outgoing { pub text: str, pub extras: Vec<leech.Extra> = [], pub why: str = "" }
+
+/// Fills in a command, and reads what the text points at. With `why` nothing should be sent.
+pub fn outgoing(folder: str, skills: [leech.Skill], picks: Picks, text: str) -> Outgoing needs { std.sys.Fs, std.sys.Process } {
+    let out = Outgoing { text: text.clone() }
+    if text.starts_with("/") {
+        let end: u64 = 1
+        while end < text.len() && text.byte(end) > 32 { end = end + 1 }
+        let name = text[1..end].clone()
+        for k in skills {
+            if !k.command || k.name != name { continue }
+            let got = leech.hand.pick_skill(skills, name, true)
+            let .Some(x) = got.extra else { out.why = got.why; return out }
+            out.text = leech.filled(x.body, text[name.len() + 1..text.len()].trim())
+        }
+    }
+    for f in picks.files {
+        if !has_word(text, "@$f") { continue }
+        let got = leech.hand.pick(folder, f)
+        let .Some(x) = got.extra else { out.why = got.why; return out }
+        out.extras.push(x.clone())
+    }
+    for k in skills {
+        if k.command || !has_word(text, "\u{24}${k.name}") { continue }
+        let got = leech.hand.pick_skill(skills, k.name, false)
+        let .Some(x) = got.extra else { out.why = got.why; return out }
+        out.extras.push(x.clone())
+    }
+    out
+}
+
+/// Saves the picture on the clipboard as a PNG only this user can read. False if there's none.
+pub fn clipboard_picture(to: str) -> bool needs { std.sys.Process } fails { std.sys.IoError } {
+    leech.hand.sh(r#"if [ "$(uname -s)" = Darwin ]; then osascript - "$1" >/dev/null 2>&1 <<'END'
+on run argv
+set picture to the clipboard as «class PNGf»
+set f to open for access POSIX file (item 1 of argv) with write permission
+write picture to f
+close access f
+end run
+END
+elif command -v wl-paste >/dev/null; then wl-paste -t image/png >"$1" 2>/dev/null; elif command -v xclip >/dev/null; then xclip -selection clipboard -t image/png -o >"$1" 2>/dev/null; fi
+if [ -s "$1" ]; then chmod 600 "$1"; echo ok; else rm -f "$1"; fi"#, [to.clone()])? == "ok\n"
+}

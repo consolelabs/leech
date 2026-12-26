@@ -1,0 +1,466 @@
+/// The right side: a tab for the chat's numbers, and as many as someone opens for changes, files, pages and
+/// terminals.
+namespace leech.desktop
+
+@derive(Copy, Eq, Show)
+enum Kind { Chat, Review, Browser, Terminal, Files }
+
+/// The chat's own tab is always there, as number 0, and isn't on the list.
+struct Tab { id: u64, kind: Kind, name: str = "", path: str = "", sheet: Sheet = Sheet {}, typed: str = "", web: Web = Web {} }
+
+/// What a page in a browser tab is up to.
+@derive(Eq, Show)
+struct Web { url: str = "", title: str = "", loading: bool = false, back: bool = false, forward: bool = false }
+
+@derive(Copy, Eq, Show)
+enum Nav { Back, Forward, Reload, Stop }
+
+/// What's done in the panel.
+@derive(Eq, Show)
+enum Do {
+    New { kind: Kind },
+    Pick { id: u64 },
+    Shut { id: u64 },
+    Wheel { dx: f32, dy: f32 },
+    Press { x: f32, y: f32, clicks: u32 },
+    Pull { x: f32, y: f32 },
+    Lift { x: f32, y: f32 },
+    Hover { x: f32, y: f32 },
+    Away,
+    Filter { text: str },
+    TreeWheel { dy: f32 },
+    TreePress { y: f32 },
+    TreeHover { y: f32 },
+    TreeAway,
+    Tree,
+    Reread,
+    Mention,
+    OpenOut,
+    ShowIn,
+    Address { text: str },
+    Visit,
+    Go { how: Nav },
+    Outside,
+    Grab,
+    Widen { x: f32 },
+    Release,
+}
+
+const BAR: f32 = 40.0
+const TREE_W: f32 = 210.0
+
+fn kind_words(k: Kind) -> (str, str, str) {
+    match k {
+        .Chat => ("info.circle", "This chat", "⌘I"), .Review => ("plusminus", "Review", "⌃⌘R"), .Browser => ("globe", "Browser", "⌃⌘B"),
+        .Terminal => ("terminal", "Terminal", "⌃⌥T"), .Files => ("doc.text", "Open file", "⌃⌘P"),
+    }
+}
+
+/// The strip that's dragged to make the right side wider.
+const SEAM: f32 = 7.0
+
+/// How much the right side could take, leaving the chat enough.
+fn App.spare(a: App) -> f32 { a.w - (if a.side { SIDE_W } else { 0.0 }) - 400.0 }
+
+fn App.panel_w(a: App) -> f32 {
+    let most = a.spare()
+    if !a.details || a.planning || most < PANEL_W { return 0.0 }
+    if a.tab == 0 { PANEL_W } else { std.f32.min(std.f32.max(a.wide, PANEL_W), most) }
+}
+
+/// The right side gives way in a small window.
+fn App.has_panel(a: App) -> bool { a.panel_w() > 0.0 }
+
+fn App.tab_at(a: App) -> Option<u64> { for i in 0..a.tabs.len() { if a.tabs[i].id == a.tab { return .Some(i) } }; .None }
+
+/// The tree goes away beside an open file when there's no room for both.
+fn App.has_tree(a: App) -> bool { let .Some(i) = a.tab_at() else { return false }; a.tabs[i].kind == .Files && (a.tabs[i].path.is_empty() || a.tree_on && a.panel_w() >= TREE_W + 240.0) }
+
+fn App.sheet_w(a: App) -> f32 { a.panel_w() - 1.0 - (if a.has_tree() { TREE_W } else { 0.0 }) }
+fn App.sheet_h(a: App) -> f32 { std.f32.max(a.h - TOP - BAR, 40.0) }
+
+/// Shows the right side, and hides the left one if there's no room for both.
+fn App.show_panel(mut a: App) {
+    a.details = true
+    if a.spare() < PANEL_W { a.side = false }
+    if a.spare() < PANEL_W { a.say_so("Make the window wider to see this") }
+    a.stale = true
+}
+
+fn App.pick_tab(mut a: App, id: u64) {
+    a.tab = id
+    a.show_panel()
+    let .Some(i) = a.tab_at() else { return }
+    match a.tabs[i].kind {
+        .Review => a.wish(.Review),
+        .Files => { a.wish(.Files); if !a.tabs[i].path.is_empty() { a.wish(.ReadFile { tab: id }) } }
+        _ => {}
+    }
+}
+
+fn App.open_tab(mut a: App, kind: Kind, path: str) {
+    if kind == .Chat { return a.pick_tab(0) }
+    for i in 0..a.tabs.len() { if a.tabs[i].kind == kind && (kind == .Review || kind == .Files && a.tabs[i].path == path) { let id = a.tabs[i].id; return a.pick_tab(id) } }
+    a.last_tab = a.last_tab + 1
+    let id = a.last_tab
+    a.tabs.push(Tab { id, kind, path: path.clone() })
+    a.pick_tab(id)
+}
+
+fn App.replant(mut a: App) { a.tree.rows = twigs(a.shelf.files, a.tree.open, a.tree.filter); a.tree.over = .None }
+
+fn filter_box() -> ui.Id { panel_box().child("body").child("tree").child("filter") }
+fn address_box() -> ui.Id { panel_box().child("bar").child("address") }
+fn panel_box() -> ui.Id { ui.key("all").child("frame").child("panel") }
+
+/// An address as a browser needs it, or nothing if it isn't one.
+fn address_of(text: str) -> str {
+    let t = text.trim()
+    let low = std.text.ascii_lower_str(t)
+    if t.is_empty() || t.contains(" ") { return "" }
+    if low.starts_with("http://") || low.starts_with("https://") { return t }
+    if low.contains("://") || low.starts_with("javascript:") || low.starts_with("data:") || low.starts_with("file:") { return "" }
+    let host = low.split("/")[0].split(":")[0].clone()
+    if host == "localhost" || host.ends_with(".local") || host.starts_with("127.") || host.starts_with("192.168.") || host.starts_with("10.") || host == "0.0.0.0" { return "http://$t" }
+    if host.contains(".") { "https://$t" } else { "" }
+}
+
+/// Closes a tab. The one before it takes its place, or the one after.
+fn App.drop_tab(mut a: App, id: u64) {
+    let left: Vec<Tab> = []
+    let next: u64 = 0
+    let seen = false
+    while !a.tabs.is_empty() {
+        let t = a.tabs.try_remove(0) ?? return
+        if t.id == id { seen = true; continue }
+        if !seen || next == 0 { next = t.id }
+        left.push(t)
+    }
+    a.tabs = left
+    a.gone_tabs.push(id)
+    if a.tab == id { a.tab = 0; a.stale = true; if next > 0 { a.pick_tab(next) } }
+}
+
+fn App.in_panel(mut a: App, move d: Do, mut c: ui.Cmds<Msg>) {
+    match d.clone() {
+        .New { kind } => {
+            a.menu = .None
+            a.open_tab(kind, "")
+            if kind == .Files { c.focus(filter_box()) }
+            if kind == .Browser { c.focus(address_box()) }
+            if kind == .Terminal { c.focus(term_box()) }
+            return
+        }
+        .Pick { id } => { a.pick_tab(id); if a.tab_at() is .Some(i) && a.tabs[i].kind == .Terminal { c.focus(term_box()) }; return }
+        .Shut { id } => { a.drop_tab(id); c.focus(text_box()); return }
+        .Grab => { a.grabbed = true; return }
+        .Widen { x } => { if a.grabbed { a.wide = std.f32.min(std.f32.max(a.w - x, PANEL_W), std.f32.max(a.spare(), PANEL_W)); a.stale = true }; return }
+        .Release => { a.grabbed = false; return }
+        .Filter { text } => { a.tree.filter = text; a.tree.down = 0.0; a.replant(); return }
+        .TreeWheel { dy } => { let end = std.f32.max(a.tree.rows.len().to_f32() * 26.0 + 20.0 - a.sheet_h() + 40.0, 0.0); a.tree.down = std.f32.min(std.f32.max(a.tree.down + dy, 0.0), end); return }
+        .TreeHover { y } => { let n = ((y + a.tree.down) / 26.0).to_u64(); a.tree.over = if n < a.tree.rows.len() { .Some(n) } else { .None }; return }
+        .TreeAway => { a.tree.over = .None; return }
+        .Tree => { a.tree_on = !a.tree_on; return }
+        _ => {}
+    }
+    let .Some(i) = a.tab_at() else { return }
+    let wide = a.sheet_w()
+    let high = a.sheet_h()
+    match move d {
+        .TreePress { y } => {
+            let n = ((y + a.tree.down) / 26.0).to_u64()
+            if n >= a.tree.rows.len() { return }
+            let path = a.tree.rows[n].path.clone()
+            if a.tree.rows[n].folder {
+                let at = a.tree.open.index_of(path) ?? a.tree.open.len()
+                if at < a.tree.open.len() { let _ = a.tree.open.try_remove(at) } else { a.tree.open.push(path) }
+                a.replant()
+                return
+            }
+            c.focus(text_box())
+            a.tabs[i].path = path
+            a.tabs[i].sheet = Sheet {}
+            let id = a.tabs[i].id
+            a.wish(.ReadFile { tab: id })
+        }
+        .Wheel { dx, dy } => a.tabs[i].sheet.wheel(dx, dy, wide, high),
+        .Press { x, y, clicks } => {
+            let s = a.tabs[i].sheet.spot(x, y)
+            a.from = .None
+            a.to = .None
+            a.draft.mark = .None
+            if clicks >= 3 { a.tabs[i].sheet.from = .Some(Spot { line: s.line, col: 0 }); a.tabs[i].sheet.to = .Some(Spot { line: s.line, col: 100000 }) }
+            else if clicks == 2 { let (p, q) = a.tabs[i].sheet.page.word(s); a.tabs[i].sheet.from = .Some(p); a.tabs[i].sheet.to = .Some(q) }
+            else { a.tabs[i].sheet.from = .Some(s); a.tabs[i].sheet.to = .Some(s) }
+            a.tabs[i].sheet.pulling = clicks < 2
+        }
+        .Pull { x, y } => {
+            if !a.tabs[i].sheet.pulling { return }
+            if y < 0.0 { a.tabs[i].sheet.wheel(0.0, -20.0, wide, high) }
+            if y > high { a.tabs[i].sheet.wheel(0.0, 20.0, wide, high) }
+            let to = a.tabs[i].sheet.spot(x + SMALL.col / 2.0, y)
+            a.tabs[i].sheet.to = .Some(to)
+        }
+        .Lift { x, y } => {
+            let still = a.tabs[i].sheet.pulling && a.tabs[i].sheet.from == a.tabs[i].sheet.to
+            a.tabs[i].sheet.pulling = false
+            c.focus(text_box())
+            if !still { return }
+            a.tabs[i].sheet.from = .None
+            a.tabs[i].sheet.to = .None
+            let look = a.tabs[i].sheet.page.look_at(a.tabs[i].sheet.spot(x, y))
+            if look.starts_with("fold:") {
+                let down = a.tabs[i].sheet.down
+                let folded = a.tabs[i].sheet.folded.clone()
+                flip(mut folded, look[5..look.len()].clone().parse_u64() ?? 0)
+                a.tabs[i].sheet = diff_sheet(a.diffs, folded)
+                a.tabs[i].sheet.wheel(0.0, down, wide, high)
+            }
+            if look.starts_with("open:") { let path = look[5..look.len()].clone(); a.open_tab(.Files, path) }
+        }
+        .Hover { x, y } => { let l = a.tabs[i].sheet.page.look_at(a.tabs[i].sheet.spot(x, y)); a.tabs[i].sheet.over = if l.starts_with("fold:") || l.starts_with("open:") { l } else { "" } }
+        .Away => { a.tabs[i].sheet.over = "" }
+        .Reread => { if a.tabs[i].kind == .Review { a.wish(.Review) } else { let id = a.tabs[i].id; a.wish(.Files); a.wish(.ReadFile { tab: id }) } }
+        .Mention => { let p = a.tabs[i].path.clone(); if !p.is_empty() { a.attach(p); c.focus(text_box()) } }
+        .OpenOut => a.wish(.OpenOut { path: a.full(a.tabs[i].path) }),
+        .ShowIn => a.wish(.Reveal { path: a.full(a.tabs[i].path) }),
+        .Address { text } => { a.tabs[i].typed = text }
+        .Visit => {
+            let url = address_of(a.tabs[i].typed)
+            if url.is_empty() { return a.say_so("Type an address, such as localhost:3000") }
+            a.tabs[i].path = url.clone()
+            a.tabs[i].typed = url.clone()
+            a.tabs[i].web = Web { url, loading: true }
+            a.visits.push((a.tabs[i].id, a.tabs[i].path.clone()))
+        }
+        .Go { how } => { a.steers.push((a.tabs[i].id, how)) }
+        .Outside => { let u = if a.tabs[i].web.url.is_empty() { a.tabs[i].path.clone() } else { a.tabs[i].web.url.clone() }; if !u.is_empty() { a.wish(.Url { url: u }) } }
+        _ => {}
+    }
+}
+
+fn App.full(a: App, path: str) -> str { if path.starts_with("/") { path.clone() } else { "${a.folder}/$path" } }
+
+// ---- drawing
+
+fn draw_panel(a: App, mut v: ui.View<Msg>) {
+    let wide = a.panel_w()
+    let bg = v.style(ui.Style { bg: .Some(rgb(SIDE)), clip_children: true })
+    v.col("panel", ui.Box { style: bg, w: .Fixed(wide), h: .Fill }) { mut v =>
+        fill_box(mut v, 0.0, 0.0, 1.0, a.h, rgb(if a.grabbed { RED } else { RULE }), 0.0)
+        draw_tabs(a, wide, mut v)
+        let at = a.tab_at()
+        if at is .None {
+            let pad = v.style(ui.Style { pad: ui.Insets { left: 16.0, top: 12.0, right: 14.0, bottom: 12.0 } })
+            v.scroll("numbers", ui.Box { style: pad, h: .Fill, gap: 3.0 }) { mut v => draw_openers(mut v); draw_numbers(a, mut v) }
+        }
+        if at is .Some(i) {
+            draw_bar(a, a.tabs[i], wide, mut v)
+            v.row("body", ui.Box { h: .Fill }) { mut v =>
+                if a.has_tree() { draw_tree(a, mut v) }
+                let t = a.tabs[i]
+                match t.kind {
+                    .Browser => { if t.path.is_empty() { v.stack("none", ui.Box { h: .Fill }) { mut v => write_text(mut v, 18.0, 16.0, 500.0, 20.0, "See what you're building, or read the docs, next to the chat.", SOFT, mono(12.5)) } } }
+                    .Terminal => draw_terminal(a, t, mut v),
+                    .Files => { if !t.path.is_empty() { draw_sheet(a, t, mut v) } else if a.panel_w() > TREE_W + 200.0 { v.stack("none", ui.Box { h: .Fill }) { mut v => write_text(mut v, 18.0, 16.0, 300.0, 20.0, "Pick a file to read it.", SOFT, mono(12.5)) } } }
+                    _ => draw_sheet(a, t, mut v),
+                }
+            }
+        }
+    }
+}
+
+/// The line between the chat and the right side, which can be dragged.
+fn draw_seam(a: App, mut v: ui.View<Msg>) {
+    if a.tab == 0 { return }
+    v.stack("seam", ui.Box { w: .Fixed(SEAM), h: .Fill }) { mut v => if a.grabbed || v.hover_within(v.scope_id()) { fill_box(mut v, 6.0, 0.0, 1.0, a.h, rgb(RED), 0.0) } }
+    v.on_input(|move e| {
+        match e.kind {
+            .Down { button, .. } => if button is .Left { .Send(.In { does: .Grab }) } else { .Pass },
+            .Move => if a.grabbed { .Send(.In { does: .Widen { x: e.rect.x + e.x } }) } else { .Pass },
+            .Up { .. } | .Cancel => .Send(.In { does: .Release }),
+            _ => .Pass,
+        }
+    })
+}
+
+fn draw_tabs(a: App, wide: f32, mut v: ui.View<Msg>) {
+    let pad = v.style(ui.Style { pad: ui.Insets { left: 10.0, top: 0.0, right: 10.0, bottom: 0.0 } })
+    v.row("tabs", ui.Box { style: pad, h: .Fixed(TOP), align: .Center, gap: 3.0 }) { mut v =>
+        fill_box(mut v, 0.0, TOP - 1.0, wide, 1.0, rgb(RULE), 0.0)
+        icon(mut v, "chat", "info.circle", "This chat", a.tab == 0, .In { does: .Pick { id: 0 } })
+        let n = a.tabs.len()
+        let room = std.f32.min((wide - 130.0) / std.num.max(n, 1).to_f32() - 3.0, 160.0)
+        for i in 0..n {
+            let t = a.tabs[i]
+            let on = t.id == a.tab
+            let bg = v.style(ui.Style { bg: .Some(if on { rgb(PICKED) } else { ui.Color.clear() }), radius: 4.0, clip_children: true })
+            v.row_at("tab", t.id, ui.Box { style: bg, w: .Fixed(std.f32.max(room, 34.0)), h: .Fixed(30.0), align: .Center }) { mut v =>
+                let (symbol, usual, _) = kind_words(t.kind)
+                v.spacer("in", .Fixed(8.0), .Fixed(1.0))
+                v.system_symbol("icon", symbol, 16.0, 12.0, 0u8, .Color { color: rgb(if on { HOT } else { SOFT }) })
+                let s = v.style(ui.Style { pad: ui.Insets.xy(6.0, 6.0), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()), color: .Some(rgb(if on { INK } else { SOFT })), hover_color: .Some(rgb(INK)), font: mono(12.5) })
+                let shut = on || v.hover_within(v.scope_id())
+                let name = if t.kind == .Files && !t.path.is_empty() { short(t.path) } else if t.kind == .Browser && !t.web.title.is_empty() { t.web.title.clone() } else if !t.name.is_empty() { t.name.clone() } else { usual }
+                let cols = std.f32.max((room - (if shut { 62.0 } else { 38.0 })) / 7.5, 1.0).to_u64()
+                v.button_box("name", clip(name, std.num.max(cols, 2)), .Fill, .Fill, s, .In { does: .Pick { id: t.id } })
+                if shut { small_icon(mut v, "shut", "xmark", "Close this tab", .In { does: .Shut { id: t.id } }) }
+            }
+        }
+        icon(mut v, "plus", "plus", "Open something else", a.menu is .Some(m) && m.of == .Plus, .Menu { of: .Plus, x: a.w - wide + 41.0 + n.to_f32() * (std.f32.max(room, 34.0) + 3.0), y: TOP - 6.0 })
+        v.spacer("room", .Fill, .Fixed(1.0))
+        icon(mut v, "hide", "sidebar.right", "Hide the right side", true, .Details)
+    }
+}
+
+/// What can be opened here, as in the menu behind the plus.
+fn draw_openers(mut v: ui.View<Msg>) {
+    let n: u64 = 0
+    for k in [Kind.Review, Kind.Browser, Kind.Terminal, Kind.Files] {
+        let (symbol, name, keys) = kind_words(k)
+        n = n + 1
+        nav_row(mut v, "open", n, symbol, name, keys, false, .In { does: .New { kind: k } })
+    }
+}
+
+fn draw_bar(a: App, t: Tab, wide: f32, mut v: ui.View<Msg>) {
+    let pad = v.style(ui.Style { pad: ui.Insets { left: 12.0, top: 0.0, right: 10.0, bottom: 0.0 } })
+    v.row("bar", ui.Box { style: pad, h: .Fixed(BAR), align: .Center, gap: 3.0 }) { mut v =>
+        fill_box(mut v, 0.0, BAR - 1.0, wide, 1.0, rgb(RULE), 0.0)
+        let ink = v.style(words(INK, mono(12.5)))
+        let room = ((wide - 170.0) / 7.5).to_u64()
+        match t.kind {
+            .Review => {
+                let (added, removed) = counted(a.diffs)
+                let n = a.diffs.len()
+                v.text_box("n", if n == 0 { "Nothing has changed" } else if n == 1 { "1 file changed" } else { "$n files changed" }, .Hug, .Fixed(18.0), ink)
+                v.spacer("s", .Fixed(10.0), .Fixed(1.0))
+                if added > 0 { let g = v.style(words(ADD, mono(12.5))); v.text_box("plus", "+$added", .Hug, .Fixed(18.0), g) }
+                v.spacer("s2", .Fixed(6.0), .Fixed(1.0))
+                if removed > 0 { let r = v.style(words(HOT, mono(12.5))); v.text_box("minus", "−$removed", .Hug, .Fixed(18.0), r) }
+                v.spacer("room", .Fill, .Fixed(1.0))
+                icon(mut v, "again", "arrow.clockwise", "Look again", false, .In { does: .Reread })
+            }
+            .Files => {
+                if !t.path.is_empty() { icon(mut v, "tree", "list.bullet.indent", "Show the folder", a.has_tree(), .In { does: .Tree }) }
+                v.text_box("path", if t.path.is_empty() { short(a.folder) } else { clip(t.path, std.num.max(room, 8)) }, .Fill, .Fixed(18.0), ink)
+                if !t.path.is_empty() {
+                    icon(mut v, "at", "at", "Mention it in the message", false, .In { does: .Mention })
+                    icon(mut v, "out", "square.and.pencil", "Open it in your text editor", false, .In { does: .OpenOut })
+                    icon(mut v, "find", "folder", "Show it in Finder", false, .In { does: .ShowIn })
+                }
+            }
+            .Browser => {
+                icon(mut v, "back", "chevron.left", "Back", t.web.back, .In { does: .Go { how: .Back } })
+                icon(mut v, "forward", "chevron.right", "Forward", t.web.forward, .In { does: .Go { how: .Forward } })
+                icon(mut v, "again", if t.web.loading { "xmark" } else { "arrow.clockwise" }, if t.web.loading { "Stop" } else { "Reload" }, false, .In { does: .Go { how: if t.web.loading { .Stop } else { .Reload } } })
+                let f = v.style(ui.Style { pad: ui.Insets.xy(10.0, 5.0), font: mono(12.5), color: .Some(rgb(if t.typed.is_empty() { SOFT } else { INK })), bg: .Some(rgb(UP)), border: .Some(rgb(RULE)), border_w: 1.0, radius: 4.0, caret_ink: .Some(rgb(HOT)) })
+                v.field("address", "localhost:3000", t.typed, ui.FieldSpec { h: .Fixed(28.0), style: f }, |move text| Msg.In { does: .Address { text } })
+                icon(mut v, "out", "safari", "Open it in your own browser", false, .In { does: .Outside })
+                v.key(.Enter, ui.Mods {}, .In { does: .Visit })
+            }
+            .Terminal => { v.text_box("where", clip(short(a.folder), std.num.max(room, 8)), .Fill, .Fixed(18.0), ink) }
+            .Chat => {}
+        }
+    }
+}
+
+fn draw_tree(a: App, mut v: ui.View<Msg>) {
+    let bg = v.style(ui.Style { pad: ui.Insets { left: 8.0, top: 8.0, right: 8.0, bottom: 0.0 } })
+    v.col("tree", ui.Box { style: bg, w: .Fixed(TREE_W), h: .Fill, gap: 6.0 }) { mut v =>
+        fill_box(mut v, TREE_W - 1.0, 0.0, 1.0, a.h, rgb(RULE), 0.0)
+        let f = v.style(ui.Style { pad: ui.Insets.xy(10.0, 5.0), font: mono(12.5), color: .Some(rgb(if a.tree.filter.is_empty() { SOFT } else { INK })), bg: .Some(rgb(UP)), border: .Some(rgb(RULE)), border_w: 1.0, radius: 4.0, caret_ink: .Some(rgb(HOT)) })
+        v.field("filter", "Filter files", a.tree.filter, ui.FieldSpec { h: .Fixed(28.0), style: f }, |move text| Msg.In { does: .Filter { text } })
+        let cut = v.style(ui.Style { clip_children: true })
+        let open = if a.tab_at() is .Some(i) { a.tabs[i].path.clone() } else { "" }
+        v.stack("rows", ui.Box { style: cut, h: .Fill }) { mut v =>
+            let first = (a.tree.down / 26.0).to_u64()
+            let last = std.num.min(first + (a.h / 26.0).to_u64() + 1, a.tree.rows.len())
+            for i in first..last {
+                let r = a.tree.rows[i]
+                let y = i.to_f32() * 26.0 - a.tree.down
+                if r.path == open && !r.folder { fill_box(mut v, 0.0, y, TREE_W - 16.0, 25.0, rgb(PICKED), 3.0) } else if a.tree.over == .Some(i) { fill_box(mut v, 0.0, y, TREE_W - 16.0, 25.0, rgb(LIT), 3.0) }
+                let mark = if r.folder { if r.open { "▾ " } else { "▸ " } } else { "  " }
+                let left = 6.0 + r.depth.to_f32() * 12.0
+                let room = std.f32.max((TREE_W - 22.0 - left) / 7.2, 4.0).to_u64()
+                // The end of a path says more than its start.
+                let shown = if !a.tree.filter.is_empty() && columns(r.name) + 2 > room { "…${r.name[r.name.floor_char_boundary(r.name.len() - std.num.min(room - 3, r.name.len()))..r.name.len()]}" } else { clip(r.name, room - 2) }
+                write_text(mut v, left, y, TREE_W, 26.0, "$mark$shown", if r.folder { SOFT } else { INK }, mono(12.0))
+            }
+            if a.tree.rows.is_empty() { write_text(mut v, 6.0, 4.0, 200.0, 20.0, "Nothing like that here", SOFT, mono(12.0)) }
+        }
+        v.on_input(|move e| {
+            match e.kind {
+                .Wheel { dy, precise, .. } => .Send(.In { does: .TreeWheel { dy: if precise { dy } else { dy * 40.0 } } }),
+                .Down { button, .. } => if button is .Left { .Send(.In { does: .TreePress { y: e.y } }) } else { .Pass },
+                .Move => .Send(.In { does: .TreeHover { y: e.y } }),
+                .Leave => .Send(.In { does: .TreeAway }),
+                _ => .Pass,
+            }
+        })
+    }
+}
+
+fn draw_sheet(a: App, t: Tab, mut v: ui.View<Msg>) {
+    let s = v.style(ui.Style { clip_children: true })
+    let wide = a.sheet_w()
+    let high = a.sheet_h()
+    v.stack("sheet", ui.Box { style: s, h: .Fill }) { mut v =>
+        let top = t.sheet.down - 8.0
+        draw_lines(t.sheet.page, SMALL, EDGE_IN - t.sheet.across, top, high, 4000, t.sheet.over, t.sheet.from, t.sheet.to, mut v)
+        let all = t.sheet.page.count().to_f32() * SMALL.line + 24.0
+        if all > high { let bar = std.f32.max(high * high / all, 28.0); fill_box(mut v, wide - 8.0, t.sheet.down / (all - high) * (high - bar - 4.0) + 2.0, 4.0, bar, rgb(0x3a3232), 2.0) }
+    }
+    v.on_input(|move e| {
+        let y = e.y - 8.0
+        match e.kind {
+            .Wheel { dx, dy, precise } => .Send(.In { does: .Wheel { dx: if precise { dx } else { dx * 40.0 }, dy: if precise { dy } else { dy * 40.0 } } }),
+            .Down { button, clicks } => if button is .Left { .Send(.In { does: .Press { x: e.x, y, clicks } }) } else { .Pass },
+            .Move => if t.sheet.pulling { .Send(.In { does: .Pull { x: e.x, y } }) } else { .Send(.In { does: .Hover { x: e.x, y } }) },
+            .Up { .. } => .Send(.In { does: .Lift { x: e.x, y } }),
+            .Leave => .Send(.In { does: .Away }),
+            _ => .Pass,
+        }
+    })
+}
+
+/// The lines of a page that show, with what's behind them.
+fn draw_lines(page: Page, g: Grid, left: f32, top: f32, high: f32, cols: u64, over: str, from: Option<Spot>, to: Option<Spot>, mut v: ui.View<Msg>) {
+    let count = page.count()
+    if count == 0 { return }
+    let first = std.f32.max(top / g.line, 0.0).to_u64()
+    let last = std.num.min((std.f32.max(top + high, 0.0) / g.line).to_u64() + 1, count)
+    let start = page.part_at(std.num.min(first, count - 1))
+    let n = start
+    while n < page.parts.len() && page.starts[n] < last {
+        for b in page.parts[n].blocks {
+            let begins = page.starts[n] + b.from
+            let ends = page.starts[n] + b.to
+            if ends <= first || begins >= last { continue }
+            let (color, border, round) = fill_of(b.fill)
+            let inset: f32 = if b.fill == .Old || b.fill == .New { 0.0 } else { 7.0 }
+            edge_box(mut v, left + b.left.to_f32() * g.col, begins.to_f32() * g.line - top - inset, b.wide.to_f32() * g.col, (ends - begins).to_f32() * g.line + inset * 2.0, color, round, border)
+        }
+        n = n + 1
+    }
+    if from is .Some(x) && to is .Some(y) && x != y { draw_picked(g, left, cols, x, y, first, last, top, mut v) }
+    n = start
+    let bold = strong(g.pt)
+    let plain = mono(g.pt)
+    while n < page.parts.len() && page.starts[n] < last {
+        let part = page.parts[n]
+        let at = page.starts[n]
+        for i in (if first > at { first - at } else { 0 })..std.num.min(part.lines.len(), last - at) {
+            let l = part.lines[i]
+            let y = (at + i).to_f32() * g.line - top
+            for r in l.runs {
+                if r.text == " " { continue }
+                let (color, heavy) = shade(r.look)
+                let lit = !over.is_empty() && (r.look == over || r.look.starts_with("copy:") && over.ends_with(":${n}:${r.look[5..r.look.len()]}"))
+                write_text(mut v, left + (l.left + r.col).to_f32() * g.col, y, r.wide.to_f32() * g.col + 6.0, g.line, r.text, if lit { INK } else { color }, if heavy { bold } else { plain })
+            }
+        }
+        n = n + 1
+    }
+}
+

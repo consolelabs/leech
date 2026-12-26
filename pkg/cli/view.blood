@@ -1,0 +1,384 @@
+/// What the window shows: a start screen, then the chat with the box to write in under it. The layout is
+/// OpenCode's, the colors and the leech are ours.
+namespace leech.cli
+
+/// The name, as it starts, and what drips from it.
+priv const NAME: [str; 6] = [
+    "██      ███████ ███████  ██████ ██   ██", "██      ██      ██      ██      ██   ██", "██      █████   █████   ██      ███████",
+    "██      ██      ██      ██      ██   ██", "███████ ███████ ███████  ██████ ██   ██", " ▌  ▐      ▌     ▐    ▌   ▐      ▌   ▐ ",
+]
+priv const SPIN: [str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+priv const TIPS: [str; 6] = [
+    "Type @ to send a file or a picture along", "Type ! to run a command yourself. The model sees what it prints", "Press ctrl+p to see every command",
+    "Press ctrl+t to have it think harder", "Close leech while it works. leech -c picks it up again", "Type \u{24} to use a skill from this folder",
+]
+const VERSION: str = "0.3.0"
+
+/// One side of an edit, marked line by line. Tabs are drawn, since an edit may only change those.
+priv fn side(mark: str, text: str, look: str, width: u64) -> Vec<str> { block("    $mark", "    $mark", text.replace("\t", "⇥ "), look, width) }
+
+/// A call as it will run, whole, so nothing is approved unseen.
+fn call_lines(name: str, input: str, width: u64) -> Vec<str> {
+    let tool = leech.host.tool_of(name)
+    let command: Option<str> = if tool == "shell" { leech.host.command_of(input) } else { .None }
+    if command is .Some(text) { return block("  $ ", "    ", text, "", width) }
+    if tool == "edit_file" && leech.host.edit_of(input) is .Some(e) {
+        let out = block("  ✎ ", "    ", if e.old.is_empty() { "${e.path} (new file)" } else { e.path.clone() }, "", width)
+        if !e.old.is_empty() { for l in side("- ", e.old, RED, width) { out.push(l.clone()) } }
+        if !e.new.is_empty() { for l in side("+ ", e.new, CODE, width) { out.push(l.clone()) } }
+        return out
+    }
+    block("  ⚙ ", "    ", "$tool $input", "", width)
+}
+
+/// Results are for the model. A person sees how they begin.
+priv fn answer_lines(text: str, look: str, width: u64) -> Vec<str> {
+    let all = block("    ", "    ", text.trim_end(), look, width)
+    if all.len() <= 12 { return all }
+    let out = all[0..10].to_vec()
+    out.push(paint(leech.host.cells("    … ${all.len() - 10} more lines", DIM)))
+    out
+}
+
+/// A drawn part of the chat, and what it was drawn from.
+struct Drawn { mark: str, rows: Vec<Vec<leech.host.Cell>> }
+
+priv fn plain_rows(lines: [str]) -> Vec<Vec<leech.host.Cell>> {
+    let out: Vec<Vec<leech.host.Cell>> = []
+    for l in lines { out.push(dress(unpaint(l), BASE)) }
+    out
+}
+
+/// Rows in a lighter box with a bar on the left.
+priv fn boxed(lines: [str], bar: str, width: u64) -> Vec<Vec<leech.host.Cell>> {
+    let out: Vec<Vec<leech.host.Cell>> = []
+    let edge = leech.host.Cell { text: "┃", width: 1, look: "$BASE;$bar" }
+    let all: Vec<str> = [""]
+    for l in lines { all.push(l.clone()) }
+    all.push("")
+    for l in all {
+        let row: Vec<leech.host.Cell> = [edge.clone()]
+        for c in filled(unpaint(" $l"), if width > 1 { width - 1 } else { 1 }, PANEL) { row.push(c.clone()) }
+        out.push(row)
+    }
+    out
+}
+
+/// What an entry is drawn from, short enough to compare each time.
+priv fn mark_of(s: leech.Shown, width: u64) -> str {
+    match s {
+        .Tool { call, answer, .. } => "${width}t${call}${if answer is .Some(_) { "a" } else { "" }}",
+        .User { text, .. } => "${width}u${text.len()}", .Ran { command, output } => "${width}r${command.len()}.${output.len()}",
+        .Text { text } => "${width}x${text.len()}", .Thinking { text } => "${width}h${text.len()}", .Stopped { reason } => "${width}s${reason.len()}", .Shortened => "${width}z",
+    }
+}
+
+priv fn draw(s: leech.Shown, width: u64) -> Vec<Vec<leech.host.Cell>> {
+    let inner = if width > 6 { width - 3 } else { width }
+    match s {
+        .User { text, sent } => {
+            let lines = block(" ", " ", text, "", inner)
+            for x in sent { lines.push(paint(leech.host.cells(" ${match x.kind { .Image => "picture", .Skill => "skill", _ => "file" }} ${x.name}", DIM))) }
+            boxed(lines, BLOOD, width)
+        }
+        .Ran { command, output } => {
+            let lines = block(" ! ", "   ", command, "", inner)
+            for l in answer_lines(output, DIM, inner) { lines.push(l.clone()) }
+            boxed(lines, YELLOW, width)
+        }
+        .Text { text } => plain_rows(markdown(text.trim(), width)),
+        .Thinking { text } => plain_rows(block("  ", "  ", text.trim(), THOUGHT, width)),
+        .Stopped { reason } => plain_rows(block("  ", "  ", reason, DIM, width)),
+        .Shortened => plain_rows(block("  ", "  ", "This chat got long, so the model now works from a summary of the older messages.", DIM, width)),
+        .Tool { name, input, answer, .. } => {
+            let lines = call_lines(name, input, width)
+            if answer is .Some(said) { for l in answer_lines(said.text, if said.is_error { RED } else { DIM }, width) { lines.push(l.clone()) } }
+            plain_rows(lines)
+        }
+    }
+}
+
+/// The whole chat as rows. What didn't change since the last time isn't drawn again.
+priv fn Chat.body(mut c: Chat, width: u64) -> Vec<Vec<leech.host.Cell>> {
+    let n = c.talk.leech.shown().len()
+    while c.drawn.len() > n { let _ = c.drawn.try_pop() }
+    for i in 0..n {
+        let mark = mark_of(c.talk.leech.shown()[i], width)
+        if i < c.drawn.len() && c.drawn[i].mark == mark { continue }
+        let rows = draw(c.talk.leech.shown()[i], width)
+        if i < c.drawn.len() { c.drawn[i] = Drawn { mark, rows } } else { c.drawn.push(Drawn { mark, rows }) }
+    }
+    let out: Vec<Vec<leech.host.Cell>> = []
+    for d in c.drawn { for r in d.rows { out.push(r.clone()) }; out.push([]) }
+    if !c.talk.partial.is_empty() { for r in plain_rows(markdown(c.talk.partial.trim(), width)) { out.push(r.clone()) }; out.push([]) }
+    if c.talk.own is .Some(o) { for r in boxed(block(" ! ", "   ", o.command, "", if width > 6 { width - 3 } else { width }), YELLOW, width) { out.push(r.clone()) }; out.push([]) }
+    if !c.talk.problem.is_empty() { for r in plain_rows(block("  ", "  ", c.talk.problem, RED, width)) { out.push(r.clone()) }; out.push([]) }
+    out
+}
+
+priv fn join(parts: [Vec<leech.host.Cell>]) -> Vec<leech.host.Cell> {
+    let out: Vec<leech.host.Cell> = []
+    for p in parts {
+        if p.is_empty() { continue }
+        if !out.is_empty() { for x in leech.host.cells(" · ", DIM) { out.push(x.clone()) } }
+        for x in p { out.push(x.clone()) }
+    }
+    out
+}
+
+/// How hard it thinks from the next message on.
+fn Chat.effort(c: Chat, a: App) -> str {
+    if !c.talk.effort.is_empty() { return c.talk.effort.clone() }
+    if c.talk.leech.is_set_up() { c.talk.leech.effort() } else { a.host.choice.effort.clone() }
+}
+
+fn Chat.levels(c: Chat, a: App) -> Vec<str> { if c.talk.leech.is_set_up() { c.talk.leech.facts().efforts } else { leech.facts_of(a.host.choice.provider, a.host.choice.model).efforts } }
+
+/// The box to write in, or the question that's waiting. With it, where the cursor goes, if anywhere.
+priv fn Chat.prompt(c: Chat, a: App, width: u64, roomy: bool) -> (Vec<Vec<leech.host.Cell>>, Option<(u64, u64)>) needs { std.sys.Fs, std.sys.Env } {
+    let p = a.host.company(c.talk)
+    let lines: Vec<str> = []
+    let inner = if width > 6 { width - 4 } else { 3 }
+    let bar = if c.shell { YELLOW } else { BLOOD }
+    let cursor: Option<(u64, u64)> = .None
+    if c.talk.waits_for_yes() {
+        let (asks, does) = leech.host.question(c.talk)
+        if c.talk.unsure is .Some(_) { for l in block(" ", " ", "This chat says you approved this before, but there's no record of it here. If it ran somewhere else, it would run twice.", RED, inner) { lines.push(l.clone()) } }
+        lines.push(paint(leech.host.cells(" △ $asks", YELLOW)))
+        if roomy { lines.push("") }
+        let line: Vec<leech.host.Cell> = [leech.host.Cell { text: " ", width: 1, look: "" }]
+        // Where it goes ahead anyway, this is about a secret, and there's no always for those.
+        let two: Vec<str> = [does.clone(), "Don't"]
+        let three: Vec<str> = [does, "Always", "Don't"]
+        let names = if a.host.free(a.room.folder) { two } else { three }
+        for i in 0..names.len() { for x in leech.host.cells(" ${names[i]} ", if c.button == i { CHOSEN } else { DIM }) { line.push(x.clone()) }; line.push(leech.host.Cell { text: " ", width: 1, look: "" }) }
+        lines.push(paint(line))
+        bar = YELLOW
+    } else {
+        let (rows, r, x) = in_rows(c.draft, inner, false)
+        let most: u64 = if a.height > 30 { 10 } else if a.height > 12 { 5 } else { 1 }
+        let from = if r >= most { r - most + 1 } else { 0 }
+        for i in from..std.num.min(rows.len(), from + most) { lines.push(" ${rows[i]}") }
+        if c.draft.text.is_empty() {
+            let hint = if c.shell { "Run a command yourself. esc goes back" } else if c.talk.leech.is_set_up() { "Say something, or type / for commands" } else { "Ask for something… \"What is this project?\"" }
+            lines[0] = paint(cut(leech.host.cells(" $hint", DIM), inner))
+        }
+        cursor = .Some((2 + x, r - from))
+        if roomy {
+            lines.push("")
+            let set = c.talk.leech.is_set_up()
+            let model = if set { c.talk.leech.model() } else if a.host.choice.model.is_empty() { "no model yet" } else { a.host.choice.model.clone() }
+            let effort = c.effort(a)
+            lines.push(" ${paint(cut(join([if c.shell { leech.host.cells("Shell", YELLOW) } else { [] }, leech.host.cells(model, ""), leech.host.cells(p.name, DIM), if effort.is_empty() { [] } else { leech.host.cells(effort, RED) }, if a.host.free(a.room.folder) { [] } else { leech.host.cells("asks first", DIM) }]), inner))}")
+        }
+    }
+    let rows = boxed(lines, bar, width)
+    if !roomy {
+        // No room for the empty edges.
+        let _ = rows.try_pop()
+        rows = rows[1..].to_vec()
+    } else if cursor is .Some((x, y)) { cursor = .Some((x, y + 1)) }
+    (rows, cursor)
+}
+
+/// What's going on, under the box.
+priv fn Chat.doing(c: Chat, a: App) -> Vec<leech.host.Cell> {
+    if c.quitting { return leech.host.cells("ctrl-c again to close", YELLOW) }
+    if c.leading { return leech.host.cells("ctrl+x then n new, l chats, m models, e effort", YELLOW) }
+    if !c.talk.note.is_empty() { return leech.host.cells(c.talk.note, YELLOW) }
+    if c.talk.waits_for_yes() { return leech.host.cells("←→ select   y yes   a always   n no", DIM) }
+    if c.talk.busy() {
+        let out = leech.host.cells("${SPIN[c.talk.ticks % 10]} ", RED)
+        for x in leech.host.cells(if c.talk.leech.shortening() { "shortening the chat   esc stop" } else { "esc stop" }, DIM) { out.push(x.clone()) }
+        return out
+    }
+    if !c.talk.problem.is_empty() { return leech.host.cells("enter try again", DIM) }
+    leech.host.cells(a.place, DIM)
+}
+
+priv fn keys_hint(c: Chat, a: App) -> Vec<leech.host.Cell> {
+    let out = leech.host.cells(leech.host.fullness(c.talk.leech.usage()), "")
+    if !out.is_empty() { for x in leech.host.cells("   ", "") { out.push(x.clone()) } }
+    if !c.levels(a).is_empty() { for x in leech.host.cells("ctrl+t", "") { out.push(x.clone()) }; for x in leech.host.cells(" effort  ", DIM) { out.push(x.clone()) } }
+    for x in leech.host.cells("ctrl+p", "") { out.push(x.clone()) }
+    for x in leech.host.cells(" commands", DIM) { out.push(x.clone()) }
+    out
+}
+
+/// Two ends of one row. If both don't fit, the left one is cut short, unless it's `firm`.
+priv fn Screen.ends(mut s: Screen, y: u64, x: u64, width: u64, left: Vec<leech.host.Cell>, right: Vec<leech.host.Cell>, firm: bool) {
+    let n = leech.host.span(right)
+    let both = leech.host.span(left) + n + 2 <= width || !firm && width > n + 12
+    s.put(y, x, dress(cut(left, if both { width - n - 2 } else { width }), BASE))
+    if both { s.put(y, x + width - n, dress(right, BASE)) }
+}
+
+/// The hints for what's being typed, right above the box.
+priv fn Chat.draw_hints(c: Chat, mut s: Screen, x: u64, width: u64, bottom: u64) {
+    if c.hints.is_empty() { return }
+    let most = std.num.min(std.num.min(c.hints.len(), 10), bottom)
+    let from = if c.hint >= most { c.hint - most + 1 } else { 0 }
+    let wide: u64 = 0
+    for h in c.hints { let n = leech.host.span(leech.host.cells(h.name, "")); if n > wide { wide = n } }
+    wide = std.num.min(wide + 3, width / 2)
+    for i in 0..most {
+        let h = c.hints[from + i].clone()
+        let on = from + i == c.hint
+        let base = if on { CHOSEN } else { RAISED }
+        let mark = match h.kind { .Action | .Command => "/", .Skill => "\u{24}", .File => "" }
+        let row = filled(leech.host.cells("  $mark${h.name}", ""), if h.about.is_empty() { width } else { wide + 1 }, base)
+        if !h.about.is_empty() { for k in filled(leech.host.cells(h.about.replace("\n", " "), if on { "" } else { DIM }), width - wide - 1, base) { row.push(k.clone()) } }
+        let y = bottom - most + i
+        s.put(y, x, row)
+        s.spot(y, x, x + width, "hint:${from + i}")
+    }
+}
+
+priv fn draw_dialog(d: Dialog, p: leech.Provider, mut s: Screen) {
+    let width = std.num.min(if s.w > 8 { s.w - 4 } else { s.w }, 72)
+    let x = (s.w - width) / 2
+    let found = d.found()
+    let secret = d.kind == .Key
+    let most: u64 = if s.h > 12 { std.num.min(s.h - 9, 16) } else if s.h > 7 { s.h - 6 } else { 1 }
+    // Rows with the names of the groups in between.
+    let rows: Vec<(Vec<leech.host.Cell>, Option<u64>)> = []
+    let group = ""
+    let here: u64 = 0
+    let inner = width - 4
+    for i in 0..found.len() {
+        let e = found[i].clone()
+        if e.group != group {
+            if !rows.is_empty() { rows.push((filled([], width, RAISED), .None)) }
+            rows.push((filled(leech.host.cells("  ${e.group}", RED), width, RAISED), .None))
+            group = e.group.clone()
+        }
+        let base = if i == d.at { CHOSEN } else { RAISED }
+        if i == d.at { here = rows.len() }
+        let sides = cut(leech.host.cells(e.side, if i == d.at { "" } else { DIM }), inner * 3 / 5)
+        let left = inner - std.num.min(inner, leech.host.span(sides) + 2)
+        let row: Vec<leech.host.Cell> = []
+        for k in filled(leech.host.cells("  ", ""), 2, base) { row.push(k.clone()) }
+        for k in filled(leech.host.cells(e.label, ""), left + 2, base) { row.push(k.clone()) }
+        for k in dress(sides, base) { row.push(k.clone()) }
+        rows.push((filled_on(row, width, base), .Some(i)))
+    }
+    if secret {
+        rows.push((filled(leech.host.cells("  Get one at ${p.keys}", DIM), width, RAISED), .None))
+        rows.push((filled(leech.host.cells("  It goes only to ${p.name}.", DIM), width, RAISED), .None))
+    } else if found.is_empty() {
+        let none = match d.kind { .Models | .Offer => if d.query.text.is_empty() { "Connect a company first: ctrl+x" } else { "Enter uses that name as it is" }, .Chats => "No chats here yet", .Skills => "None found. They live in .claude/skills or .agents/skills", _ => "Nothing by that name" }
+        rows.push((filled(leech.host.cells("  $none", DIM), width, RAISED), .None))
+    }
+    let from: u64 = if here + 1 > most { here + 1 - most } else { 0 }
+    // The first group's name stays in sight with its first entry.
+    if d.at == 0 { from = 0 }
+    let shown = std.num.min(rows.len() - from, most)
+    let tall = shown + 6
+    let top = if s.h > tall { (s.h - tall) / 3 } else { 0 }
+    let edge = filled([], width, RAISED)
+    let y = top
+    s.put(y, x, edge)
+    y = y + 1
+    let title = filled(leech.host.cells("  ${d.title}", BOLD), width, RAISED)
+    s.put(y, x, title)
+    s.put(y, x + width - 5, dress(leech.host.cells("esc", DIM), RAISED))
+    s.spot(y, x + width - 6, x + width, "close")
+    y = y + 1
+    let (lines, _, col) = in_rows(leech.host.Draft { text: d.query.text.clone(), at: d.query.at }, 10000, secret)
+    let line = lines[0].clone()
+    let skip = if col + 1 > inner { col + 1 - inner } else { 0 }
+    let typed = unpaint(line)
+    let text: Vec<leech.host.Cell> = []
+    let n: u64 = 0
+    for k in typed { if n >= skip { text.push(k.clone()) }; n = n + k.width }
+    let row = filled(leech.host.cells("  ", ""), 2, RAISED)
+    for k in filled(if d.query.text.is_empty() { leech.host.cells(if secret { "Paste your ${p.name} API key" } else { "Search" }, DIM) } else { text }, width - 2, RAISED) { row.push(k.clone()) }
+    s.put(y, x, row)
+    s.cursor = .Some((x + 2 + col - skip, y))
+    y = y + 1
+    s.put(y, x, edge)
+    y = y + 1
+    for i in 0..shown {
+        let (cells, entry) = rows[from + i].clone()
+        s.put(y, x, cells)
+        if entry is .Some(e) { s.spot(y, x, x + width, "entry:$e") }
+        y = y + 1
+    }
+    if d.foot.is_empty() { s.put(y, x, edge) } else { s.put(y, x, edge); s.put(y + 1, x, filled(leech.host.cells("  ${d.foot}", DIM), width, RAISED)) }
+    s.put(y + (if d.foot.is_empty() { 0 } else { 2 }), x, edge)
+}
+
+priv fn filled_on(row: Vec<leech.host.Cell>, width: u64, base: str) -> Vec<leech.host.Cell> {
+    let out = row.clone()
+    let n = leech.host.span(out)
+    while n < width { out.push(leech.host.Cell { text: " ", width: 1, look: base.clone() }); n = n + 1 }
+    out
+}
+
+/// This folder's newest chats along the top, and a way to a new one.
+priv fn Chat.draw_tabs(c: Chat, a: App, mut s: Screen) {
+    let x: u64 = 1
+    let new = leech.host.cells(" + New chat ", DIM)
+    let shown: u64 = 0
+    let room = if s.w > 20 { s.w - 14 } else { 0 }
+    for k in a.tabs {
+        let on = k.id == c.talk.id
+        let cells = cut(leech.host.cells(" ${k.title} ", if on { "" } else { DIM }), 26)
+        let n = leech.host.span(cells)
+        if x + n > room || shown >= 5 { break }
+        s.put(0, x, dress(cells, if on { PANEL } else { BASE }))
+        s.spot(0, x, x + n, "chat:${k.id}")
+        x = x + n + 1
+        shown = shown + 1
+    }
+    if s.w > 14 { s.put(0, x, dress(new, BASE)); s.spot(0, x, x + 12, "new") }
+}
+
+fn Chat.screen(mut c: Chat, a: App) -> Screen needs { std.sys.Fs, std.sys.Env } {
+    let s = Screen.new(a.width, a.height)
+    let margin: u64 = if a.width > 40 { 2 } else { 0 }
+    let roomy = a.height >= 14
+    let empty = c.talk.leech.shown().is_empty() && c.talk.own is .None && c.talk.problem.is_empty() && c.talk.leech.phase() == .Idle
+    let width = if empty { std.num.min(a.width - margin * 2, 76) } else { a.width - margin * 2 }
+    let x = if empty { (a.width - width) / 2 } else { margin }
+    let (rows, cursor) = c.prompt(a, width, roomy)
+    let foot: u64 = if a.height > 4 { 1 } else { 0 }
+    let top: u64 = 0
+    if empty {
+        let logo: u64 = if a.height >= 20 && a.width >= 48 { 9 } else { 0 }
+        let tall = logo + rows.len() + foot
+        top = if a.height > tall { (a.height - tall) / 2 } else { 0 }
+        if logo > 0 {
+            for i in 0..6 { s.put(top + i, (a.width - 40) / 2, dress(leech.host.cells(NAME[i], if i == 5 { BLOOD } else { RED }), BASE)) }
+            let tip = leech.host.cells("● Tip ", RED)
+            for k in leech.host.cells(TIPS[a.tip % 6], DIM) { tip.push(k.clone()) }
+            let n = leech.host.span(tip)
+            if n < a.width { s.put(top + 7, (a.width - n) / 2, dress(tip, BASE)) }
+        }
+        top = top + logo
+        let low: Vec<leech.host.Cell> = []
+        let skills: u64 = a.shelf.skills.len()
+        if skills > 0 { for k in leech.host.cells("⊙ ", RED) { low.push(k.clone()) }; for k in leech.host.cells("$skills ${if skills == 1 { "skill" } else { "skills" }}  /skills", DIM) { low.push(k.clone()) } }
+        if a.height >= 20 { s.ends(a.height - 1, margin, a.width - margin * 2, low, leech.host.cells(VERSION, DIM), false) }
+    } else {
+        let from: u64 = if roomy { 2 } else { 0 }
+        top = if a.height > rows.len() + foot { a.height - rows.len() - foot } else { 0 }
+        let body = c.body(width)
+        // The newest row is at the bottom, right above the box.
+        while !body.is_empty() && body[body.len() - 1].is_empty() { let _ = body.try_pop() }
+        body.push([])
+        let room = if top > from { top - from } else { 0 }
+        let most = if body.len() > room { body.len() - room } else { 0 }
+        if c.scroll > most { c.scroll = most }
+        let first = most - c.scroll
+        for i in 0..std.num.min(room, body.len()) { s.put(from + i, x, body[first + i]) }
+        if c.scroll > 0 && room > 0 { s.put(top - 1, x, dress(leech.host.cells("  ↓ ${c.scroll} more lines, end goes there", YELLOW), BASE)); s.spot(top - 1, x, x + width, "end") }
+        if roomy { c.draw_tabs(a, mut s) }
+    }
+    for i in 0..rows.len() { s.put(top + i, x, rows[i]) }
+    if foot > 0 { s.ends(top + rows.len(), x + 1, if width > 2 { width - 2 } else { width }, c.doing(a), keys_hint(c, a), c.quitting || c.leading || !c.talk.note.is_empty()) }
+    if cursor is .Some((cx, cy)) { s.cursor = .Some((x + cx, top + cy)) }
+    c.draw_hints(mut s, x, width, top)
+    if c.dialog is .Some(d) { s.cursor = .None; draw_dialog(d, leech.provider(d.about) ?? a.host.company(c.talk), mut s) }
+    s
+}

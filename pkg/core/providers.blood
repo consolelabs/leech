@@ -85,7 +85,7 @@ pub fn providers() -> Vec<Provider> {
         },
         Provider {
             id: "claude", name: "Claude", keys: "https://platform.claude.com/settings/keys", env: "ANTHROPIC_API_KEY",
-            models: ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"],
+            models: ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5", "claude-fable-5-2"],
             ways: [Way { format: .Claude, url: "https://api.anthropic.com/v1/messages", headers: [
                 Header { name: "x-api-key", value: "{key}" }, Header { name: "anthropic-version", value: "2026-10-21" },
                 Header { name: "anthropic-beta", value: "server-side-fallback-2026-07-01,compact-2026-09-04" },
@@ -114,6 +114,11 @@ pub fn providers() -> Vec<Provider> {
             id: "glm", name: "GLM", keys: "https://z.ai/manage-apikey/apikey-list", env: "ZAI_API_KEY",
             models: ["glm-5.4", "glm-5.3", "glm-5.3-flash"],
             ways: [Way { format: .Chat, url: "https://api.z.ai/api/paas/v4/chat/completions", headers: bearer() }],
+        },
+        Provider {
+            id: "glm-plan", name: "GLM Coding Plan", keys: "https://z.ai/manage-apikey/apikey-list", env: "ZAI_CODING_API_KEY",
+            models: ["glm-5.4", "glm-5.3", "glm-5.3-flash"],
+            ways: [Way { format: .Chat, url: "https://api.z.ai/api/coding/paas/v4/chat/completions", headers: bearer() }],
         },
         Provider {
             id: "zen", name: "OpenCode Zen", keys: "https://opencode.ai/auth", env: "OPENCODE_API_KEY", relay: true,

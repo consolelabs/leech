@@ -52,8 +52,23 @@ export const shows = words => until('page shows ' + words, () => page('document.
 export const click = words => page('[...document.querySelectorAll("button")].find(b => b.textContent === ' + JSON.stringify(words) + ').click()')
 // Send is off until the last reply is saved, which is a little after its words show.
 export const tell = async words => {
-  await until('Send is on', () => page('!document.querySelector("#say button").disabled').catch(() => false))
+  await until('Send is on', () => page('!document.querySelector("#send").disabled').catch(() => false))
   await page('document.querySelector("#text").value = ' + JSON.stringify(words) + '; document.querySelector("#say").requestSubmit()')
 }
+// Connects a company with a key, the way a person would, and picks one of its models: the first, unless named.
+export const enter = async (company, key, model) => {
+  if (!await page('document.querySelector("#connect").open')) {
+    await click('Settings')
+    await click('Companies')
+    await page('[...document.querySelectorAll("#company-list button")].find(b => b.ariaLabel === ' + JSON.stringify('Connect ' + company) + ').click()')
+  }
+  await page('document.querySelector("#secret").value = ' + JSON.stringify(key) + '; document.querySelector("#key").requestSubmit(); document.querySelector("#settings").close()')
+  if (model) await choose(company, model)
+}
+export const choose = async (company, model) => {
+  await page('document.querySelector("#model").click(); document.querySelector("#find-model").value = ' + JSON.stringify(model) + '; document.querySelector("#find-model").oninput()')
+  await page('(() => { let at = ""; for (const e of document.querySelector("#model-list").children) { if (e.tagName === "H3") at = e.textContent; else if ((at === ' + JSON.stringify(company) + ' || e.querySelector("span").textContent === ' + JSON.stringify(company) + ') && e.querySelector("b").textContent === ' + JSON.stringify(model) + ') return e.click() } throw new Error("no such model") })()')
+}
+export const chosen = () => page('document.querySelector("#model").textContent')
 export const refresh = async () => { await page.send('Page.reload'); await sleep(300) }
 export const shot = async name => { if (process.env.SHOTS) writeFileSync(join(process.env.SHOTS, name + '.png'), Buffer.from((await page.send('Page.captureScreenshot')).result.data, 'base64')) }
