@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/consolelabs/leech/tags"><img src="https://img.shields.io/github/v/tag/consolelabs/leech?style=flat-square&amp;labelColor=0a0a0a&amp;color=dc1f3a&amp;label=version" alt="Latest version"></a>
   <a href="https://blood-lang.org"><img src="https://img.shields.io/badge/Blood-0.0.19-dc1f3a?style=flat-square&amp;labelColor=0a0a0a" alt="Built with Blood 0.0.19"></a>
-  <a href="docs/architecture.md"><img src="https://img.shields.io/badge/wasm-594%20KB-dc1f3a?style=flat-square&amp;labelColor=0a0a0a" alt="The WebAssembly is 594 KB"></a>
+  <a href="docs/architecture.md"><img src="https://img.shields.io/badge/wasm-597%20KB-dc1f3a?style=flat-square&amp;labelColor=0a0a0a" alt="The WebAssembly is 597 KB"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-dc1f3a?style=flat-square&amp;labelColor=0a0a0a" alt="License: MIT"></a>
   <a href="#not-yet"><img src="https://img.shields.io/badge/status-early-6b6b6b?style=flat-square&amp;labelColor=0a0a0a" alt="Status: early"></a>
   <a href="https://github.com/consolelabs/leech/commits/main"><img src="https://img.shields.io/github/last-commit/consolelabs/leech?style=flat-square&amp;labelColor=0a0a0a&amp;color=dc1f3a" alt="Last commit"></a>

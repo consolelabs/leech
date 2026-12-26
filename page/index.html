@@ -33,7 +33,7 @@
    <div class="tabs" id="itabs"><button aria-pressed="true">browser</button><button aria-pressed="false">terminal</button></div>
    <div class="code"><pre id="icode">https://leech.console.so/app</pre><button data-copy>copy</button></div>
    <p class="soft" id="inext" style="margin:12px 0 0"></p>
-   <div class="go-row"><a class="btn" href="app">Open the app</a><a href="docs">Read the docs</a><a href="https://github.com/consolelabs/leech">GitHub ↗</a></div>
+   <div class="go-row"><a class="btn" href="app">Open the app</a><a class="btn no" href="https://github.com/consolelabs/leech/releases/latest/download/Leech.dmg">Download for Mac</a><a href="docs">Read the docs</a></div>
   </div></div></section>
 
  <div class="wrap">
@@ -45,7 +45,7 @@
   <div class="tool wait" id="bite"><header><span><b>edit_file</b> on laptop</span><em>waiting for you</em></header><div><pre class="path">build.sh</pre><pre class="before">- cd "$(dirname "$0")"</pre><pre class="after">+ cd "$(dirname "$0")"
 + mkdir -p dist</pre></div><pre class="out" hidden>Changed build.sh.</pre><div class="acts"><div class="q">△ Change this?</div><button class="btn yes">Change it</button><button class="btn no">Don't</button></div></div></section>
 
- <section class="sec"><div><h2>One brain, many hands</h2><p>the agent runs in the tab as 594 KB of WebAssembly. a hand is a small program that runs commands on your computer. connect several, or write your own.</p><p><a href="docs#hands">how hands work →</a></p></div>
+ <section class="sec"><div><h2>One brain, many hands</h2><p>the agent runs in the tab as 597 KB of WebAssembly. a hand is a small program that runs commands on your computer. connect several, or write your own.</p><p><a href="docs#hands">how hands work →</a></p></div>
   <div class="bh"><div><h3>the tab</h3>thinks, asks, remembers<ul><li>chats, saved in your browser</li><li>notes, private to each chat</li><li>your key, kept in this tab only</li></ul></div><div><h3>the hands</h3>do what you approved<ul><li>laptop <span class="soft">~/projects/site</span></li><li>notes <span class="soft">~/notes</span></li><li>yours <span class="soft">any language, four HTTP requests</span></li></ul></div></div></section>
 
  <section class="sec"><div><h2>Two faces</h2><p>a chat app, or a command line. switch whenever you like. it's the same chat.</p><p>there's a <a href="docs#start">real terminal version</a> too.</p></div>
@@ -56,6 +56,9 @@
 <div class="tool wait"><header><span><b>edit_file</b> on laptop</span><em>waiting for you</em></header><div><pre class="path">build.sh</pre><pre class="before">- cd "$(dirname "$0")"</pre><pre class="after">+ cd "$(dirname "$0")"
 + mkdir -p dist</pre></div><div class="acts"><div class="q">△ Change this?</div><button class="btn yes">Change it</button><button class="btn no">Don't</button></div></div>
 </div></div><p style="margin-top:14px"><a id="faceto" href="app?look=chat">open this one →</a></p></div></section>
+
+ <section class="sec" id="mac"><div><img class="icon" src="mac-icon.png" width="96" height="96" alt=""><h2>A Mac app, too</h2><p>review what changed, browse, open files and use a terminal, all beside the chat. it works on your folders without a hand.</p><p>it can also do things again and again by itself, while it's open.</p><div class="go-row"><a class="btn" href="https://github.com/consolelabs/leech/releases/latest/download/Leech.dmg">Download for Mac</a></div><p style="margin-top:14px">macOS 15 or newer, on Apple silicon. checked by Apple.</p></div>
+  <div><img class="shot" src="mac.png" width="1280" height="780" loading="lazy" alt="The Mac app: chats on the left, a change waiting for a yes in the middle, and a review of two changed files on the right"></div></section>
 
  <section class="sec"><div><h2>Small enough to swarm</h2><p>10,000 open agents, one turn each, took 119 MB. the big lead is for short chats: by 10 turns, leech and fx take about the same.</p><p>saved chats open fast too. each turn is slower than nanocode, because leech saves four times where nanocode saves once.</p><p><a href="https://github.com/consolelabs/leech/tree/main/bench">full results ↗</a></p></div>
   <div><div class="tabs" id="btabs"><button aria-pressed="true">memory</button><button aria-pressed="false">program size</button><button aria-pressed="false">opening a chat</button><button aria-pressed="false">one turn</button></div><div id="bars"></div><p class="soft" id="about-bars" style="margin-top:12px"></p></div></section>

@@ -22,6 +22,8 @@ nav.top .go,nav.top .go:hover{color:#0a0a0a;padding:9px 18px}
 .sec{display:grid;grid-template-columns:260px minmax(0,1fr);gap:24px clamp(32px,6vw,90px);padding-block:clamp(48px,7vw,96px)}
 .sec h2{font-size:20px;letter-spacing:.03em;text-transform:uppercase;margin-bottom:12px}
 .sec>div:first-child p{color:var(--soft)}
+.icon{display:block;margin-bottom:16px}
+.shot{display:block;width:100%;height:auto;border:1px solid var(--line)}
 
 .tab{border:1px solid var(--line);background:#0e0c0c;position:relative;height:392px;display:flex;flex-direction:column}
 .tab header{display:flex;gap:12px;align-items:center;border-bottom:1px solid var(--line);padding:6px 8px 6px 16px;color:var(--soft);font-size:14px}
