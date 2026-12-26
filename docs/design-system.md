@@ -55,8 +55,12 @@ other sites.
 | Command | After `$` | After `$` |
 | Edit | The path, then the old text in red and the new text in green. Tabs show as `⇥` | The path after `✎` |
 | Question | Two buttons | `△` and two choices, or the keys `y`, `n`, the arrows and Enter |
-| Message box | Boxed, with **Send** | A red bar on the left |
+| Message box | Boxed. **+**, the model, the effort and **Send** are under the text | A red bar on the left |
+| Hints | A list over the message box after `/`, `$` or `@` | The same |
 | Chats and hands | On the left. On a phone, under **Menu** | Under **Menu** |
+| Details | On the right: this chat, what it changed, the files. Under **Details** when there's no room | Under **Details** |
+| How full the chat is | A ring at the top, red as it fills | The same |
+| Models | A switch for each, grouped by company | The same |
 
 | Chat | CLI |
 | --- | --- |
@@ -66,19 +70,20 @@ Things move only if the visitor's system allows motion.
 
 ## Terminal
 
-The terminal version follows [OpenCode](https://opencode.ai)'s small mode: finished messages scroll away like any other
-output, and only the prompt at the bottom is redrawn. It looks like the CLI look, on the terminal's own background and text
-color.
+The terminal version fills the window and is laid out like [OpenCode](https://opencode.ai): the chat scrolls, and the message box
+stays at the bottom. There are no sides. The colors are leech's.
 
 | Part | How it looks |
 | --- | --- |
-| Your message | Bold, after `›` |
+| New chat | The name in big red letters, with the message box in the middle |
+| Your message | A raised box with a red bar on its left |
 | Thinking | Dim italic |
 | Command | After `$`, in full. Its output is dim, and cut to 10 lines on screen |
 | Edit | The path after `✎`, the old text after `-` in red, the new text after `+` in green |
-| Prompt | Red bar `┃`. Yellow while **Always** is on |
+| Message box | A raised box with a red bar. The model, company and effort are inside it. It says "asks first" when it does. The bar is yellow while you type a command after `!` |
 | Question | Yellow `△`, with the choice in black on red |
-| Status line | Dim: what's going on, the model, the company, the folder |
+| Lists | A box over a darkened chat, with a search line, grouped under red headings |
+| Bottom line | The folder on the left. How full the chat is, and the keys, on the right |
 
 `NO_COLOR` turns off all styles. Control codes in a reply or in a command's output are removed, and characters that hide or
 reorder text are shown by their code, so what you approve is what you see.
@@ -93,11 +98,19 @@ The Mac app has the colors and type of the chat look. Its values are in [`look.b
 | Steps | One question each, with a title in Anton: *It found you*, *Who does it drink from?*, *Open a vein*, *Where does it live?*, *It's hungry* |
 | The leech | Drawn from triangles, never from a picture. Small in the steps and in an empty chat, where its mouth follows the pointer |
 | Chat | Plex Mono on a grid of columns, so everything can be selected, tables included |
+| Left side | New chat, Search, Automations, then the chats by folder or by activity, and Settings. Right-clicking a chat opens its menu |
+| Right side | Tabs. The first is about the chat: how full it is, its tokens and skills. **+** adds Review, Browser, Terminal or Open file. It can be made wider, and gives way in a small window |
+| Icons | Apple's own symbols, in gray, lighter under the pointer. Each has a name for screen readers |
+| Thinking and tool calls | One line each, folded: `▸ Ran` and the command, `▸ Changed` and the file. A click opens it. What waits for you is always open |
+| Menus | A small box where you clicked. What can't be undone is last, and red |
+| Terminal | Plex Mono, with leech's reds, greens and yellow for the 16 colors |
+| App icon | The leech from the logo in bone on red, with a big round mouth and six teeth. No lines or shine: macOS adds the light, and its dark, clear and tinted looks. Made in Icon Composer from [`Leech.icon`](../pkg/desktop/assets/Leech.icon), then [`icon.sh`](../pkg/desktop/assets/icon.sh) |
+| Disk image | The leech from the icon, filling the window. The app sits on its body and Applications in its mouth, so installing feeds it. It moves a little: the teeth chew and the body sways. Flat bone, red and dark red, and no words besides the names. Made by [`dmg/make.sh`](../pkg/desktop/dmg/make.sh), drawn by [`dmg/draw.py`](../pkg/desktop/dmg/draw.py) |
+| Lists | Models are grouped by company under red headings, with **on** or **off** at the end where they can be switched |
 | Question | A red bar over the message box, with the thing it's about outlined in red |
-| **Always** | "Runs without asking" at the top and a yellow message box |
 
 The opening is the one place where the joke comes first. The steps still say plainly what happens: where a key goes, and
-that leech asks before it does anything. With reduced motion there's no opening and the leech holds still.
+what leech does by itself. With reduced motion there's no opening and the leech holds still.
 
 ## Words
 
