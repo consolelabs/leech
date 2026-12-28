@@ -84,7 +84,7 @@ pub fn policy(others: [str]) -> str {
             if origin.starts_with("https:") && !to.contains(origin) { to.push(" $origin") }
         }
     }
-    "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' blob: data:; connect-src $to; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' blob: data:; connect-src $to; base-uri 'none'; form-action https://letters.console.so; frame-ancestors 'none'"
 }
 
 pub layer Hand: http.App needs { Setup, std.sys.Fs, std.sys.Process } {

@@ -27,6 +27,10 @@ Chats belong to the address they were made at. If you move the site to another d
 | [Netlify](#netlify) | Yes | From a Cloudflare one |
 | [Any other](#any-other-host) | Yes, over HTTPS | From a Cloudflare one |
 
+The landing page ends with a field for the mail list of Console Labs, the makers of leech. What people type there goes to
+`letters.console.so`, the one address `form-action` in the security policy allows. On a site of your own, take the form out of
+`page/index.html`.
+
 Only the Cloudflare setup has been deployed for real. Its tests use Cloudflare's own local server and stand-ins for the
 models (`node test/free.mjs`).
 
