@@ -82,11 +82,13 @@ It runs commands and changes files without asking, with every model, and asks on
 each time, type `/ask`.
 
 **In a folder on another computer:** install leech there too, and name the folder as `scp` does. It asks before commands and
-changes there, until you pick Always. [More about this](docs/tools-and-hands.md#a-folder-on-another-computer-in-the-terminal).
+changes there, until you pick Always. [More about this](docs/tools-and-hands.md#a-folder-on-another-computer-in-the-terminal-and-the-mac-app).
 
 ```sh
 ./dist/leech you@server:some/folder
 ```
+
+In the Mac app, press ⌘K and pick "Open a folder on another computer".
 
 **As a Mac app:** `./build.sh` also makes `dist/Leech.app`, for macOS 15 or newer. Move it to Applications, or open it from
 there.
@@ -183,7 +185,7 @@ The terminal and the Mac app also read keys from the environment: `ANTHROPIC_API
 - [x] Add tools with a JSON file, or in the page with a little JavaScript
 - [x] Several hands in one chat, each in its own folder
 - [x] Hands on other computers, over SSH or Tailscale
-- [x] Folders on other computers in the terminal, over SSH
+- [x] Folders on other computers in the terminal and the Mac app, over SSH
 - [x] Write a hand in any language: it's four HTTP requests
 - [x] Shortens long chats: the model works from a summary, and you still see everything
 - [x] Claude, OpenAI, DeepSeek, OpenRouter, GLM, OpenCode and Ollama
@@ -197,7 +199,6 @@ The terminal and the Mac app also read keys from the environment: `ANTHROPIC_API
 
 ### Not yet
 
-- [ ] Folders on other computers in the Mac app. The terminal and the browser have them
 - [ ] Signing in to OpenCode, or using a Claude plan. Both take a key for now
 - [ ] Moving a chat between the browser and the terminal
 - [ ] Switching models inside a chat
@@ -328,6 +329,7 @@ node test/wasm.mjs       # many chats opened and closed in leech.wasm
 python3 test/terminal.py # the terminal version, in a real terminal
 python3 test/far.py      # the same in a folder on another computer. Needs sshd
 python3 test/desktop.py  # the Mac app without a screen, with real clicks and keys
+python3 test/desktop_far.py # the same in a folder on another computer. Needs sshd
 ```
 
 ## License

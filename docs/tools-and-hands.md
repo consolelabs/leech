@@ -63,7 +63,7 @@ answer. This is `tools/issues.json`:
 
 The terminal version takes the same folder: `./dist/leech --tools that/folder`.
 
-## A folder on another computer, in the terminal
+## A folder on another computer, in the terminal and the Mac app
 
 Install leech on both computers, the same version. Then name the folder as `scp` does:
 
@@ -71,20 +71,28 @@ Install leech on both computers, the same version. Then name the folder as `scp`
 leech you@server:some/folder
 ```
 
+In the Mac app, press ⌘K, pick **Open a folder on another computer** and type the same name.
+
 The folder is looked for in your home folder there, unless it starts with `/`. Anything `ssh` can reach works, with your keys and
-`~/.ssh/config`, so also a computer on your tailnet. If `ssh` has to ask for a password, it does so before leech opens. A folder of
-yours with a colon in its name is still found first.
+`~/.ssh/config`, so also a computer on your tailnet. If `ssh` has to ask for a password, the terminal version lets it
+do so before leech opens. The Mac app can't: open the folder in the terminal version first, and the app uses that connection. A
+folder of yours with a colon in its name is still found first in the terminal.
 
 Commands and file changes happen there. So do `!` commands, `@` files, skills and `AGENTS.md`. Chats, keys and requests to
-the model's company stay on this computer. A picture you drop or paste comes from here. `--tools` doesn't work with it yet.
+the model's company stay on this computer. A picture you drop or paste comes from here.
+
+In the Mac app, the terminal at the side opens there too, and Files shows the files there. Some things don't work there yet:
+`--tools` in the terminal version, and in the Mac app automations and opening a file in Finder or another app. Review shows only
+what leech changed in the chat, not what you or a command did.
 
 **If the connection breaks,** a command that was running goes on there. leech keeps trying, and picks up the result. The same
 goes for closing leech and opening it again with `leech -c you@server:some/folder`. A command never runs twice. If you press
 Esc while there's no connection, it's stopped as soon as there is one. A second Esc stops waiting and leaves it as it is.
 
-leech keeps the SSH connection open for an hour after its last use, so it doesn't sign in for every step. Close it sooner with
-`ssh -S ~/.leech/ssh/%C -O exit you@server`. What was run is recorded in `~/.leech/calls` there, output included, and nothing is
-added to the folder itself.
+leech keeps the SSH connection open for an hour after its last use, so it doesn't sign in for every step. There's a file for
+each computer in `~/.leech/ssh`, and `ssh -S ~/.leech/ssh/FILE -O exit you@server` closes it sooner. What was run is recorded in
+`~/.leech/calls` there, output included, and nothing is added to the folder itself. Deleting a chat in the Mac app stops
+what it was running there and deletes its records, if that computer can be reached. If it can't, both are left there.
 
 This has been tested with a real OpenSSH server on Linux and on a Mac, but one on the same computer: not over a real network, and
 not with a password.

@@ -370,6 +370,9 @@ pub fn open(room: Room, id: str, words: Words) -> Talk needs { std.sys.Fs, std.s
     }
 }
 
+/// Lets go of a request on its way to another computer, so it can't arrive there after the chat is gone.
+pub fn Talk.let_go(mut c: Talk) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } { c.post.drop()? }
+
 /// Closes the chat. A command that's running goes on, and is looked for when the chat is opened again.
 pub fn Talk.close(move c: Talk) needs { std.sys.Fs, std.sys.Process } {
     if c.ask is .Some(ask) { leech.hand.drop_ask(c.room.asks(c.id), ask) ?? () }
@@ -396,6 +399,9 @@ pub fn Talk.open_call(c: Talk) -> Option<leech.Open> {
 }
 
 pub fn Talk.waits_for_yes(c: Talk) -> bool { if c.open_call() is .Some(o) { o.need == .Approval && !(c.looking == .Some(o.call) && c.post.busy()) || c.unsure == .Some(o.call) } else { false } }
+
+/// Takes what's in the folder on another computer now, for as long as nothing has been said.
+pub fn Talk.refresh(mut c: Talk, far: Far) { if !c.leech.is_set_up() { c.room.far = .Some(far.clone()) } }
 
 pub fn Talk.busy(c: Talk) -> bool { c.problem.is_empty() && (c.own is .Some(_) || c.leech.phase() != .Idle && !c.waits_for_yes()) }
 

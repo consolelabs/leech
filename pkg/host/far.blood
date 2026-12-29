@@ -34,15 +34,22 @@ pub fn good_host(host: str) -> bool {
 
 priv fn quoted(text: str) -> str { "'${text.replace("'", "'\\''")}'" }
 
+/// Where the connection to a computer is kept. A Mac takes no socket whose path has more than 103 bytes, and `ssh` first
+/// makes one with 17 more. In a home folder with a very long name nothing is kept, and every request signs in.
+fn socket_of(home: str, host: str) -> str {
+    let path = "$home/ssh/${std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(host)))[0..12]}"
+    if path.len() > 86 { "none" } else { path }
+}
+
 /// The start of a script that defines `reach`. One connection is kept for an hour after its last use, so not every
 /// request has to sign in. One that goes quiet is given up after 15 seconds.
-priv fn reaching(home: str) -> str { "at=${quoted("$home/ssh")}; umask 077; mkdir -p \"\u{24}at\"\n$REACH" }
-priv const REACH: str = r#"reach() { ssh -T -S "$at/%C" -o ControlMaster=auto -o ControlPersist=1h -o ServerAliveInterval=5 -o ServerAliveCountMax=3 -o ConnectTimeout=15 -o ClearAllForwardings=yes -o LogLevel=ERROR "$@"; }
+priv fn reaching(home: str, host: str) -> str { "umask 077; mkdir -p ${quoted("$home/ssh")}; at=${quoted(socket_of(home, host).replace("%", "%%"))}\n$REACH" }
+priv const REACH: str = r#"reach() { ssh -S "$at" -o ControlMaster=auto -o ControlPersist=1h -o ServerAliveInterval=5 -o ServerAliveCountMax=3 -o ConnectTimeout=15 -o ClearAllForwardings=yes -o LogLevel=ERROR "$@"; }
 "#
 
 /// Signs in where `ssh` can still ask for a password, or whether this is the right computer. False if it couldn't.
 pub fn sign_in_far(home: str, host: str) -> bool needs { std.sys.Process } fails { std.sys.IoError } {
-    leech.hand.sh("${reaching(home)}reach -- ${quoted(host)} true </dev/tty >/dev/null 2>/dev/tty && echo ok", [])? == "ok\n"
+    leech.hand.sh("${reaching(home, host)}reach -T -- ${quoted(host)} true </dev/tty >/dev/null 2>/dev/tty && echo ok", [])? == "ok\n"
 }
 
 /// Someone's login shell reads this, whichever it is, so `sh` gets it in one piece.
@@ -71,7 +78,7 @@ priv fn Post.post(mut p: Post, home: str, host: str, folder: str, want: leech.ha
     p.drop()?
     std.sys.Fs.make_dir_all(p.dir)?
     let id = std.enc.hex_str(std.sys.Random.bytes(8)?)
-    let run = "${reaching(home)}reach -o BatchMode=yes -- ${quoted(host)} ${quoted(THERE)} 2>\"\u{24}{0%/*}/error\""
+    let run = "${reaching(home, host)}reach -T -o BatchMode=yes -- ${quoted(host)} ${quoted(THERE)} 2>\"\u{24}{0%/*}/error\""
     let _ = leech.hand.start(p.dir, "/", id, run, std.json.encode(leech.hand.Errand { folder: folder.clone(), want: want.clone() }))?
     p.id = id
     p.since = std.sys.Clock.now()
@@ -108,17 +115,17 @@ fn reply_in(host: str, said: str, error: str, exit: str) -> Reply {
     let last = ""
     for line in error.split("\n") { if !line.trim().is_empty() { last = line.trim() } }
     // Knocking again and again with the wrong key can get someone locked out.
-    if last.contains("Permission denied") || last.contains("Too many authentication failures") { return .Not { why: "$host didn't let leech in. Close leech and open this folder again to sign in.", firm: true } }
+    if last.contains("Permission denied") || last.contains("Too many authentication failures") { return .Not { why: "$host didn't let leech in. To sign in, open a folder there with leech in a terminal, then try again.", firm: true } }
     if last.contains("Host key verification failed") { return .Not { why: "ssh isn't sure that this is $host. Run ssh $host yourself first.", firm: true } }
     .Not { why: if last.is_empty() { "The connection to $host was lost." } else { "$host can't be reached: $last" }, firm: false }
 }
 priv const INSTALL: str = "curl -fsSL https://leech.console.so/install | sh"
 
 /// Asks and waits, for what someone is waiting for anyway.
-priv fn wait_for(home: str, host: str, folder: str, want: leech.hand.Want) -> Reply needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+priv fn wait_for(home: str, host: str, folder: str, want: leech.hand.Want, patience: u64 = 20_000_000_000) -> Reply needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
     let p = Post.new("$home/.asks")
     p.post(home, host, folder, want)?
-    let until = std.sys.Clock.now() + 20_000_000_000
+    let until = std.sys.Clock.now() + patience
     loop {
         if p.heard(host)? is .Some(r) { return r }
         if std.sys.Clock.now() > until { p.drop()?; return .Not { why: "$host didn't answer.", firm: false } }
@@ -129,23 +136,64 @@ priv fn wait_for(home: str, host: str, folder: str, want: leech.hand.Want) -> Re
 @derive(Eq, Show)
 pub struct NotThere { pub why: str }
 
-/// Gets a folder on another computer ready to be worked in. Its chats are kept here, in leech's own folder.
-pub fn enter_far(home: str, host: str, folder: str) -> Room needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.os.Errno, NotThere } {
+/// What a folder in someone's list is, going by its name alone: `/some/folder`, or the [[Room.place]] of one on another
+/// computer. That one's files, skills and notes are only known once [[Far.place]] has been asked for.
+pub fn room_at(home: str, name: str) -> Room {
+    let parts: Option<(str, str)> = if is_far(name) { far_parts(name) } else { .None }
+    let .Some((host, folder)) = parts else { return Room { folder: name.clone(), records: "$name/.leech", offers: [] } }
+    let none = leech.hand.Around { files: [], skills: [], notes: "" }
+    Room {
+        records: "$home/far/${std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(name)))[0..24]}", offers: leech.hand.built_in(host, folder),
+        far: .Some(Far { host, place: leech.hand.Place { folder: folder.clone(), home: "", branch: "", around: none } }), folder,
+    }
+}
+
+/// The same, ready to be worked in. Chats about a folder on another computer are kept here, in leech's own folder.
+pub fn enter_at(home: str, name: str) -> Room needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, Linked } {
+    if !is_far(name) { return enter(name, [])? }
+    let room = room_at(home, name)
+    let _ = leech.hand.sh(r#"umask 077; mkdir -p "$1/.chats""#, [room.records.clone()])?
+    room
+}
+
+/// Asks what's in a folder on another computer.
+pub fn Post.knock(mut p: Post, home: str, host: str, folder: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.os.Errno, NotThere } {
     if !good_host(host) { fail NotThere { why: "$host isn't a computer ssh can be told about. It looks like you@server." } }
-    let json = match wait_for(home, host, folder, .Enter)? { .Said { json } => json.clone(), .Not { why, .. } => fail NotThere { why: why.clone() } }
-    let place = std.json.decode<leech.hand.Place>(json) ?? fail NotThere { why: "$host gave an answer leech doesn't understand. Update leech on both." }
-    let records = "$home/far/${std.enc.hex_str(std.crypto.sha256(std.bytes.of_str("$host:${place.folder}")))[0..24]}"
-    let _ = leech.hand.sh(r#"umask 077; mkdir -p "$1/.chats""#, [records.clone()])?
-    Room { folder: place.folder.clone(), records, offers: leech.hand.built_in(host, place.folder), far: .Some(Far { host: host.clone(), place }) }
+    p.post(home, host, folder, .Enter)?
+}
+
+/// The folder in the answer to that.
+pub fn place_in(host: str, reply: Reply) -> leech.hand.Place fails { NotThere } {
+    let json = match reply { .Said { json } => json.clone(), .Not { why, .. } => fail NotThere { why: why.clone() } }
+    std.json.decode<leech.hand.Place>(json) ?? fail NotThere { why: "$host gave an answer leech doesn't understand. Update leech on both." }
+}
+
+/// Both at once, for someone who is waiting for it.
+pub fn enter_far(home: str, host: str, folder: str) -> Room needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.os.Errno, NotThere, Linked } {
+    if !good_host(host) { fail NotThere { why: "$host isn't a computer ssh can be told about. It looks like you@server." } }
+    let place = place_in(host, wait_for(home, host, folder, .Enter)?)?
+    let room = enter_at(home, "$host:${place.folder}")?
+    room.far = .Some(Far { host: host.clone(), place })
+    room
+}
+
+/// What `sh` runs in a terminal to be in a folder on another computer. If that can't be reached, it stays to say why.
+pub fn Far.login(f: Far, home: str) -> str {
+    let there = quoted("cd ${quoted(f.place.folder)} && exec \"\u{24}SHELL\" -l")
+    "${reaching(home, f.host)}reach -t -- ${quoted(f.host)} $there || [ \u{24}? -ne 255 ] || { printf 'The connection has ended. Press enter to close this.'; read -r _; }"
 }
 
 /// What someone picked, read on the other computer.
 fn fetch_pick(home: str, far: Far, want: leech.hand.Want) -> leech.hand.Picked needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } {
-    let got: Option<Reply> = try wait_for(home, far.host, far.place.folder, want)
-    match got {
-        .Some(.Said { json }) => std.json.decode<leech.hand.Picked>(json) ?? leech.hand.Picked { extra: .None, why: "${far.host} gave an answer leech doesn't understand." },
-        .Some(.Not { why, .. }) => leech.hand.Picked { extra: .None, why: why.clone() },
-        .None => leech.hand.Picked { extra: .None, why: "${far.host} couldn't be asked." },
+    let got: Option<Reply> = try wait_for(home, far.host, far.place.folder, want, 8_000_000_000)
+    let .Some(reply) = got else { return leech.hand.Picked { extra: .None, why: "${far.host} couldn't be asked." } }
+    picked_in(far.host, reply)
+}
+
+pub fn picked_in(host: str, reply: Reply) -> leech.hand.Picked {
+    match reply {
+        .Said { json } => std.json.decode<leech.hand.Picked>(json) ?? leech.hand.Picked { extra: .None, why: "$host gave an answer leech doesn't understand." },
+        .Not { why, .. } => leech.hand.Picked { extra: .None, why: why.clone() },
     }
 }
 

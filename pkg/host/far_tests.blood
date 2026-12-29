@@ -33,3 +33,10 @@ test "going ahead here isn't a yes for another computer" {
     for spot in [Option.Some(env), Option.Some(keys), Option.None] { assert !h.lets_at(there, "read_file", read, spot) && !h.lets_at(ok, "read_file", read, spot) }
     assert !host_with(.Each).lets_at(there, "read_file", read, near)
 }
+
+test "a kept connection fits what a Mac allows" {
+    let usual = socket_of("/Users/someone/.leech", "you@server")
+    assert usual.starts_with("/Users/someone/.leech/ssh/") && usual != socket_of("/Users/someone/.leech", "other")
+    for n in [10u64, 40, 60, 61, 62, 63, 64, 100] { assert socket_of("/${"x".repeat(n)}/.leech", "you@server").len() + 17 <= 103 }
+    assert socket_of("/${"x".repeat(50)}/.leech", "you@server") != "none"
+}
