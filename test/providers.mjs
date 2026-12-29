@@ -11,7 +11,7 @@ import { certificate, choose, chosen, click, close, dir, enter, folder, here, la
 
 const HOSTS = ['api.openai.com', 'auth.openai.com', 'api.deepseek.com', 'api.z.ai', 'opencode.ai']
 const seen = [], script = [], logins = []
-let codes = 0
+let codes = 0, hungUp = 0
 const item = (output_index, item) => ({ type: 'response.output_item.done', output_index, item })
 const said = (i, text) => [{ type: 'response.output_text.delta', output_index: i, delta: text }, item(i, { id: 'msg_' + i, type: 'message', status: 'completed', role: 'assistant', content: [{ type: 'output_text', text, annotations: [] }] })]
 const completed = { type: 'response.completed', response: { status: 'completed', usage: { input_tokens: 5, output_tokens: 5 } } }
@@ -39,6 +39,7 @@ const companies = createServer(certificate(...HOSTS), async (req, res) => {
   seen.push({ url: String(url), body, headers: req.headers })
   const turn = script.shift()
   if (!turn || turn.status) return json(turn?.status ?? 400, turn?.body ?? { error: { message: 'off script' } }, turn?.headers)
+  res.on('close', () => { if (!res.writableEnded) hungUp++ })
   res.writeHead(200, { ...cors, 'Content-Type': 'text/event-stream' })
   for (const e of turn.events) { res.write('data: ' + (typeof e === 'string' ? e : JSON.stringify(e)) + '\n\n'); await sleep(turn.slow ?? 3) }
   res.end()
@@ -171,13 +172,31 @@ try {
   await until('nothing is left on the hand', () => execFileSync('ls', [join(folder, '.leech/.asks')], { encoding: 'utf8' }) === '')
   await shot('8-relay')
 
+  // Stop ends a request on the hand too, and a refresh doesn't send it again.
+  const asks = () => execFileSync('ls', [join(folder, '.leech/.asks')], { encoding: 'utf8' })
+  script.push({ slow: 400, events: Array(40).fill(delta({ content: 'on and on ' })) })
+  await tell('Go on')
+  await shows('on and on')
+  assert.notEqual(asks(), '')
+  await page('document.querySelector("#stop").click()')
+  await shows('You stopped this.')
+  await until('the hand let go', () => asks() === '')
+  await until('the request ended', () => hungUp === 1)
+  await refresh()
+  await shows('You stopped this.')
+  await sleep(1500)
+  assert.equal(seen.length, 10, 'nothing was sent again')
+  script.push({ events: [delta({ content: 'Fresh start.' }), delta({}, 'stop'), '[DONE]'] })
+  await tell('Again')
+  await shows('Fresh start.')
+
   // The relay goes nowhere else, and only for its own page.
   const base = again.split('/#')[0], token = again.split('/#')[1]
   const post = (url, auth = token) => fetch(base + '/asks/t-1', { method: 'POST', headers: { Authorization: 'Bearer ' + auth }, body: JSON.stringify({ url, headers: [], body: '{}' }) }).then(r => r.status)
   assert.equal(await post('https://evil.example/'), 400)
   assert.equal(await post('https://opencode.ai/inference/openai/v1/chat/completions', 'x'), 401)
   assert.deepEqual(page.problems, [])
-  console.log('ok: OpenAI by key and by ChatGPT, DeepSeek, GLM, and OpenCode through the hand')
+  console.log('ok: OpenAI by key and by ChatGPT, DeepSeek, GLM, and OpenCode through the hand, also stopped')
 } finally {
   hand.kill(); close(); companies.close(); companies.closeAllConnections(); proxy.close(); proxy.closeAllConnections()
 }

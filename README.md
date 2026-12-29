@@ -194,11 +194,28 @@ The terminal and the Mac app also read keys from the environment: `ANTHROPIC_API
 - [ ] Moving a chat between the browser and the terminal
 - [ ] Switching models inside a chat
 
+## How to stop it
+
+| Where | How |
+| --- | --- |
+| Browser | **Stop**, where **Send** was |
+| Terminal | Esc, or Ctrl+C |
+| Mac app | **Stop**, or Esc |
+
+This ends the reply, also while it waits to try again. What it had written of that reply is dropped, and the chat says "You
+stopped this." It stays stopped when you open the chat again, and you can send another message right away.
+
+A command that's running is stopped the same way, but in the browser it has its own **Stop**, next to it. If the model
+ran it, the model is told that you stopped it and goes on from there. To end that too, stop once more.
+
+Closing the tab doesn't stop a command: it keeps running on your computer, and you see the result when you open the chat again.
+Closing the terminal version or the Mac app doesn't stop one either.
+
 ## When it's interrupted
 
 | Interrupted while | Afterwards |
 | --- | --- |
-| The model is writing | The same request is sent again. You pay for both. |
+| The model is writing | The same request is sent again. You pay for both. If you [stopped it](#how-to-stop-it) first, nothing is sent. |
 | The model is shortening the chat | The same. Once the summary is saved, it isn't paid for again. |
 | A command waits for your yes | It still waits. |
 | A command runs | It keeps running, and the page picks up the result. |

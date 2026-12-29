@@ -29,6 +29,7 @@ priv const FACTS: u32 = 14
 priv const ASIDE: u32 = 15
 priv const FILLED: u32 = 16
 priv const FRONT: u32 = 17
+priv const STOP: u32 = 18
 
 @derive(std.Json)
 struct Choice { provider: str, model: str, tools: Vec<leech.Tool>, effort: str = "", places: Vec<Place> = [], notes: str = "", skills: Vec<leech.Skill> = [] }
@@ -126,6 +127,8 @@ fn Chat.run(mut c: Chat, op: u32, arg: u64, input: [u8]) fails { leech.Error } {
     else if op == STREAM_PUSH { c.out = std.bytes.of_str(c.stream.push(input)) }
     else if op == STREAM_BROKEN { c.out = std.bytes.of_str(c.stream.broken() ?? "") }
     else if op == REPLY { c.keep(c.leech.reply(c.stream.reply())?) }
+    // As in `Talk.stop` in pkg/host. While the chat is being shortened, the first one only gives up on the summary.
+    else if op == STOP { c.keep(c.leech.reply(.Unusable { reason: "You stopped this.", refused: false })?) }
     else if op == APPROVE { c.keep(c.leech.approve(arg)?) }
     else if op == FINISH {
         let answer = std.json.decode_bytes<leech.Answer>(input) ?? leech.Answer { text: "The result was unreadable.", is_error: true }

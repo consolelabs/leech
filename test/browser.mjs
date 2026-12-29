@@ -12,6 +12,7 @@ const KEY = 'sk-test-not-a-real-key'
 // ---- a stand-in for api.anthropic.com, reached through Chrome's resolver rules
 
 const seen = [], preflights = []
+let hungUp = 0 // replies the page hung up on
 const block = (index, content_block, ...deltas) => [{ type: 'content_block_start', index, content_block }, ...deltas.map(delta => ({ type: 'content_block_delta', index, delta })), { type: 'content_block_stop', index }]
 const start = { type: 'message_start', message: { id: 'msg', type: 'message', role: 'assistant', content: [] } }
 const stop = stop_reason => [{ type: 'message_delta', delta: { stop_reason }, usage: { output_tokens: 1 } }, { type: 'message_stop' }]
@@ -50,6 +51,13 @@ const script = [
   // A command that would look like another one.
   { events: [start, ...tool(0, 'toolu_r', 'laptop_shell', { command: 'echo \u202ea\u200bb\u00ad\n👩‍💻 ❤️' }), ...stop('tool_use')] },
   { events: [start, ...say(0, 'Fair enough.'), ...stop('end_turn')] },
+  // Stopped while writing, while waiting to try again, and while being shortened.
+  { hang: true, events: [start, ...say(0, 'On and on')] },
+  { events: [start, ...say(0, 'Back again.'), ...stop('end_turn')] },
+  { status: 529 },
+  { events: [long, ...say(0, 'Third time lucky.'), ...stop('end_turn')] },
+  { hang: true, events: [start] },
+  { events: [start, ...say(0, 'Whole as before.'), ...stop('end_turn')] },
 ]
 const claude = createServer(certificate('api.anthropic.com'), async (req, res) => {
   const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': req.headers['access-control-request-headers'] ?? '' }
@@ -69,6 +77,7 @@ const claude = createServer(certificate('api.anthropic.com'), async (req, res) =
   if (compaction) assert.ok(!messages.at(-1).content.some(b => b.type === 'tool_use'), 'no call without a result')
   const turn = script[seen.length - 1]
   if (!turn || turn.status) return res.writeHead(turn?.status ?? 400, { ...cors, 'Content-Type': 'application/json' }).end(JSON.stringify({ type: 'error', error: { type: 'x', message: turn ? 'Overloaded' : 'off script' } }))
+  res.on('close', () => { if (!res.writableEnded) hungUp++ })
   res.writeHead(200, { ...cors, 'Content-Type': 'text/event-stream' })
   for (const e of turn.events) { res.write('event: ' + e.type + '\ndata: ' + JSON.stringify(e) + '\n\n'); await sleep(3) }
   if (!turn.hang) res.end()
@@ -334,6 +343,48 @@ try {
   await click("Don't")
   await shows('Fair enough.')
 
+  // Stop ends the reply and is saved, so a refresh doesn't ask again. The next message goes out as usual.
+  const stops = () => page('[...document.querySelectorAll("#log .stopped")].filter(e => e.textContent === "You stopped this.").length')
+  const stopHere = async (nth, asked) => {
+    await page('document.querySelector("#stop").click()')
+    await until('stopped', async () => await stops() === nth)
+    assert.ok(await page('document.querySelector("#stop").hidden && !document.querySelector("#send").hidden && !document.querySelector("#send").disabled'))
+    await refresh()
+    await until('still stopped', async () => await stops().catch(() => 0) === nth)
+    await sleep(2500) // longer than the wait before a first retry
+    assert.equal(seen.length, asked, 'nothing was sent again')
+  }
+  assert.ok(await page('document.querySelector("#stop").hidden'), 'nothing to stop')
+  const before = seen.length, cutOff = hungUp
+  await page('document.querySelector("#text").value = "Never mind"')
+  const [x, y] = await page('(r => [r.x + r.width / 2, r.y + r.height / 2])(document.querySelector("#send").getBoundingClientRect())')
+  for (const clickCount of [1, 2]) {
+    for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount })
+    await until('Stop is there', () => page('!document.querySelector("#stop").hidden'))
+  }
+  await shows('On and on')
+  assert.equal(await stops(), 0, 'a double click on Send stops nothing')
+  await shot('8-stop')
+  await stopHere(1, before + 1)
+  await until('the request ended', () => hungUp === cutOff + 1)
+  assert.ok(await page('!document.body.innerText.includes("On and on")'), 'half a reply is not kept')
+  await tell('Something else')
+  await shows('Back again.')
+  assert.deepEqual(JSON.parse(seen[before + 1].body).messages.slice(-2).map(m => [m.role, m.content[0].text]), [['user', 'Never mind'], ['user', 'Something else']])
+  await tell('Try this')
+  await shows('Trying again: Overloaded')
+  await stopHere(2, before + 3)
+  await tell('Once more')
+  await shows('Third time lucky.')
+  await tell('And on')
+  await shows('Shortening the chat')
+  await until('asked for a summary', () => seen.length === before + 5)
+  assert.ok(JSON.parse(seen.at(-1).body).compaction)
+  await stopHere(3, before + 5)
+  await tell('Last one')
+  await shows('Whole as before.')
+  assert.ok(!JSON.parse(seen.at(-1).body).compaction)
+
   // A hand that lies about itself or has a tool Claude would reject is left out, and says why.
   let hello
   stranger = plain((req, res) => res.writeHead(req.method === 'OPTIONS' ? 204 : 200, { 'Access-Control-Allow-Origin': base, 'Access-Control-Allow-Headers': 'authorization' }).end(req.method === 'OPTIONS' ? '' : JSON.stringify(hello))).listen(0, '127.0.0.1')
@@ -388,7 +439,7 @@ try {
   assert.deepEqual(await until('it finished', async () => (await ask('t-2')).Done), { output: 'survived\n', is_error: false })
   assert.equal(await ask('t-3'), 'Unknown')
   assert.deepEqual(page.problems, [])
-  console.log('ok: refreshed mid-reply, mid-approval, mid-command and mid-summary, restarted the hand mid-command, and used a second hand')
+  console.log('ok: stopped replies, refreshed mid-reply, mid-approval, mid-command and mid-summary, restarted the hand mid-command, and used a second hand')
 } finally {
   hand.kill(); other?.kill(); stranger?.close(); stranger?.closeAllConnections(); close(); claude.close(); claude.closeAllConnections()
 }

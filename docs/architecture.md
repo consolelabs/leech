@@ -68,6 +68,10 @@ Each save finishes before the next step starts. That is why a refresh loses noth
 page loads the rows, asks the agent where it was, and goes on from there. Tools that run in the tab need no yes, so
 they skip save 3.
 
+Stopping a reply is a save too. The host ends the request and passes `reply` an `Unusable` one with the reason "You stopped
+this.", so the phase is `Idle` when the chat is opened again. While the chat is being shortened, the first one only gives up on
+the summary, so the host repeats it until the phase isn't `Model`.
+
 ## Phases
 
 | Phase | What the host does |

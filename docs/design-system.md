@@ -55,7 +55,7 @@ other sites.
 | Command | After `$` | After `$` |
 | Edit | The path, then the old text in red and the new text in green. Tabs show as `⇥` | The path after `✎` |
 | Question | Two buttons | `△` and two choices, or the keys `y`, `n`, the arrows and Enter |
-| Message box | Boxed. **+**, the model, the effort and **Send** are under the text | A red bar on the left |
+| Message box | Boxed. **+**, the model, the effort and **Send** are under the text. While the model works, **Stop** takes the place of **Send** | A red bar on the left. No **Send**, but **Stop** shows here too |
 | Hints | A list over the message box after `/`, `$` or `@` | The same |
 | Chats and hands | On the left. On a phone, under **Menu** | Under **Menu** |
 | Details | On the right: this chat, what it changed, the files. Under **Details** when there's no room | Under **Details** |

@@ -99,17 +99,21 @@ const facts = () => state.set_up ? state.facts : page.facts(picked.provider, pic
 
 const RETRY = new Set([408, 429, 500, 502, 503, 504, 529])
 
-async function ask(body, show) {
+// Once `signal` says to stop, nothing here touches the chat any more: another request may have begun.
+async function ask(body, show, signal) {
   const p = provider(), way = JSON.parse(leech.text(OP.way, JSON.stringify({ key: await keyFor(p), chat })))
-  const r = p.relay ? await throughHand(way, body) : await fetch(way.url, { method: 'POST', body, headers: { 'Content-Type': 'application/json', ...Object.fromEntries(way.headers.map(h => [h.name, h.value])) } })
+  signal.throwIfAborted()
+  const r = p.relay ? await throughHand(way, body, signal) : await fetch(way.url, { method: 'POST', body, signal, headers: { 'Content-Type': 'application/json', ...Object.fromEntries(way.headers.map(h => [h.name, h.value])) } })
     .catch(e => { throw new Error('No answer from ' + new URL(way.url, location).host + '. ' + e.message) })
   if (!r.ok) {
     const why = await r.json().catch(() => null), said = why?.error?.message ?? why?.message ?? why?.error
     throw Object.assign(new Error(typeof said === 'string' ? said : p.name + ' answered ' + r.status + '.'), { status: r.status, wait: Number(r.headers.get('retry-after')) * 1000 })
   }
+  signal.throwIfAborted()
   leech.call(OP.streamStart)
   for (const reader = r.body.getReader(); ;) {
     const { done, value } = await reader.read()
+    signal.throwIfAborted()
     if (done) break
     show(leech.text(OP.streamPush, value))
   }
@@ -118,14 +122,19 @@ async function ask(body, show) {
 }
 
 // The same request, sent by a hand, for companies that turn browsers away.
-async function throughHand({ url, headers }, body) {
+async function throughHand({ url, headers }, body, signal) {
   const via = relay(), path = '/asks/' + crypto.randomUUID()
   const drop = () => send(via, path + '/stop', 'POST').catch(() => {})
-  await send(via, path, 'POST', JSON.stringify({ url, headers, body: new TextDecoder().decode(body) }))
+  const sent = send(via, path, 'POST', JSON.stringify({ url, headers, body: new TextDecoder().decode(body) }))
+  // The hand can only end a request it already has.
+  signal.addEventListener('abort', () => { removeEventListener('pagehide', drop); sent.then(drop, drop) })
+  await sent
+  signal.throwIfAborted()
   addEventListener('pagehide', drop)
   let from = 0
   const next = async () => {
     for (;;) {
+      signal.throwIfAborted()
       const r = await send(via, path + '/' + from), bytes = new Uint8Array(await r.arrayBuffer())
       const done = r.headers.get('x-ask-done') === 'true', status = Number(r.headers.get('x-ask-status'))
       from += bytes.length
@@ -147,6 +156,8 @@ async function throughHand({ url, headers }, body) {
 const chat = sessionStorage.chat ??= crypto.randomUUID()
 let leech, state, partial = '', problem = '', note = '', again = false, resume = () => {}
 const wake = () => { again = true; resume() }
+// The request on its way, and whether the person wants the reply to end.
+let asking, stopping = false
 // Calls to send because Run was just clicked, calls being watched, calls their hand turned out to
 // know nothing about, and what went wrong with the rest.
 const toSend = new Set(), watched = new Set(), unsure = new Set(), trouble = new Map()
@@ -166,23 +177,38 @@ async function commitNow(op, input, arg) {
 const finish = (call, words, is_error) => commit(OP.finish, JSON.stringify({ text: words, is_error }), call)
 
 async function askModel() {
+  const { signal } = asking = new AbortController()
+  // Stop never waits for a slow answer, whatever is being waited for.
+  const stopped = new Promise((_, no) => signal.addEventListener('abort', () => no(signal.reason)))
+  stopped.catch(() => {})
   for (let tries = 0; ; tries++) {
     partial = ''
     render()
     try {
-      await ask(leech.call(OP.request), fresh => { partial += fresh; render() })
+      await Promise.race([ask(leech.call(OP.request), fresh => { partial += fresh; render() }, signal), stopped])
       partial = ''
       return await commit(OP.reply)
     } catch (e) {
       partial = ''
+      if (signal.aborted) return
       if (e.status === 401) { const p = provider(); problem = p.name + (onPlan(p) ? ' ended your ChatGPT sign-in.' : ' rejected that API key.'); forget(p); return }
       // A chat that can't be shortened goes on whole. An empty stream says there's no summary.
       if (state.shortening && (e.status === 400 || e.status === 413)) { console.warn('Not shortened: ' + e.message); leech.call(OP.streamStart); return await commit(OP.reply) }
       if (e.name === 'ConstraintError' || (e.status && !RETRY.has(e.status)) || tries === 4) { problem = e.message; return }
       status('Trying again: ' + e.message)
-      await sleep(e.wait || 1000 * 2 ** tries)
+      await Promise.race([sleep(e.wait || 1000 * 2 ** tries), stopped]).catch(() => {})
+      if (signal.aborted) return
     }
   }
+}
+
+// Ends the reply, also one that waits to be tried again or that went wrong. `run` saves that it ended.
+function stop() {
+  stopping = true
+  problem = ''
+  asking?.abort()
+  render()
+  wake()
 }
 
 // Settles a call that was approved, or reports that nobody can know.
@@ -252,6 +278,10 @@ async function run() {
     const here = state.calls.find(c => c.need === 'Here')
     try {
       if (here && !problem) await runHere(here)
+      else if (stopping) {
+        stopping = false
+        while (state.phase === 'Model') await commit(OP.stop)
+      }
       else if (state.phase === 'Model' && ready(provider()) && !problem) await askModel()
       else if (!again) await new Promise(r => { resume = r })
     } catch (e) { problem = e.message }
@@ -479,6 +509,11 @@ function render() {
   const p = provider()
   // Chats from before tools were pluggable saved no list of them, so their calls have nowhere to go.
   const old = state.set_up && !state.tools.length && tabTools.length > 0
+  // A tool that runs in the tab is part of the reply. One on a hand has its own Stop.
+  const busy = state.phase === 'Model' || state.calls.some(c => c.need === 'Here')
+  $('stop').hidden = !busy
+  $('send').hidden = busy
+  $('stop').disabled = stopping
   $('send').disabled = state.phase !== 'Idle' || old || !!own || sending
   status(old ? 'This chat was made by an older leech. You can read it, but start a new one to go on.' : problem ? '' : state.phase === 'Model' ? !hasKey(p) ? 'Waiting for ' + p.name + ' to be connected' : !ready(p) ? relayHelp(p) : state.shortening ? 'Shortening the chat' : 'Working' : !ready(p) && hasKey(p) ? relayHelp(p) : '')
   $('where').textContent = [[...hands.values()].map(h => h.folder.split('/').at(-1) || h.name)[0], title()].filter(Boolean).join(' / ')
@@ -491,6 +526,8 @@ function go(id) { sessionStorage.chat = id; location.reload() }
 
 $('fresh').onclick = () => go(crypto.randomUUID())
 $('set').onclick = () => openSettings()
+// Stop takes the place of Send, so the second click of a double click on Send lands on it.
+$('stop').onclick = e => { if (e.detail > 1) return; stop(); $('text').focus() }
 $('model').onclick = () => {
   if (!state.set_up && !usable()) return openSettings('companies')
   $('models-note').hidden = !state.set_up

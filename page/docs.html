@@ -30,6 +30,7 @@
 <a href="#models">Models</a>
 <a href="#tools">Tools</a>
 <a href="#hands">Hands</a>
+<a href="#stop">How to stop it</a>
 <a href="#interrupted">When it's interrupted</a>
 <a href="#deploy">Deploy your own</a>
 <a href="#safety">Safety</a>
@@ -134,21 +135,36 @@
 <tr><td><code>GET /calls/ID</code></td><td>The state of the call</td></tr>
 <tr><td><code>POST /calls/ID/stop</code></td><td>Stops it</td></tr>
 </table></div>
-<div class="pn"><span><a href="#tools">← Tools</a></span><span><a href="#interrupted">When it's interrupted →</a></span></div>
+<div class="pn"><span><a href="#tools">← Tools</a></span><span><a href="#stop">How to stop it →</a></span></div>
+</section>
+
+<section id="stop">
+<h1>How to stop it</h1>
+<div class="tw"><table>
+<tr><th>Where</th><th>How</th></tr>
+<tr><td>Browser</td><td><b>Stop</b>, where <b>Send</b> was</td></tr>
+<tr><td>Terminal</td><td>Esc, or Ctrl+C</td></tr>
+<tr><td>Mac app</td><td><b>Stop</b>, or Esc</td></tr>
+</table></div>
+<p>This ends the reply, also while it waits to try again. What it had written of that reply is dropped. The chat stays stopped when you open it again, and you can send another message right away.</p>
+<h2>A running command</h2>
+<p>It's stopped the same way, but in the browser it has its own <b>Stop</b>, next to it. If the model ran it, the model is told that you stopped it and goes on from there. To end that too, stop once more.</p>
+<p>Closing the tab doesn't stop a command: it keeps running on your computer, and you see the result when you open the chat again. Closing the terminal version or the Mac app doesn't stop one either.</p>
+<div class="pn"><span><a href="#hands">← Hands</a></span><span><a href="#interrupted">When it's interrupted →</a></span></div>
 </section>
 
 <section id="interrupted">
 <h1>When it's interrupted</h1>
 <div class="tw"><table>
 <tr><th>Interrupted while</th><th>Afterwards</th></tr>
-<tr><td>The model is writing</td><td>The same request is sent again. You pay for both.</td></tr>
+<tr><td>The model is writing</td><td>The same request is sent again. You pay for both. If you <a href="#stop">stopped it</a> first, nothing is sent.</td></tr>
 <tr><td>A command waits for your yes</td><td>It still waits.</td></tr>
 <tr><td>A command runs</td><td>It keeps running, and the page picks up the result.</td></tr>
 <tr><td>The hand never comes back</td><td>You can give up on the command. The model is told that it may have run.</td></tr>
 <tr><td>The computer restarts</td><td>The model is told that the command may have run, fully or in part.</td></tr>
 </table></div>
 <p>A command never runs twice on its own.</p>
-<div class="pn"><span><a href="#hands">← Hands</a></span><span><a href="#deploy">Deploy your own →</a></span></div>
+<div class="pn"><span><a href="#stop">← How to stop it</a></span><span><a href="#deploy">Deploy your own →</a></span></div>
 </section>
 
 <section id="deploy">
