@@ -143,14 +143,14 @@ priv fn Chat.prompt(c: Chat, a: App, width: u64, roomy: bool) -> (Vec<Vec<leech.
     let cursor: Option<(u64, u64)> = .None
     if c.talk.waits_for_yes() {
         let (asks, does) = leech.host.question(c.talk)
-        if c.talk.unsure is .Some(_) { for l in block(" ", " ", "This chat says you approved this before, but there's no record of it here. If it ran somewhere else, it would run twice.", RED, inner) { lines.push(l.clone()) } }
+        if c.talk.unsure is .Some(_) { for l in block(" ", " ", "This chat says you approved this before, but there's no record of it ${if a.room.far is .Some(_) { "there" } else { "here" }}. If it ran somewhere else, it would run twice.", RED, inner) { lines.push(l.clone()) } }
         lines.push(paint(leech.host.cells(" △ $asks", YELLOW)))
         if roomy { lines.push("") }
         let line: Vec<leech.host.Cell> = [leech.host.Cell { text: " ", width: 1, look: "" }]
         // Where it goes ahead anyway, this is about a secret, and there's no always for those.
         let two: Vec<str> = [does.clone(), "Don't"]
         let three: Vec<str> = [does, "Always", "Don't"]
-        let names = if a.host.free(a.room.folder) { two } else { three }
+        let names = if a.host.free(a.room.place()) { two } else { three }
         for i in 0..names.len() { for x in leech.host.cells(" ${names[i]} ", if c.button == i { CHOSEN } else { DIM }) { line.push(x.clone()) }; line.push(leech.host.Cell { text: " ", width: 1, look: "" }) }
         lines.push(paint(line))
         bar = YELLOW
@@ -169,7 +169,7 @@ priv fn Chat.prompt(c: Chat, a: App, width: u64, roomy: bool) -> (Vec<Vec<leech.
             let set = c.talk.leech.is_set_up()
             let model = if set { c.talk.leech.model() } else if a.host.choice.model.is_empty() { "no model yet" } else { a.host.choice.model.clone() }
             let effort = c.effort(a)
-            lines.push(" ${paint(cut(join([if c.shell { leech.host.cells("Shell", YELLOW) } else { [] }, leech.host.cells(model, ""), leech.host.cells(p.name, DIM), if effort.is_empty() { [] } else { leech.host.cells(effort, RED) }, if a.host.free(a.room.folder) { [] } else { leech.host.cells("asks first", DIM) }]), inner))}")
+            lines.push(" ${paint(cut(join([if c.shell { leech.host.cells("Shell", YELLOW) } else { [] }, leech.host.cells(model, ""), leech.host.cells(p.name, DIM), if effort.is_empty() { [] } else { leech.host.cells(effort, RED) }, if a.host.free(a.room.place()) { [] } else { leech.host.cells("asks first", DIM) }]), inner))}")
         }
     }
     let rows = boxed(lines, bar, width)

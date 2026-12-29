@@ -25,7 +25,12 @@ pub fn read_rules(home: str) -> Rules needs { std.sys.Fs } {
     read_json<Rules>("$home/rules.json") ?? Rules { asks: if there { .Each } else { .Secrets } }
 }
 
-pub fn Host.asks_in(h: Host, folder: str) -> Asks { if h.rules.free.contains(folder) { .Secrets } else { h.rules.asks } }
+/// `folder` is a [[Room.place]]. On another computer it asks before changes until someone says Always there: a yes to
+/// going ahead on this computer isn't one for a server.
+pub fn Host.asks_in(h: Host, folder: str) -> Asks {
+    if h.rules.free.contains(folder) { return .Secrets }
+    if is_far(folder) && h.rules.asks == .Secrets { .Changes } else { h.rules.asks }
+}
 
 /// Whether leech goes ahead by itself in a folder.
 pub fn Host.free(h: Host, folder: str) -> bool { h.asks_in(folder) == .Secrets }
@@ -44,7 +49,7 @@ pub fn Host.set_free(mut h: Host, folder: str, on: bool) needs { std.sys.Fs, std
     for f in h.rules.free { if f != folder { free.push(f.clone()) } }
     if on { free.push(folder.clone()) }
     h.rules.free = free
-    if !on && h.rules.asks == .Secrets { h.rules.asks = .Changes }
+    if !on && !is_far(folder) && h.rules.asks == .Secrets { h.rules.asks = .Changes }
     h.save("rules.json", std.json.encode(h.rules))?
 }
 
@@ -77,13 +82,21 @@ pub fn path_of(input: str) -> Option<str> {
 
 /// Whether a call goes ahead without asking. What can't be understood is asked about.
 fn Host.lets(h: Host, folder: str, tool: str, input: str) -> bool needs { std.sys.Fs } {
-    let asks = h.asks_in(folder)
+    let about_file = tool == "read_file" || tool == "edit_file"
+    let spot: Option<leech.hand.Spot> = if about_file && path_of(input) is .Some(path) { .Some(leech.hand.spot(h.user_home(), folder, path)) } else { .None }
+    h.lets_at(folder, tool, input, spot)
+}
+
+/// The same, once it's known where a file really is. Only the computer it's on can tell.
+fn Host.lets_at(h: Host, place: str, tool: str, input: str, spot: Option<leech.hand.Spot>) -> bool {
+    let asks = h.asks_in(place)
     if asks == .Each { return false }
     if tool == "read_file" || tool == "edit_file" {
         let .Some(path) = path_of(input) else { return false }
-        let .Some(real) = leech.hand.real_path(folder, path) else { return false }
-        if secret(path) || secret(real) || leech.hand.inside(h.home, real) { return false }
-        return asks == .Secrets || tool == "read_file" && leech.hand.inside(folder, real)
+        let .Some(s) = spot else { return false }
+        let .Some(real) = s.real else { return false }
+        if secret(path) || secret(real) || s.own { return false }
+        return asks == .Secrets || tool == "read_file" && s.inside
     }
     if asks != .Secrets { return false }
     if tool == "shell" { return if command_of(input) is .Some(c) { !names_secret(c) } else { false } }

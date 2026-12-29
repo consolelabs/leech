@@ -1,0 +1,35 @@
+namespace leech.host
+
+test "which folders are on another computer" {
+    assert far_parts("you@server:some/folder") == .Some(("you@server", "some/folder"))
+    assert far_parts("server:") == .Some(("server", "")) && far_parts("server:/a:b") == .Some(("server", "/a:b"))
+    for no in ["some/folder", "./a:b", "/a:b", ":x", "."] { assert far_parts(no) is .None }
+    for yes in ["server", "you@server.example.com", "me@100.64.0.1", "my_box"] { assert good_host(yes) }
+    for no in ["", "-oProxyCommand=x", "@x", "a b", "a;b", "a'b", "a%b", "a\nb"] { assert !good_host(no) }
+}
+
+test "what another computer answers, and why it doesn't" {
+    assert reply_in("box", "Welcome!\n\nleech-said {\"a\":1}\n", "", "0") == .Said { json: "{\"a\":1}" }
+    assert reply_in("box", "leech-wrong \"No.\"\n", "", "0") == .Not { why: "No.", firm: true }
+    for (error, exit, firm) in [("sh: leech-hand: not found", "127", true), ("usage", "2", true), ("me@box: Permission denied (publickey).", "255", true), ("Host key verification failed.", "255", true), ("ssh: connect to host box port 22: Connection refused", "255", false), ("", "255", false)] {
+        let got = reply_in("box", "", error, exit)
+        assert got is .Not { firm: f, .. } && f == firm
+    }
+}
+
+test "going ahead here isn't a yes for another computer" {
+    let h = host_with(.Secrets)
+    h.rules.free.push("me@box:/srv/ok")
+    let run = r#"{"command":"ls"}"#
+    let read = r#"{"path":"a.txt"}"#
+    let near: Option<leech.hand.Spot> = .Some(leech.hand.Spot { real: .Some("/srv/x/a.txt"), inside: true, own: false })
+    let env = leech.hand.Spot { real: .Some("/srv/x/.env"), inside: true, own: false }
+    let keys = leech.hand.Spot { real: .Some("/home/me/.leech/keys.json"), inside: true, own: true }
+    let there = "me@box:/srv/x"
+    assert !h.lets_at(there, "shell", run, .None) && !h.lets_at(there, "edit_file", read, near) && h.lets_at(there, "read_file", read, near)
+    let ok = "me@box:/srv/ok"
+    assert h.lets_at(ok, "shell", run, .None) && h.lets_at(ok, "edit_file", read, near) && !h.lets_at(ok, "shell", r#"{"command":"cat .env"}"#, .None)
+    // Where a link leads there counts, and not knowing means asking.
+    for spot in [Option.Some(env), Option.Some(keys), Option.None] { assert !h.lets_at(there, "read_file", read, spot) && !h.lets_at(ok, "read_file", read, spot) }
+    assert !host_with(.Each).lets_at(there, "read_file", read, near)
+}

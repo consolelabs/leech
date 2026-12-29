@@ -12,7 +12,7 @@ struct Args {
     model: str,
     @cli.Command(help: "Folder of JSON files, one for each extra tool", default: "")
     tools: str,
-    @cli.Command(positional: true, help: "Folder to work in. The current one if left out")
+    @cli.Command(positional: true, help: "Folder to work in, such as some/folder or you@server:some/folder. The current one if left out")
     folder: Vec<str>,
 }
 
@@ -26,6 +26,8 @@ struct App {
     color: bool,
     keys: Keys,
     shelf: leech.host.Shelf,
+    /// Asks another computer what's in its folder now.
+    post: leech.host.Post,
     /// The folder and its branch, for under the box.
     place: str,
     tabs: Vec<leech.host.Kept>,
@@ -180,7 +182,7 @@ priv fn copy(text: str) needs { std.sys.Process, std.sys.Stdio } fails { std.sys
 /// Yes, always, no.
 priv fn Chat.decide(mut c: Chat, mut a: App, key: leech.host.Key) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, clot.Error, clot.file.Unusable, leech.Error } {
     let choice: Option<u64> = .None
-    let free = a.host.free(a.room.folder)
+    let free = a.host.free(a.room.place())
     let many: u64 = if free { 2 } else { 3 }
     match key {
         .Left | .BackTab => { c.button = (c.button + many - 1) % many }
@@ -192,7 +194,7 @@ priv fn Chat.decide(mut c: Chat, mut a: App, key: leech.host.Key) needs { std.sy
     }
     let .Some(n) = choice else { return }
     c.button = 0
-    if n == 1 { a.host.set_free(a.room.folder, true)?; c.talk.note = "It goes ahead in this folder from now on. /ask changes that." }
+    if n == 1 { a.host.set_free(a.room.place(), true)?; c.talk.note = "It goes ahead in this folder from now on. /ask changes that." }
     c.talk.decide(n != 2)?
 }
 
@@ -214,7 +216,7 @@ priv fn Chat.recall(mut c: Chat, up: bool) {
 // ---- hints, files and pictures
 
 /// Looks for hints that fit what's typed now.
-priv fn Chat.look_up(mut c: Chat, mut a: App) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+priv fn Chat.look_up(mut c: Chat, mut a: App) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
     let was = c.about.clone()
     c.hints = []
     c.hint = 0
@@ -228,9 +230,34 @@ priv fn Chat.look_up(mut c: Chat, mut a: App) needs { std.sys.Fs, std.sys.Proces
     c.hints = a.shelf.hints(t, actions(), 40)
 }
 
-fn App.fill_shelf(mut a: App) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+fn App.fill_shelf(mut a: App) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+    if a.room.far.clone() is .Some(far) {
+        // What was there last is offered until the answer comes.
+        if !a.post.busy() { a.post.send(a.host.home, far, .Enter)? }
+        a.shelf.at = leech.host.now()
+        return
+    }
     let all = leech.hand.around(a.host.user_home(), a.room.folder)?
     a.shelf = leech.host.Shelf { files: all.files, skills: all.skills, read: true, at: leech.host.now() }
+}
+
+/// Takes what another computer says is in its folder. True if there was something.
+fn App.hear_shelf(mut a: App) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let .Some(far) = a.room.far.clone() else { return false }
+    if !a.post.busy() { return false }
+    let .Some(reply) = a.post.heard(far.host)? else { return false }
+    if reply is .Said { json } {
+        let place = try std.json.decode<leech.hand.Place>(json)
+        if place is .Ok(now) { far.place = now; a.take_far(far) }
+    }
+    true
+}
+
+priv fn App.take_far(mut a: App, far: leech.host.Far) {
+    a.shelf.files = far.place.around.files.clone()
+    a.shelf.skills = far.place.around.skills.clone()
+    a.shelf.read = true
+    a.room.far = .Some(far.clone())
 }
 
 /// Puts the chosen hint in the text. An action happens at once with Enter.
@@ -265,8 +292,9 @@ priv fn Chat.dropped(mut c: Chat, a: App, text: str) -> bool needs { std.sys.Fs 
 }
 
 priv fn Chat.attach(mut c: Chat, full: str) {
+    if c.talk.room.far is .Some(_) && !c.picks.here.contains(full) { c.picks.here.push(full.clone()) }
     let home = "${c.talk.room.folder}/"
-    let path = if full.starts_with(home) { full[home.len()..full.len()].clone() } else { full.clone() }
+    let path = if c.talk.room.far is .None && full.starts_with(home) { full[home.len()..full.len()].clone() } else { full.clone() }
     c.picks.add(path)
     let gap = c.draft.at > 0 && c.draft.text.byte(c.draft.at - 1) > 32
     c.draft.insert("${if gap { " " } else { "" }}@$path ")
@@ -288,7 +316,7 @@ priv fn Chat.enter(mut c: Chat, mut a: App) -> Next needs { std.sys.Fs, std.sys.
         let name = action_named(word[1..word.len()].clone())
         if !name.is_empty() { c.draft.set(""); return c.act(mut a, name, text[word.len()..text.len()].trim())? }
     }
-    if c.talk.busy() { if !text.is_empty() { c.talk.note = "Still working on the last message. Esc stops it." }; return .Stay }
+    if c.talk.busy() || c.talk.own is .Some(_) && !text.is_empty() { if !text.is_empty() { c.talk.note = "Still working on the last message. Esc stops it." }; return .Stay }
     if !c.talk.problem.is_empty() && text.is_empty() { c.talk.problem = ""; return .Stay }
     if text.is_empty() || c.talk.leech.phase() != .Idle { return .Stay }
     if a.host.choice.model.is_empty() && !c.talk.leech.is_set_up() { return c.act(mut a, "models", "")? }
@@ -305,9 +333,9 @@ priv fn Chat.enter(mut c: Chat, mut a: App) -> Next needs { std.sys.Fs, std.sys.
     .Stay
 }
 
-priv fn Chat.send(mut c: Chat, mut a: App, text: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, clot.Error, clot.file.Unusable, leech.Error } {
+priv fn Chat.send(mut c: Chat, mut a: App, text: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.os.Errno, clot.Error, clot.file.Unusable, leech.Error } {
     if !a.shelf.read && (text.contains("\u{24}") || text.starts_with("/")) { a.fill_shelf()? }
-    let out = leech.host.outgoing(a.room.folder, a.shelf.skills, c.picks, text)
+    let out = a.host.outgoing(a.room.folder, a.room.far, a.shelf.skills, c.picks, text)
     if !out.why.is_empty() { c.talk.note = out.why; return }
     let fresh = !c.talk.leech.is_set_up()
     let why = try { c.talk.say(mut a.host, out.text, out.extras)?; "" } catch {
@@ -335,7 +363,7 @@ priv fn Chat.act(mut c: Chat, mut a: App, name: str, rest: str) -> Next needs { 
     else if name == "skills" { a.fill_shelf()?; c.dialog = .Some(skills_box(a.shelf.skills)) }
     else if name == "logout" { a.host.sign_out(); c.talk.note = "Signed out of ChatGPT." }
     else if name == "login" { return c.login(mut a)? }
-    else if name == "ask" { a.host.set_free(a.room.folder, false)?; c.talk.note = "It asks before commands and changes." }
+    else if name == "ask" { a.host.set_free(a.room.place(), false)?; c.talk.note = "It asks before commands and changes." }
     else if name == "copy" {
         let last = ""
         for s in c.talk.leech.shown() { if s is .Text { text } { last = text.trim() } }
@@ -557,6 +585,7 @@ priv fn Chat.run(mut c: Chat, mut a: App) -> Next needs { std.sys.Fs, std.sys.Pr
             if next != .Stay { return next }
         }
         c.talk.step(a.host)?
+        if a.hear_shelf()? { if !c.talk.leech.is_set_up() { c.talk.room.far = a.room.far.clone() }; if !c.hints.is_empty() || !c.about.is_empty() { c.look_up(mut a)? } }
     }
 }
 
@@ -603,24 +632,40 @@ pub fn main() -> u8 needs { std.sys.Env } fails { std.sys.IoError, std.os.Errno,
         let args = match move parsed { .Ok(a) => a, .Err(u) => { return cli.report(u) } }
         if args.folder.len() > 1 { std.sys.Stdio.eprintln("usage: leech [-c] [--provider COMPANY] [-m MODEL] [--tools DIR] [FOLDER]"); return 2 }
         if !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1) { std.sys.Stdio.eprintln("leech needs a terminal."); return 2 }
-        let folder = std.sys.Fs.resolve(if args.folder.is_empty() { "." } else { args.folder[0].clone() })?
+        let home = std.sys.Env.var("HOME") ?? "."
+        let named = if args.folder.is_empty() { "." } else { args.folder[0].clone() }
+        // A folder here can have a colon in its name.
+        let elsewhere: Option<(str, str)> = if std.sys.Fs.exists(named)? { .None } else { leech.host.far_parts(named) }
+        if elsewhere is .Some(_) && !args.tools.is_empty() { std.sys.Stdio.eprintln("--tools doesn't work with a folder on another computer yet."); return 2 }
         let more: Vec<leech.hand.Offer> = []
         if !args.tools.is_empty() {
             let read: Option<Vec<leech.hand.Offer>> = try leech.hand.read_tools(args.tools)
             let .Some(list) = read else { std.sys.Stdio.eprintln("A file in ${args.tools} isn't a tool leech can use. See the README."); return 2 }
             for o in list { more.push(o.clone()) }
         }
-        let room = try { leech.host.enter(folder, more)? } catch { leech.host.Linked { path } => { std.sys.Stdio.eprintln("$path is a link, so leech won't use it. Remove it first."); return 2 }, _ => ? }
-        let home = std.sys.Env.var("HOME") ?? "."
+        let room = try {
+            if elsewhere is .Some((host, folder)) {
+                if !leech.host.good_host(host) { fail leech.host.NotThere { why: "$host isn't a computer ssh can be told about. It looks like you@server." } }
+                // Now, while ssh can still ask for a password. What went wrong, it has said itself.
+                if !leech.host.sign_in_far("$home/.leech", host)? { return 1 }
+                leech.host.enter_far("$home/.leech", host, folder)?
+            } else { leech.host.enter(std.sys.Fs.resolve(named)?, more)? }
+        } catch {
+            leech.host.Linked { path } => { std.sys.Stdio.eprintln("$path is a link, so leech won't use it. Remove it first."); return 2 }
+            leech.host.NotThere { why } => { std.sys.Stdio.eprintln(why); return 1 }
+            _ => ?
+        }
         let host = leech.host.Host { home: "$home/.leech", choice: leech.host.Choice { provider: "", model: "" }, typed: [] }
-        let branch = leech.hand.sh(r#"git -C "$1" symbolic-ref --short -q HEAD 2>/dev/null"#, [folder.clone()])?.trim()
-        let place = if folder.starts_with("$home/") { "~${folder[home.len()..folder.len()]}" } else { folder.clone() }
+        let folder = room.folder.clone()
+        let (its_home, branch) = if room.far is .Some(f) { (f.place.home.clone(), f.place.branch.clone()) } else { (home.clone(), leech.hand.branch_of(folder)?) }
+        let place = if folder.starts_with("$its_home/") { "~${folder[its_home.len()..folder.len()]}" } else { folder.clone() }
+        if room.far is .Some(f) { place = "${f.host}:$place" }
         if !branch.is_empty() { place = "$place:$branch" }
         let a = App {
             host, room, width: 80, height: 24, sized: 0, color: (std.sys.Env.var("NO_COLOR") ?? "").is_empty(), keys: Keys.new(),
-            shelf: leech.host.Shelf {}, place, tabs: [], tip: leech.host.now(), drawn: [], named: !args.provider.is_empty(),
+            shelf: leech.host.Shelf {}, post: leech.host.Post.new("$home/.leech/.asks"), place, tabs: [], tip: leech.host.now(), drawn: [], named: !args.provider.is_empty(),
         }
-        a.fill_shelf()?
+        if a.room.far.clone() is .Some(far) { a.take_far(far) } else { a.fill_shelf()? }
         a.host.rules = leech.host.read_rules(a.host.home)
         a.host.choice = a.host.first_choice()
         if !args.provider.is_empty() {
@@ -639,7 +684,8 @@ pub fn main() -> u8 needs { std.sys.Env } fails { std.sys.IoError, std.os.Errno,
         let saved = leech.hand.sh("stty -g </dev/tty", [])?.trim()
         let _ = leech.hand.sh("stty -echo -icanon -isig -iexten -ixon -icrnl min 0 time 1 </dev/tty", [])?
         let .Some(kept) = inside(mut a, id, saved)? else { std.sys.Stdio.eprintln("This chat is open in another leech."); return 1 }
-        if kept { std.sys.Stdio.eprintln("Go on with this chat: leech -c") }
+        a.post.drop()?
+        if kept { std.sys.Stdio.eprintln("Go on with this chat: leech -c${if a.room.far is .Some(_) { " $named" } else { "" }}") }
     }
     0
 }
