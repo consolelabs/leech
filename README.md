@@ -299,6 +299,7 @@ node test/browser.mjs    # the page in headless Chrome, with a stand-in for Clau
 node test/page.mjs       # what you can type, the sides, models, and sharing a hand
 node test/providers.mjs  # the same, with stand-ins for the other companies
 node test/free.mjs       # the site and its free models, in Cloudflare's local server
+node test/said.mjs       # what people say on the landing page, in Cloudflare's local server
 node test/wasm.mjs       # many chats opened and closed in leech.wasm
 python3 test/terminal.py # the terminal version, in a real terminal
 python3 test/desktop.py  # the Mac app without a screen, with real clicks and keys

@@ -23,10 +23,13 @@ const MODELS = {
 // all input as written to the cache, which costs the most.
 const LUNA = 'gpt-6-luna', LUNA_COSTS = { in: 0.125, out: 0.5, longest: 8192 }
 const MOST_BYTES = 200_000
+const SAID_URL = 'https://go.console.so/said/leech.json'
+const SAID_TTL = 300, SAID_WAIT = 2000, SAID_BYTES = 64_000, MAX_POSTS = 6, MAX_WORDS = 280, MAX_BY = 60
 
 export default {
   async fetch(request, env, ctx) {
     const { origin, pathname } = new URL(request.url), from = request.headers.get('Origin')
+    if ((pathname === '/' || pathname === '/index.html') && env.ASSETS) return landing(request, env)
     // This page, a page served by a hand, and the sites in ORIGINS. Programs send no origin. That stops
     // other sites from using this, not other programs: the limits are for them.
     const welcome = !from || from === origin || /^http:\/\/127\.0\.0\.1:\d+$/.test(from) || (env.ORIGINS ?? '').split(' ').includes(from)
@@ -116,6 +119,133 @@ async function upTo(most, body) {
     parts.push(part)
   }
   return new Blob(parts)
+}
+
+// What people say about leech, inserted on the server so the page needs no script and no third-party request.
+const ALLOWED_URLS = ['https://x.com/', 'https://www.threads.com/', 'https://www.reddit.com/', 'https://news.ycombinator.com/']
+const CHANNELS = {
+  x: { label: 'X', icon: '<path d="M2.5 2h3l3.1 4.4L12.3 2h1.6L9.4 7.3 14 14h-3L7.6 9.2 3.5 14H2l4.8-5.6L2.5 2zm2.1 1.1 6.7 9.8h1.1L5.7 3.1H4.6z"/>' },
+  threads: { label: 'Threads', icon: '<path fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" d="M10.4 7.7c.1 2.2-1 3.3-2.5 3.3-1.4 0-2.4-.9-2.4-2.2 0-1.3 1-2.1 2.5-2.1 1.1 0 1.9.3 2.4.8m0 0c-.1-2-.9-3-2.5-3-1.2 0-2.1.5-2.6 1.3m5.1 1.7c1.4.7 2.2 1.8 2.2 3.2 0 2.3-1.8 3.9-4.5 3.9C4.7 14.6 2.5 12 2.5 8S4.8 1.5 8.1 1.5c2.7 0 4.6 1.5 5.1 4"/>' },
+  reddit: { label: 'Reddit', icon: '<path fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" d="M8 6V3.5l2.5-.6M12.5 3.2a.7.7 0 1 1-1.4 0 .7.7 0 0 1 1.4 0M3 9.2c0-2 2.2-3.2 5-3.2s5 1.2 5 3.2-2.2 3.3-5 3.3-5-1.3-5-3.3zM2.3 8.5a1 1 0 1 1 1.2-1.5m9 0a1 1 0 1 1 1.2 1.5M6.2 10.7c.9.6 2.7.6 3.6 0"/><circle cx="6.2" cy="8.9" r=".8"/><circle cx="9.8" cy="8.9" r=".8"/>' },
+  hn: { label: 'HN', icon: '<rect x="1.5" y="1.5" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.3"/><path fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" d="M5 4.8 8 8.7l3-3.9M8 8.7v3"/>' },
+}
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+// Control characters (C0, DEL, C1) and all Unicode bidirectional controls.
+const STRIP = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
+const saidMemo = new Map()
+
+async function landing(request, env) {
+  if (request.method !== 'GET') return env.ASSETS.fetch(request)
+  const posts = await loadSaid(env)
+  if (!posts.length) return env.ASSETS.fetch(request)
+  const asset = await env.ASSETS.fetch(new Request(request.url, { method: 'GET' }))
+  if (!asset.ok || !(asset.headers.get('content-type') ?? '').includes('text/html')) return asset
+  const headers = new Headers(asset.headers)
+  headers.delete('etag')
+  headers.delete('content-length')
+  let inserted = false
+  const markup = renderSaid(posts)
+  return new HTMLRewriter()
+    .on('section.sec', { element(e) { if (!inserted) { inserted = true; e.before(markup, { html: true }) } } })
+    .transform(new Response(asset.body, { status: asset.status, statusText: asset.statusText, headers }))
+}
+
+async function loadSaid(env) {
+  const url = env.SAID_URL === undefined ? SAID_URL : env.SAID_URL
+  if (!url) return []
+  const now = Date.now(), held = saidMemo.get(url)
+  if (held && now - held.at < SAID_TTL * 1000) return held.posts
+  const cache = caches.default, key = new Request(url, { method: 'GET' })
+  const hit = await cache.match(key).catch(() => null)
+  if (hit) {
+    const cached = await hit.json().catch(() => null)
+    if (Array.isArray(cached)) { rememberSaid(url, now, cached); return cached }
+  }
+  const posts = await fetchSaid(url)
+  rememberSaid(url, now, posts)
+  await cache.put(key, new Response(JSON.stringify(posts), {
+    headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${SAID_TTL}` },
+  })).catch(() => {})
+  return posts
+}
+
+function rememberSaid(url, at, posts) {
+  if (saidMemo.size > 32) saidMemo.clear()
+  saidMemo.set(url, { at, posts })
+}
+
+async function fetchSaid(url) {
+  let res
+  try {
+    res = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(SAID_WAIT), headers: { Accept: 'application/json' } })
+  } catch { return [] }
+  if (res.status !== 200) { res.body?.cancel().catch(() => {}); return [] }
+  try {
+    const body = await upTo(SAID_BYTES, res.body)
+    return body ? checkedPosts(JSON.parse(await body.text())) : []
+  } catch { return [] }
+}
+
+function clean(value, limit) {
+  if (typeof value !== 'string') return ''
+  const text = value.replace(/[\r\n\t]+/g, ' ').replace(STRIP, '').replace(/ {2,}/g, ' ').trim()
+  const chars = [...text]
+  return chars.length > limit ? chars.slice(0, limit - 1).join('').trimEnd() + '…' : text
+}
+
+function checkedUrl(raw) {
+  if (typeof raw !== 'string' || /[\u0000-\u0020\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/.test(raw)) return null
+  const prefix = ALLOWED_URLS.find(p => raw.startsWith(p))
+  if (!prefix) return null
+  try {
+    const u = new URL(raw)
+    if (u.protocol !== 'https:' || u.username || u.password || u.origin + '/' !== prefix) return null
+    return u.href
+  } catch { return null }
+}
+
+function checkedDay(raw) {
+  if (typeof raw !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(raw)) return null
+  const [y, m, d] = raw.split('-').map(Number), dt = new Date(Date.UTC(y, m - 1, d))
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d ? raw : null
+}
+
+function checkedPosts(data) {
+  if (!data || typeof data !== 'object' || !Array.isArray(data.posts)) return []
+  const out = []
+  for (const p of data.posts) {
+    if (out.length >= MAX_POSTS) break
+    if (!p || typeof p !== 'object' || !Object.hasOwn(CHANNELS, p.channel)) continue
+    const url = checkedUrl(p.url), by = clean(p.by, MAX_BY), words = clean(p.words, MAX_WORDS)
+    if (!url || !by || !words) continue
+    const day = checkedDay(p.day)
+    const points = typeof p.points === 'number' && Number.isInteger(p.points) && p.points > 0 ? p.points : null
+    out.push({ channel: p.channel, by, url, words, day, points })
+  }
+  return out
+}
+
+function formatDay(day, short, withYear = true) {
+  const [y, m, d] = day.split('-').map(Number)
+  return `${d} ${(short ? SHORT_MONTHS : MONTHS)[m - 1]}${withYear ? ' ' + y : ''}`
+}
+
+function renderSaid(posts) {
+  const where = [...new Set(posts.map(p => CHANNELS[p.channel].label))].join(', ')
+  const days = posts.map(p => p.day).filter(Boolean).sort()
+  const latest = days.at(-1), sameYear = new Set(days.map(d => d.slice(0, 4))).size <= 1
+  const rows = posts.map(p => {
+    const ch = CHANNELS[p.channel]
+    const meta = [ch.label, p.day ? formatDay(p.day, true, !sameYear) : '', p.points ? p.points.toLocaleString('en-US') + (p.points === 1 ? ' point' : ' points') : ''].filter(Boolean).join(' · ')
+    return `<a class="said-row" href="${esc(p.url)}" rel="noopener nofollow">` +
+      `<span class="said-who"><span class="said-by"><svg class="said-ch" viewBox="0 0 16 16" aria-hidden="true">${ch.icon}</svg><span>${esc(p.by)}</span></span>` +
+      `<span class="said-sub">${esc(meta)}</span></span>` +
+      `<span class="said-words">${esc(p.words)}</span></a>`
+  }).join('')
+  return `<section class="sec said"><div><h2>People poke it</h2><p>it answers. so do we.</p></div>` +
+    `<div class="said-box"><header><span>on ${esc(where)}</span>${latest ? `<span class="hot">${esc(formatDay(latest, false))}</span>` : ''}</header>${rows}</div></section>`
 }
 
 // Only what leech sends: words, calls and their results. No pictures, files or tools that OpenAI runs,
