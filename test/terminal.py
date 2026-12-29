@@ -152,6 +152,18 @@ def main():
     assert said[-1]['text'].startswith('see @notes/plan.md') and '@nobody' in said[-1]['text'] and len(said) == 4
     assert 'file notes/plan.md' in t.text() and 'skill tidy' in t.text()
 
+    # Another model of the same company takes over from the next message. It can't look at pictures, so it's told there was one.
+    count = len(seen)
+    t.type('/models glm-5.3\r').shows('glm-5.3 answers from your next message.').shows('glm-5.3 · GLM')
+    assert len(seen) == count
+    script[:] = [says('I took over.')]
+    t.type('who are you?\r').shows('From here on, glm-5.3 answers.').shows('I took over.').idle()
+    assert seen[-1]['json']['model'] == 'glm-5.3' and 'image_url' not in seen[-1]['body'] and 'this one was left out' in seen[-1]['body']
+    assert seen[-1]['json']['tools'] == seen[count - 1]['json']['tools']
+    script[:] = [says('And back.')]
+    t.type('/models glm-5.4\r').shows('glm-5.4 · GLM').type('and now?\r').shows('And back.').idle()
+    assert seen[-1]['json']['model'] == 'glm-5.4' and said in [m['content'] for m in seen[-1]['json']['messages']], 'the picture is back'
+
     # A command of one's own: it runs unasked, and the model sees it with the next message.
     count = len(seen)
     t.type('!').shows('Run a command yourself').type('echo mine; echo more >> own.txt\r').shows('    mine').idle()

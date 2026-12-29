@@ -95,6 +95,12 @@ In `Tools`, each open call says what it needs:
 of four formats. The chat's first row saves which company, model and format it uses, so a later change to the list doesn't
 change old chats.
 
+Another model of the same company can take over. `say_to` saves that as a `Switched` entry, in the row of the message it's for,
+with the start of the new model's requests. The first row, the tools and every saved reply stay as they are. Claude and OpenAI
+leave out the thinking their models can't read by themselves. If the new model can't look at pictures, or the old one couldn't,
+the messages are written again from the history. Only the history goes into them, because Claude rejects a chat whose earlier
+messages change. A leech from before this can't open a chat with a `Switched` in it. `fits` says which models can take over.
+
 | Format | Used by |
 | --- | --- |
 | `Claude` | Claude, with its own summaries and fallbacks |

@@ -59,6 +59,24 @@ priv fn head(format: Format, params: str) -> str {
     }
 }
 
+/// The instructions in a request's start, as [[head]] left it.
+priv fn system_in(format: Format, head: str) -> str {
+    let whole = if format is .Claude | .Messages { "$head]}" } else { "${head[0..head.len() - 1]}]}" }
+    let v = std.json.Value.parse(whole) ?? std.json.Value.Null
+    if format is .Claude | .Messages { return str_at(v, "system") }
+    let .Some(list) = v.get_view(if format is .Chat { "messages" } else { "input" }) else { return "" }
+    if list.at_view(list.len() - 1) is .Some(m) { str_at(m, "content") } else { "" }
+}
+
+/// Who made a model, going by its name: `z-ai` for `z-ai/glm-5.4`, `qwen` for `qwen3.8-flash`.
+priv fn maker(model: str) -> str {
+    let parts = model.split("/")
+    if parts.len() > 1 { return parts[0].clone() }
+    let end: u64 = 0
+    while end < model.len() && model.byte(end) >= 'a' && model.byte(end) <= 'z' { end = end + 1 }
+    model[0..end].clone()
+}
+
 /// Where a request's start says how hard to think, in each format.
 priv const EFFORT_AT: [str; 3] = ["\"output_config\":{\"effort\":\"", "\"reasoning\":{\"effort\":\"", "\"reasoning_effort\":\""]
 
@@ -94,17 +112,19 @@ priv fn told(e: Extra) -> str {
     match e.kind {
         .Ran => "<ran_by_user command=${std.json.encode(e.name)}>\n${e.body}\n</ran_by_user>",
         .Skill => "<skill name=${std.json.encode(e.name)}>\n${e.body}\n</skill>",
-        _ => "<file name=${std.json.encode(e.name)}>\n${e.body}\n</file>",
+        .Image => "<picture name=${std.json.encode(e.name)}>\nYou can't look at pictures, so this one was left out.\n</picture>",
+        .File => "<file name=${std.json.encode(e.name)}>\n${e.body}\n</file>",
     }
 }
 
 /// A message with what goes along: pictures first, then files, then the words.
-priv fn full_message(format: Format, text: str, extras: [Extra]) -> str {
+/// A model that can't look at pictures is told that there was one.
+priv fn full_message(format: Format, text: str, extras: [Extra], blind: bool) -> str {
     if extras.is_empty() { return user_message(format, text) }
     let parts: Vec<str> = []
     let words: Vec<str> = []
     for e in extras {
-        if e.kind != .Image { words.push(told(e)); continue }
+        if e.kind != .Image || blind { words.push(told(e)); continue }
         let url = std.json.encode("data:${e.media};base64,${e.body}")
         parts.push(match format {
             .Claude | .Messages => "{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":${std.json.encode(e.media)},\"data\":${std.json.encode(e.body)}}}",

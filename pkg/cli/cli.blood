@@ -375,11 +375,13 @@ priv fn Chat.think_next(mut c: Chat, mut a: App) {
     c.think(mut a, levels[(at + 1) % levels.len()].clone())
 }
 
-/// Switches to a model, named as `company/model` or just `model`. A chat keeps the model it started
-/// with, so one that has begun is left for a new one.
+/// Switches to a model, named as `company/model` or just `model`. A chat that has begun goes on with another model
+/// of the same company from the next message. For any other, it's left for a new one.
 priv fn Chat.choose(mut c: Chat, mut a: App, name: str) -> Next {
     a.host.choose(name, a.host.company(c.talk).id)
-    if c.talk.leech.is_set_up() { .New } else { .Stay }
+    if !c.talk.switch(a.host.choice) { return .New }
+    if !c.talk.to.is_empty() { c.talk.note = "${c.talk.to} answers from your next message." }
+    .Stay
 }
 
 // ---- dialogs

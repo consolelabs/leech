@@ -63,6 +63,8 @@ pub linear struct Talk {
     pub own: Option<Own>,
     /// How hard to think from the next message on, or empty to leave it.
     pub effort: str,
+    /// The model that answers from the next message on, or empty to leave it.
+    pub to: str,
 }
 
 // ---- keys and companies
@@ -353,7 +355,7 @@ pub fn open(room: Room, id: str, words: Words) -> Talk needs { std.sys.Fs, std.s
     Talk {
         id: id.clone(), leech: l, log, stream: leech.Stream.new(.Claude), words: words.clone(), ask: .None, from: 0, refusal: [], partial: "", tries: 0, wait: 0,
         problem: "", note: "", unsure: .None, old, awake: false, ticks: 0, renewing: Errand.new(room.asks(id)), room: room.clone(),
-        own: if leech.hand.is_link("${room.records}/.chats/$id.own") { .None } else { read_json<Own>("${room.records}/.chats/$id.own") }, effort: "",
+        own: if leech.hand.is_link("${room.records}/.chats/$id.own") { .None } else { read_json<Own>("${room.records}/.chats/$id.own") }, effort: "", to: "",
     }
 }
 
@@ -383,6 +385,25 @@ pub fn Talk.open_call(c: Talk) -> Option<leech.Open> {
 }
 
 pub fn Talk.waits_for_yes(c: Talk) -> bool { if c.open_call() is .Some(o) { o.need == .Approval || c.unsure == .Some(o.call) } else { false } }
+
+/// The model the next message goes to, and what's known about it.
+pub fn Talk.answers(c: Talk, choice: Choice) -> str { if !c.leech.is_set_up() { choice.model.clone() } else if c.to.is_empty() { c.leech.model() } else { c.to.clone() } }
+pub fn Talk.facts(c: Talk, choice: Choice) -> leech.Facts { leech.facts_of(if c.leech.is_set_up() { c.leech.provider() } else { choice.provider.clone() }, c.answers(choice)) }
+
+/// How hard it thinks about the next message, or empty for its usual.
+pub fn Talk.thinks(c: Talk, choice: Choice) -> str {
+    let effort = if !c.effort.is_empty() { c.effort.clone() } else if c.leech.is_set_up() { c.leech.effort() } else { choice.effort.clone() }
+    if c.facts(choice).efforts.contains(effort) { effort } else { "" }
+}
+
+/// Goes on with the model that was just picked, from the next message on. False if this chat can't, so it takes a new one.
+pub fn Talk.switch(mut c: Talk, choice: Choice) -> bool {
+    if !c.leech.is_set_up() { return true }
+    if !c.leech.fits(choice.provider, choice.model) { return false }
+    c.to = if choice.model == c.leech.model() { "" } else { choice.model.clone() }
+    if !c.facts(choice).efforts.contains(c.effort) { c.effort = "" }
+    true
+}
 
 pub fn Talk.busy(c: Talk) -> bool { c.own is .Some(_) || c.leech.phase() != .Idle && c.problem.is_empty() && !c.waits_for_yes() }
 
@@ -549,16 +570,22 @@ pub fn Talk.decide(mut c: Talk, yes: bool) needs { std.sys.Fs } fails { std.sys.
 }
 
 pub fn Talk.say(mut c: Talk, mut h: Host, text: str, extras: Vec<leech.Extra> = []) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, clot.Error, clot.file.Unusable, leech.Error } {
-    let who = if c.leech.is_set_up() { c.leech.facts() } else { leech.facts_of(h.choice.provider, h.choice.model) }
+    let who = c.facts(h.choice)
     for e in extras { if e.kind == .Image && !who.images { fail leech.Error.NoImages } }
     c.awake = true
     c.begin(mut h, text)?
-    c.keep(c.leech.say_with(text, extras, c.effort)?)?
+    let model = c.answers(h.choice)
+    c.keep(c.leech.say_to(model, text, extras, c.effort)?)?
     c.effort = ""
+    if !c.to.is_empty() {
+        c.to = ""
+        h.save("last.json", std.json.encode(h.choice))?
+        h.remember(c.leech.provider(), model)?
+    }
     c.room.save_last(c.id)?
 }
 
-/// Settles what stays the same for the whole chat: its model, its tools and what the model is told.
+/// Settles what a chat starts with: its model, and its tools and what the model is told, which stay the same.
 priv fn Talk.begin(mut c: Talk, mut h: Host, title: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, clot.Error, clot.file.Unusable, leech.Error } {
     if !c.leech.is_set_up() {
         let tools: Vec<leech.Tool> = []

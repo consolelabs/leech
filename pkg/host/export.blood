@@ -37,6 +37,7 @@ pub fn as_markdown(title: str, shown: [leech.Shown]) -> str {
             }
             .Stopped { reason } => out.push("*${reason}*\n\n"),
             .Shortened => {}
+            .Switched { model } => out.push("*From here on, $model answers.*\n\n"),
         }
     }
     out

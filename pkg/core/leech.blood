@@ -56,6 +56,9 @@ priv enum Event {
     /// Everything in a request except its messages, and whom it goes to. A model can reject a chat whose
     /// instructions or tools change halfway, so this is saved once and never rebuilt.
     Setup { params: str, tools: Vec<Tool> = [], shorten_at: u64 = 150000, provider: str = "claude", format: Format = .Claude },
+    /// Another model answers from here on. It's in the row of the message it answers first, and holds what the first
+    /// row says about a model. `sees` is whether it looks at pictures. The tools stay the same.
+    Switched { params: str, shorten_at: u64, provider: str, format: Format, sees: bool },
     /// `effort` is how hard to think from here on, if that changed.
     User { text: str, extras: Vec<Extra> = [], effort: str = "" },
     /// Something that goes along with the next message, saved as soon as it's there.
@@ -82,6 +85,8 @@ pub enum Error {
     UnknownCall,
     UnknownProvider,
     NoModel,
+    /// This chat can't go on with that model. See [[Leech.fits]].
+    OtherModel,
     /// This chat's model doesn't look at pictures.
     NoImages,
     /// This chat's model can't be told to think that hard.
@@ -127,6 +132,8 @@ pub enum Shown {
     Stopped { reason: str },
     /// From here on, the model has a summary of the older messages instead of the messages.
     Shortened,
+    /// From here on, this model answers.
+    Switched { model: str },
 }
 
 priv struct Call { id: u64, ask: Ask, answer: Option<Answer> }
@@ -164,6 +171,8 @@ pub struct Leech {
     priv sent: u64,
     priv wrote: u64,
     priv effort: str,
+    /// It took over a chat that may have pictures in it, and can't look at them.
+    priv blind: bool,
     /// What goes along with the next message.
     priv asides: Vec<Extra>,
     priv turn: Turn,
@@ -171,10 +180,12 @@ pub struct Leech {
     priv calls: Vec<Call>,
     priv phase: Phase,
     priv shown: Vec<Shown>,
+    /// This one is only here to write another's messages again. See [[Leech.retell]].
+    priv retelling: bool,
 }
 
 pub fn Leech.new() -> Leech {
-    Leech { history: clot.Clot.new(), seen: 0, provider: "", model: "", format: .Claude, head: "", tools: [], messages: "", cut: 0, used: 0, limit: 0, shorten_at: 0, sent: 0, wrote: 0, effort: "", asides: [], turn: Turn { at: 0, cut: 0, used: 0, before: .None, note: 0 }, calls: [], phase: .Idle, shown: [] }
+    Leech { history: clot.Clot.new(), seen: 0, provider: "", model: "", format: .Claude, head: "", tools: [], messages: "", cut: 0, used: 0, limit: 0, shorten_at: 0, sent: 0, wrote: 0, effort: "", blind: false, asides: [], turn: Turn { at: 0, cut: 0, used: 0, before: .None, note: 0 }, calls: [], phase: .Idle, shown: [], retelling: false }
 }
 
 pub fn Leech.phase(l: Leech) -> Phase { l.phase }
@@ -182,7 +193,7 @@ pub fn Leech.is_set_up(l: Leech) -> bool { !l.head.is_empty() }
 pub fn Leech.shown(l: Leech) -> [Shown] { l.shown.view_of() }
 pub fn Leech.next_seq(l: Leech) -> u64 { l.history.next_seq() }
 
-/// Whom this chat talks to. It keeps them for good. See [[provider]] and [[Provider.way]].
+/// Whom this chat talks to now. See [[provider]] and [[Provider.way]].
 pub fn Leech.provider(l: Leech) -> str { l.provider.clone() }
 pub fn Leech.model(l: Leech) -> str { l.model.clone() }
 /// How hard its model thinks, or nothing if it was never told.
@@ -199,6 +210,14 @@ pub fn Leech.way(l: Leech) -> Option<Way> {
     if first.format == l.format { return .Some(first) }
     for w in p.ways { if w.format == l.format { return .Some(w.clone()) } }
     .None
+}
+
+/// Whether this chat can go on with `model`: one from the same company, reached in the same format. In
+/// Anthropic's format, thinking is signed by whoever made the model, so there it has to be the same maker too.
+pub fn Leech.fits(l: Leech, provider_id: str, model: str) -> bool {
+    if !l.is_set_up() || provider_id != l.provider || model.is_empty() { return false }
+    let .Some(p) = provider(provider_id) else { return false }
+    p.way(model).format == l.format && (l.format != .Messages || maker(model) == maker(l.model))
 }
 
 /// The tools this chat started with. It keeps them for good.
@@ -270,13 +289,30 @@ pub fn Leech.say(l: Leech, text: str) -> clot.Row fails { Error } { l.say_with(t
 /// Says something with files or pictures. `effort` changes how hard the model thinks from here on, unless
 /// it's empty. A picture a model can't take would spoil the chat for good, so it's turned down here.
 pub fn Leech.say_with(l: Leech, text: str, extras: [Extra], effort: str) -> clot.Row fails { Error } {
+    l.say_to(l.model, text, extras, effort)?
+}
+
+/// Says something to another model of the same company, which answers from here on. It thinks as hard as the one
+/// before, if it can.
+pub fn Leech.say_to(l: Leech, model: str, text: str, extras: [Extra], effort: str) -> clot.Row fails { Error } {
     if !l.is_set_up() { fail .NotSetUp }
     if l.phase != .Idle { fail .Busy }
-    let can = l.facts()
+    let other = model != l.model
+    if other && !l.fits(l.provider, model) { fail .OtherModel }
+    let can = facts_of(l.provider, model)
     for e in extras { if e.kind == .Image && !can.images { fail .NoImages } }
     if !effort.is_empty() && !can.efforts.contains(effort) { fail .BadEffort }
     let d = l.history.draft()
-    d.entry(event(.User { text: text.clone(), extras: extras.to_vec(), effort: if effort == l.effort { "" } else { effort.clone() } }))
+    if other {
+        let .Some(p) = provider(l.provider) else { fail .UnknownProvider }
+        let now = if !effort.is_empty() { effort.clone() } else if can.efforts.contains(l.effort) { l.effort.clone() } else { "" }
+        let setup = Setup { provider: l.provider.clone(), model: model.clone(), effort: now, system: system_in(l.format, l.head), tools: l.tools.clone() }
+        d.entry(event(.Switched {
+            params: params_for(l.format, setup, p.way(model).extra, model), shorten_at: l.shorten_at,
+            provider: l.provider.clone(), format: l.format, sees: can.images,
+        }))
+    }
+    d.entry(event(.User { text: text.clone(), extras: extras.to_vec(), effort: if other || effort == l.effort { "" } else { effort.clone() } }))
     l.row(d)?
 }
 
@@ -362,26 +398,51 @@ priv fn event(e: Event) -> Vec<u8> { std.bytes.of_str(std.json.encode(e)) }
 priv fn Leech.catch_up(mut l: Leech) fails { Error } {
     let items = l.history.items()[l.seen..].to_vec()
     for item in items {
+        let blind = l.blind
+        l.take(item)?
+        if l.blind != blind { l.retell()? }
         l.seen = l.seen + 1
-        match item {
-            .Entry { body } => {
-                let e = std.json.decode_bytes<Event>(body) ?? fail .BadEvent
-                l.fold(e)
-            }
-            .Asked { call, body, .. } => {
-                let ask = std.json.decode_bytes<Ask>(body) ?? fail .BadEvent
-                l.shown.push(.Tool { call, name: ask.name.clone(), input: ask.input.clone(), place: ask.place.clone(), answer: .None })
-                l.calls.push(Call { id: call, ask, answer: .None })
-                l.phase = .Tools
-            }
-            .Started { .. } | .Retried { .. } => {}
-            .Finished { call, body } => {
-                let answer = std.json.decode_bytes<Answer>(body) ?? fail .BadEvent
-                l.answered(call, answer)
-            }
+    }
+    l.settle()
+}
+
+priv fn Leech.take(mut l: Leech, item: clot.Item) fails { Error } {
+    match item {
+        .Entry { body } => {
+            let e = std.json.decode_bytes<Event>(body) ?? fail .BadEvent
+            l.settle()
+            l.fold(e)
+        }
+        .Asked { call, body, .. } => {
+            let ask = std.json.decode_bytes<Ask>(body) ?? fail .BadEvent
+            l.shown.push(.Tool { call, name: ask.name.clone(), input: ask.input.clone(), place: ask.place.clone(), answer: .None })
+            l.calls.push(Call { id: call, ask, answer: .None })
+            l.phase = .Tools
+        }
+        .Started { .. } | .Retried { .. } => {}
+        .Finished { call, body } => {
+            let answer = std.json.decode_bytes<Answer>(body) ?? fail .BadEvent
+            l.answered(call, answer)
         }
     }
-    // Every call of a reply is asked in one row, so once all have answers the message is complete.
+}
+
+/// Writes the messages again from the history, for the model that has just taken over. Nothing but the history goes
+/// into them, so they come out the same each time.
+priv fn Leech.retell(mut l: Leech) fails { Error } {
+    let again = Leech.new()
+    again.format = l.format
+    again.blind = l.blind
+    again.retelling = true
+    for item in l.history.items()[0..l.seen] { again.take(item)? }
+    again.settle()
+    l.messages = again.messages.clone()
+    l.cut = again.cut
+    l.turn = again.turn.clone()
+}
+
+/// Every call of a reply is asked in one row, so once that row is over and all have answers, the message is complete.
+priv fn Leech.settle(mut l: Leech) {
     if l.phase == .Tools && !l.calls.is_empty() {
         for c in l.calls { if c.answer is .None { return } }
         l.push_results()
@@ -391,6 +452,7 @@ priv fn Leech.catch_up(mut l: Leech) fails { Error } {
 priv fn Leech.fold(mut l: Leech, e: Event) {
     match e {
         .Setup { params, tools, shorten_at, provider, format } => {
+            if l.retelling { return }
             l.provider = provider.clone()
             l.format = format
             l.head = head(format, params)
@@ -400,13 +462,25 @@ priv fn Leech.fold(mut l: Leech, e: Event) {
             l.shorten_at = shorten_at
             l.limit = shorten_at
         }
+        .Switched { params, shorten_at, provider, format, sees } => {
+            l.shown.push(.Switched { model: str_at(std.json.Value.parse(params) ?? std.json.Value.Null, "model") })
+            if l.retelling { return }
+            l.provider = provider.clone()
+            l.format = format
+            l.head = head(format, params)
+            l.effort = effort_in(format, params)
+            l.model = str_at(std.json.Value.parse(params) ?? std.json.Value.Null, "model")
+            l.shorten_at = shorten_at
+            l.limit = shorten_at
+            l.blind = !sees
+        }
         .User { text, extras, effort } => {
             l.turn = Turn { at: l.messages.len(), cut: l.cut, used: l.used, before: .None, note: 0 }
             if !effort.is_empty() { l.head = with_effort(l.format, l.head, effort); l.effort = effort.clone() }
             let all = l.asides.clone()
             for x in extras { all.push(x.clone()) }
             l.asides = []
-            l.push_message(full_message(l.format, text, all))
+            l.push_message(full_message(l.format, text, all, l.blind))
             let sent: Vec<Sent> = []
             for x in extras { sent.push(Sent { kind: x.kind, name: x.name.clone() }) }
             l.shown.push(.User { text: text.clone(), sent })

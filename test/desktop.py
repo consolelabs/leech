@@ -62,6 +62,12 @@ def more():
     assert 'Explain the ring with $tidy and @src/app.ts @dot.png in one line.' in text and 'Put things away.' in text and 'export const app = 1' in text and 'data:image/png;base64,' in text, text
     assert 'mine' in json.dumps(second['messages']) and open(WORK + '/own.txt').read() == 'mine\n'
     assert '▣ dot.png' in out and 'used=12.4k (1%)' in out and 'changes=1' in out, out
+    # Another model of the same company goes on with the same chat. This one can't look at pictures, so it's told there was one.
+    script[:] = [says('I took over.')]
+    out = drive(['focus', 'open Explain the ring', 'wait Explained', 'use glm glm-5.3', 'state', 'type who are you?', 'send', 'wait I took over', 'wait idle', 'say', 'state'], env)
+    switched = seen[-1]['json']
+    assert switched['model'] == 'glm-5.3' and 'image_url' not in json.dumps(switched) and 'this one was left out' in json.dumps(switched) and 'Explained.' in json.dumps(switched), out
+    assert 'From here on, glm-5.3 answers.' in out and switched['tools'] == first['tools'], out
     # One that can't look at pictures says so, and nothing is lost.
     count = len(seen)
     out = drive(['new', 'use glm glm-5.3', 'attach ' + WORK + '/dot.png', 'send', 'state'], env)

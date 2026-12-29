@@ -358,6 +358,7 @@ fn lay(s: leech.Shown, at: u64, state: How, cols: u64, stamp: u64) -> Part {
         }
         .Stopped { reason } => p.plain(0, reason, "soft", cols),
         .Shortened => p.plain(0, "This chat got long, so the model now works from a summary of the older messages.", "soft", cols),
+        .Switched { model } => p.plain(0, "From here on, $model answers.", "soft", cols),
         .Tool { name, input, answer, .. } => {
             let tool = leech.host.tool_of(name)
             let done = if state.waits { cells("waits for you", "hot") } else if answer is .Some(a) { if a.text == REFUSED { cells("not run", "soft") } else if a.is_error { cells("didn't work", "hot") } else { cells("done", "soft") } } else if state.runs { cells("running", "hot") } else { cells("next", "soft") }
@@ -411,6 +412,7 @@ fn stamp(s: leech.Shown, state: How, cols: u64) -> u64 {
         .Thinking { text } => hash(h ^ 3, text),
         .Stopped { reason } => hash(h ^ 4, reason),
         .Shortened => hash(h ^ 5, "-"),
+        .Switched { model } => hash(h ^ 7, model),
         .Tool { input, answer, name, .. } => { let x = hash(hash(h ^ 6, name), input); if answer is .Some(a) { hash(x + 1, a.text) } else { x } }
     }
 }

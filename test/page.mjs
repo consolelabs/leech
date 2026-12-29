@@ -183,12 +183,45 @@ try {
   await click('Settings'); await shot('p14-phone-settings'); await click('Back to the chat')
   await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false })
 
-  // Another model means another chat. One that can't look at pictures says so before anything is sent.
+  // Another model of the same company goes on with this chat, from the next message. It can't look at pictures, so it's
+  // told there was one, and the one that can gets it back.
+  const pickModel = async name => { await page('document.querySelector("#model").click()'); await until('the picker', () => page('document.querySelector("#models").open')); await press('model-list', name) }
+  const addPicture = () => page('(async () => { const c = document.createElement("canvas"); const b = await new Promise(r => c.toBlob(r)); const d = new DataTransfer(); d.items.add(new File([b], "p.png", { type: "image/png" })); document.querySelector("#file").files = d.files; await document.querySelector("#file").onchange() })()')
+  await fresh()
+  const asked = seen.length + 1, here1 = await page('sessionStorage.chat')
+  await addPicture(); await shows('p.png')
+  script.push(says('A black square.'))
+  await type('what is this?'); await page('document.querySelector("#say").requestSubmit()')
+  await shows('A black square.')
+  const saw = await sent(asked)
+  assert.ok(JSON.stringify(saw).includes('image_url'))
+  await page('document.querySelector("#model").click()'); await shows('Another model from GLM can go on with this chat'); await shot('p14-switch')
+  await page('document.querySelector("#models").close()')
+  await pickModel('glm-5.4'); await pickModel('glm-6-secret')
+  assert.match(await page('document.querySelector("#model").textContent'), /^glm-6-secret/)
+  assert.equal(await page('sessionStorage.chat'), here1); assert.equal(seen.length, asked, 'picking sends nothing')
+  script.push(says('I took over.'))
+  await type('who are you?'); await page('document.querySelector("#say").requestSubmit()')
+  await shows('From here on, glm-6-secret answers.'); await shows('I took over.')
+  const switched = await sent(asked + 1)
+  assert.equal(switched.model, 'glm-6-secret'); assert.ok(!JSON.stringify(switched).includes('image_url')); assert.match(JSON.stringify(switched), /this one was left out/)
+  assert.match(switched.messages[0].content, /Speak like a leech/); assert.deepEqual(switched.tools, saw.tools)
+  await shot('p14-switched')
+  await refresh(); await shows('From here on, glm-6-secret answers.')
+  assert.match(await page('document.querySelector("#model").textContent'), /^glm-6-secret/)
+  await pickModel('glm-5.3-flash')
+  script.push(says('And back.'))
+  await type('and now?'); await page('document.querySelector("#say").requestSubmit()')
+  await shows('And back.')
+  const back = await sent(asked + 2)
+  assert.equal(back.model, 'glm-5.3-flash'); assert.ok(JSON.stringify(back.messages[1]) === JSON.stringify(saw.messages[1]), 'the picture is back')
+
+  // One that can't look at pictures says so before anything is sent.
   await fresh()
   assert.match(await page('document.querySelector("#model").textContent'), /flash/)
   await page('document.querySelector("#model").click()'); await press('model-list', 'glm-6-secret')
   await type('hi'); const before = seen.length
-  await page('(async () => { const c = document.createElement("canvas"); const b = await new Promise(r => c.toBlob(r)); const d = new DataTransfer(); d.items.add(new File([b], "p.png", { type: "image/png" })); document.querySelector("#file").files = d.files; await document.querySelector("#file").onchange() })()')
+  await addPicture()
   await shows("can't look at pictures")
   assert.equal(seen.length, before)
 

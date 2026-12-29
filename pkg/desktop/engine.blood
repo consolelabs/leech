@@ -226,7 +226,7 @@ fn Engine.grant(mut e: Engine, mut a: App, w: Wish) needs { std.sys.Fs, std.sys.
             let skills = leech.hand.skills_for(e.host.user_home(), a.folder)?
             let out = leech.host.outgoing(a.folder, skills, a.picks, text)
             let why = out.why.clone()
-            let can = if fresh { leech.facts_of(e.host.choice.provider, e.host.choice.model) } else { e.talks[i].leech.facts() }
+            let can = e.talks[i].facts(e.host.choice)
             for x in out.extras { if x.kind == .Image && !can.images { why = "This model can't look at pictures. Take ${x.name} out, or pick another." } }
             // Nothing was sent, so the words go back in the box.
             if !why.is_empty() { a.draft.set(text); a.say_so(why); return }
@@ -270,13 +270,13 @@ fn Engine.grant(mut e: Engine, mut a: App, w: Wish) needs { std.sys.Fs, std.sys.
         .Choose { company, model } => {
             let name = if model.is_empty() { if leech.host.company_named(company) is .Some(p) && !p.models.is_empty() { p.models[0].clone() } else { "" } } else { model.clone() }
             e.host.pick(company, name)
-            if e.shown(a) is .Some(i) && e.talks[i].leech.is_set_up() && a.step is .None {
-                // A chat stays with the model it began with, so another one means another chat.
+            if e.shown(a) is .Some(i) && a.step is .None && !e.talks[i].switch(e.host.choice) {
+                // A chat stays with its company, so another one means another chat.
                 let id = leech.host.fresh_id()?
                 let folder = a.folder.clone()
                 e.open(mut a, folder, id)?
-                a.say_so("A new chat, since a chat keeps its model")
-            }
+                a.say_so("A new chat, since a chat stays with its company")
+            } else if e.shown(a) is .Some(i) && !e.talks[i].to.is_empty() { a.say_so("${e.talks[i].to} answers from your next message") }
             if model.is_empty() { e.ask_list(company)? }
             e.fetch_key(company)
             a.stale = true
@@ -537,7 +537,7 @@ fn Engine.works(e: Engine) -> bool {
 fn Engine.look_of(e: Engine, a: App) -> str {
     let out = ""
     for t in e.talks.view_linear() {
-        out.push("${t.id} ${t.leech.next_seq()} ${mood(t)} ${t.note.len()} ${t.problem.len()} ${t.own is .Some(_)} ${t.effort}|")
+        out.push("${t.id} ${t.leech.next_seq()} ${mood(t)} ${t.note.len()} ${t.problem.len()} ${t.own is .Some(_)} ${t.effort} ${t.to}|")
         if t.id == a.chat { out.push("${t.partial.len()}") }
     }
     out
@@ -589,11 +589,10 @@ fn tell(t: leech.host.Talk, choice: leech.host.Choice, mut a: App) {
         let (asks, does) = leech.host.question(t)
         a.question = .Some(Question { asks: if t.unsure is .Some(_) { "${asks} It may have run before." } else { asks }, does })
     }
-    if t.leech.is_set_up() { a.company = t.leech.provider(); a.model = t.leech.model() } else { a.company = choice.provider.clone(); a.model = choice.model.clone() }
-    let can = if t.leech.is_set_up() { t.leech.facts() } else { leech.facts_of(a.company, a.model) }
-    a.efforts = can.efforts.clone()
-    let effort = if !t.effort.is_empty() { t.effort.clone() } else if t.leech.is_set_up() { t.leech.effort() } else { choice.effort.clone() }
-    a.effort = if can.efforts.contains(effort) { effort } else { "" }
+    a.company = if t.leech.is_set_up() { t.leech.provider() } else { choice.provider.clone() }
+    a.model = t.answers(choice)
+    a.efforts = t.facts(choice).efforts
+    a.effort = t.thinks(choice)
     a.usage = t.leech.usage()
     let changes: Vec<Change> = []
     for s in t.leech.shown() {

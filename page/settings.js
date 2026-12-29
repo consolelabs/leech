@@ -13,9 +13,9 @@ export function el(kind, name, words) {
   return e
 }
 
-// The page fills these in: every company, what's known about a model, a hand that relays, what to do once
+// The page fills these in: every company, what's known about a model, which one answers next, a hand that relays, what to do once
 // something changed, once a model was picked, and to help someone start a hand.
-export const page = { providers: [], facts: () => ({}), relay: () => undefined, changed() {}, picked() {}, guide() {} }
+export const page = { providers: [], facts: () => ({}), now: () => picked, relay: () => undefined, changed() {}, picked() {}, guide() {} }
 export const company = id => page.providers.find(p => p.id === id)
 
 // ---- keys
@@ -89,14 +89,14 @@ export function openModels() {
   drawModels()
 }
 function drawModels() {
-  const query = $('find-model').value.trim(), out = []
+  const query = $('find-model').value.trim(), out = [], now = page.now()
   rows = []
   const row = (p, model, words, side) => {
     const b = el('button', 'row')
     b.role = 'option'
     b.id = 'model-' + rows.length
     b.append(el('b', '', words), el('span', '', side))
-    if (p.id === picked.provider && model === picked.model) b.ariaCurrent = 'true'
+    if (p.id === now.provider && model === now.model) b.ariaCurrent = 'true'
     b.onclick = () => { if (!modelsOf(p).includes(model)) addModel(p, model); $('models').close(); page.picked(p.id, model) }
     rows.push(b)
     return b

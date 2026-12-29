@@ -30,6 +30,7 @@ priv const ASIDE: u32 = 15
 priv const FILLED: u32 = 16
 priv const FRONT: u32 = 17
 priv const STOP: u32 = 18
+priv const FITS: u32 = 19
 
 @derive(std.Json)
 struct Choice { provider: str, model: str, tools: Vec<leech.Tool>, effort: str = "", places: Vec<Place> = [], notes: str = "", skills: Vec<leech.Skill> = [] }
@@ -38,7 +39,7 @@ struct Choice { provider: str, model: str, tools: Vec<leech.Tool>, effort: str =
 struct Place { name: str, folder: str }
 
 @derive(std.Json)
-struct Say { text: str, extras: Vec<leech.Extra> = [], effort: str = "" }
+struct Say { text: str, extras: Vec<leech.Extra> = [], effort: str = "", model: str = "" }
 
 @derive(std.Json)
 struct Which { provider: str, model: str }
@@ -107,12 +108,16 @@ fn Chat.run(mut c: Chat, op: u32, arg: u64, input: [u8]) fails { leech.Error } {
     }
     else if op == SAY {
         let s = std.json.decode_bytes<Say>(input) ?? fail .BadEvent
-        c.keep(c.leech.say_with(s.text, s.extras, s.effort)?)
+        c.keep(c.leech.say_to(if s.model.is_empty() { c.leech.model() } else { s.model.clone() }, s.text, s.extras, s.effort)?)
     }
     else if op == ASIDE { c.keep(c.leech.aside(std.json.decode_bytes<leech.Extra>(input) ?? fail .BadEvent)?) }
     else if op == FACTS {
         let w = std.json.decode_bytes<Which>(input) ?? fail .BadEvent
         c.out = std.bytes.of_str(std.json.encode(leech.facts_of(w.provider, w.model)))
+    }
+    else if op == FITS {
+        let w = std.json.decode_bytes<Which>(input) ?? fail .BadEvent
+        c.out = std.bytes.of_str(if c.leech.fits(w.provider, w.model) { "true" } else { "false" })
     }
     else if op == FILLED {
         let f = std.json.decode_bytes<Fill>(input) ?? fail .BadEvent

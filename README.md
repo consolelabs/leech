@@ -155,8 +155,10 @@ Skills and commands are the ones you may already have for other agents: `SKILL.m
 | Free model | Nothing | GLM-4.7 Flash or eight others, on [a site you deploy to Cloudflare](docs/deploy.md#the-free-models) |
 
 Models are grouped by company, and each can be turned off so it isn't offered. You can type any model name, not only the
-suggested ones. A chat keeps the model it started with, but how hard it thinks can be changed at any time, for models that
-allow it. To add a company that
+suggested ones. In a chat that has begun, another model of the same company answers from your next message on, and a model that
+can't look at pictures is told where there was one. The first reply after a switch costs more, since the new model reads the
+whole chat afresh. A model it can't go on with starts a new chat: one from another company, or, on OpenRouter and OpenCode,
+sometimes one from another maker. How hard it thinks can be changed at any time, for models that allow it. To add a company that
 speaks one of the same formats, add an entry to [`pkg/core/providers.blood`](pkg/core/providers.blood).
 
 The terminal and the Mac app also read keys from the environment: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`,
@@ -172,6 +174,7 @@ The terminal and the Mac app also read keys from the environment: `ANTHROPIC_API
 - [x] Files, pictures, skills and your own commands, with help while you type
 - [x] Shows how full the chat is, and the tokens it used
 - [x] Sets how hard the model thinks
+- [x] Switches to another model of the same company inside a chat
 - [x] Keeps chats in your browser, with no server of its own
 - [x] Add tools with a JSON file, or in the page with a little JavaScript
 - [x] Several hands in one chat, each in its own folder
@@ -192,7 +195,7 @@ The terminal and the Mac app also read keys from the environment: `ANTHROPIC_API
 - [ ] Folders on other computers in the terminal and the Mac app. Run `leech` over SSH instead
 - [ ] Signing in to OpenCode, or using a Claude plan. Both take a key for now
 - [ ] Moving a chat between the browser and the terminal
-- [ ] Switching models inside a chat
+- [ ] Switching to another company's model inside a chat
 
 ## How to stop it
 

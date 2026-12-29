@@ -69,7 +69,7 @@ priv fn mark_of(s: leech.Shown, width: u64) -> str {
     match s {
         .Tool { call, answer, .. } => "${width}t${call}${if answer is .Some(_) { "a" } else { "" }}",
         .User { text, .. } => "${width}u${text.len()}", .Ran { command, output } => "${width}r${command.len()}.${output.len()}",
-        .Text { text } => "${width}x${text.len()}", .Thinking { text } => "${width}h${text.len()}", .Stopped { reason } => "${width}s${reason.len()}", .Shortened => "${width}z",
+        .Text { text } => "${width}x${text.len()}", .Thinking { text } => "${width}h${text.len()}", .Stopped { reason } => "${width}s${reason.len()}", .Shortened => "${width}z", .Switched { model } => "${width}m${model}",
     }
 }
 
@@ -90,6 +90,7 @@ priv fn draw(s: leech.Shown, width: u64) -> Vec<Vec<leech.host.Cell>> {
         .Thinking { text } => plain_rows(block("  ", "  ", text.trim(), THOUGHT, width)),
         .Stopped { reason } => plain_rows(block("  ", "  ", reason, DIM, width)),
         .Shortened => plain_rows(block("  ", "  ", "This chat got long, so the model now works from a summary of the older messages.", DIM, width)),
+        .Switched { model } => plain_rows(block("  ", "  ", "From here on, $model answers.", DIM, width)),
         .Tool { name, input, answer, .. } => {
             let lines = call_lines(name, input, width)
             if answer is .Some(said) { for l in answer_lines(said.text, if said.is_error { RED } else { DIM }, width) { lines.push(l.clone()) } }
@@ -127,12 +128,9 @@ priv fn join(parts: [Vec<leech.host.Cell>]) -> Vec<leech.host.Cell> {
 }
 
 /// How hard it thinks from the next message on.
-fn Chat.effort(c: Chat, a: App) -> str {
-    if !c.talk.effort.is_empty() { return c.talk.effort.clone() }
-    if c.talk.leech.is_set_up() { c.talk.leech.effort() } else { a.host.choice.effort.clone() }
-}
+fn Chat.effort(c: Chat, a: App) -> str { c.talk.thinks(a.host.choice) }
 
-fn Chat.levels(c: Chat, a: App) -> Vec<str> { if c.talk.leech.is_set_up() { c.talk.leech.facts().efforts } else { leech.facts_of(a.host.choice.provider, a.host.choice.model).efforts } }
+fn Chat.levels(c: Chat, a: App) -> Vec<str> { c.talk.facts(a.host.choice).efforts }
 
 /// The box to write in, or the question that's waiting. With it, where the cursor goes, if anywhere.
 priv fn Chat.prompt(c: Chat, a: App, width: u64, roomy: bool) -> (Vec<Vec<leech.host.Cell>>, Option<(u64, u64)>) needs { std.sys.Fs, std.sys.Env } {
@@ -166,8 +164,8 @@ priv fn Chat.prompt(c: Chat, a: App, width: u64, roomy: bool) -> (Vec<Vec<leech.
         cursor = .Some((2 + x, r - from))
         if roomy {
             lines.push("")
-            let set = c.talk.leech.is_set_up()
-            let model = if set { c.talk.leech.model() } else if a.host.choice.model.is_empty() { "no model yet" } else { a.host.choice.model.clone() }
+            let picked = c.talk.answers(a.host.choice)
+            let model = if picked.is_empty() { "no model yet" } else { picked }
             let effort = c.effort(a)
             lines.push(" ${paint(cut(join([if c.shell { leech.host.cells("Shell", YELLOW) } else { [] }, leech.host.cells(model, ""), leech.host.cells(p.name, DIM), if effort.is_empty() { [] } else { leech.host.cells(effort, RED) }, if a.host.free(a.room.folder) { [] } else { leech.host.cells("asks first", DIM) }]), inner))}")
         }

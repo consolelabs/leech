@@ -1,0 +1,142 @@
+namespace leech
+
+/// A reply with thinking and a call that a hand has to answer, in each format.
+fn thoughtful(format: Format) -> Reply {
+    let content = match format {
+        .Claude | .Messages => r#"[{"type":"thinking","thinking":"hm","signature":"s1"},{"type":"tool_use","id":"t1","name":"laptop_shell","input":{"command":"ls"}}]"#,
+        .Responses => r#"[{"type":"reasoning","id":"rs_1","summary":[],"encrypted_content":"abc"},{"type":"function_call","call_id":"t1","name":"laptop_shell","arguments":"{\"command\":\"ls\"}"}]"#,
+        .Chat => r#"{"role":"assistant","content":null,"reasoning_content":"hm","tool_calls":[{"id":"t1","type":"function","function":{"name":"laptop_shell","arguments":"{\"command\":\"ls\"}"}}]}"#,
+    }
+    .Whole { content: content.clone(), stop: "tool_use", uses: [Use { id: "t1", name: "laptop_shell", input: "{\"command\":\"ls\"}" }, Use { id: "t2", name: "gone", input: "{}" }], used: 100, wrote: 10 }
+}
+
+fn plain_reply(format: Format, text: str) -> Reply {
+    let content = match format {
+        .Claude | .Messages => "[{\"type\":\"text\",\"text\":\"$text\"}]",
+        .Responses => "[{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"$text\"}]}]",
+        .Chat => "{\"role\":\"assistant\",\"content\":\"$text\"}",
+    }
+    .Whole { content, stop: "end_turn", uses: [], used: 200, wrote: 10 }
+}
+
+/// What a request says after its model, its settings and its instructions.
+fn messages_of(l: Leech) -> str { l.messages.clone() }
+
+test "another model of the same company goes on with the chat as it was" {
+    for (who, first, other) in [
+        ("claude", "claude-opus-5-6", "claude-haiku-5-5"), ("openai", "gpt-6.3-astra", "gpt-6-luna"), ("glm", "glm-5.4", "glm-5.3-flash"),
+        ("deepseek", "deepseek-flash", "deepseek-v4-pro"), ("zen", "claude-opus-5-6", "claude-sonnet-5-6"),
+    ] {
+        let rows: Vec<Saved> = []
+        let l = begun(who, first, "high", mut rows)?
+        keep(mut l, mut rows, l.say("list my files")?)?
+        keep(mut l, mut rows, l.reply(thoughtful(l.format()))?)?
+        assert (try l.say_to(other, "wait", [], "")) is .Err(.Busy)
+        let call = l.calls()[0].call
+        keep(mut l, mut rows, l.approve(call)?)?
+        keep(mut l, mut rows, l.finish(call, Answer { text: "a", is_error: false })?)?
+        let asked = l.request()?
+        keep(mut l, mut rows, l.reply(plain_reply(l.format(), "One file."))?)?
+        let before = messages_of(l)
+        let tools = l.tools().to_vec()
+
+        // One row, so a switch is never saved without the message it was made for.
+        let count = rows.len()
+        keep(mut l, mut rows, l.say_to(other, "and now?", [], "")?)?
+        assert rows.len() == count + 1
+        assert l.model() == other && l.provider() == who && l.effort() == "high" && l.tools() == tools
+        assert l.shown().to_vec().contains(.Switched { model: other.clone() })
+        let after = l.request()?
+        assert messages_of(l).starts_with(before)
+        // Nothing but the model's name is different at the start.
+        assert l.head.replace("\"$other\"", "\"$first\"") == asked[0..l.head.len() + first.len() - other.len()]
+        assert (try std.json.Value.parse(after)) is .Ok(_)
+        assert reopen(rows, rows.len())?.request()? == after
+
+        // And back again, as if nothing had happened.
+        keep(mut l, mut rows, l.reply(plain_reply(l.format(), "Still one."))?)?
+        keep(mut l, mut rows, l.say_to(first, "sure?", [], "max")?)?
+        assert l.model() == first && l.effort() == "max"
+        assert reopen(rows, rows.len())?.request()? == l.request()?
+        assert reopen(rows, rows.len())?.shown() == l.shown()
+    }
+}
+
+test "a chat goes on only with models that can read it" {
+    let rows: Vec<Saved> = []
+    assert !Leech.new().fits("claude", "claude-opus-5-6")
+    for (who, model, to, other, fits) in [
+        ("claude", "claude-opus-5-6", "claude", "claude-sonnet-5-6", true), ("claude", "claude-opus-5-6", "openai", "gpt-6-luna", false),
+        ("claude", "claude-opus-5-6", "zen", "claude-opus-5-6", false), ("claude", "claude-opus-5-6", "claude", "", false),
+        ("zen", "claude-opus-5-6", "zen", "gpt-6.3-astra", false), ("zen", "glm-5.3", "zen", "kimi-k3.1-pro", true),
+        // Signed thinking stays with whoever made the model.
+        ("openrouter", "z-ai/glm-5.4", "openrouter", "z-ai/glm-5.3", true), ("openrouter", "z-ai/glm-5.4", "openrouter", "anthropic/claude-opus-5.6", false),
+        ("go", "qwen4-max", "go", "minimax-m4", false), ("free", "gemma-4-26b-a4b-it", "free", "gpt-oss-20b", true),
+    ] {
+        let l = begun(who, model, "", mut rows)?
+        assert l.fits(to, other) == fits
+        if who == to && !fits && !other.is_empty() { assert (try l.say_to(other, "hi", [], "")) is .Err(.OtherModel) }
+    }
+}
+
+test "a model that can't look at pictures is told there was one, and the next one sees it" {
+    let rows: Vec<Saved> = []
+    let l = begun("glm", "glm-5.4", "", mut rows)?
+    keep(mut l, mut rows, l.say_with("look", [picture()], "")?)?
+    keep(mut l, mut rows, l.reply(thoughtful(.Chat))?)?
+    let call = l.calls()[0].call
+    keep(mut l, mut rows, l.approve(call)?)?
+    keep(mut l, mut rows, l.finish(call, Answer { text: "a", is_error: false })?)?
+    keep(mut l, mut rows, l.reply(plain_reply(.Chat, "A cat."))?)?
+    let seen = messages_of(l)
+    assert seen.contains("QUJD")
+    assert (try l.say_to("glm-5.3", "and this?", [picture()], "")) is .Err(.NoImages)
+
+    keep(mut l, mut rows, l.say_to("glm-5.3", "sure?", [], "")?)?
+    let blind = messages_of(l)
+    assert !blind.contains("QUJD") && blind.contains("a.png") && blind.contains("left out")
+    // The rest is the same, results included.
+    assert blind.contains(seen[(seen.find("{\"role\":\"assistant\"")?)..seen.len()])
+    assert reopen(rows, rows.len())?.request()? == l.request()?
+
+    keep(mut l, mut rows, l.reply(plain_reply(.Chat, "Yes."))?)?
+    keep(mut l, mut rows, l.say_to("glm-5.4", "and you?", [picture()], "")?)?
+    assert messages_of(l).starts_with(seen)
+    assert reopen(rows, rows.len())?.request()? == l.request()?
+}
+
+test "a refusal takes back the message, not the switch" {
+    let rows: Vec<Saved> = []
+    let l = begun("glm", "glm-5.4", "", mut rows)?
+    keep(mut l, mut rows, l.say_with("look", [picture()], "")?)?
+    keep(mut l, mut rows, l.reply(plain_reply(.Chat, "A cat."))?)?
+    keep(mut l, mut rows, l.say_to("glm-5.3", "something bad", [], "")?)?
+    keep(mut l, mut rows, l.reply(.Unusable { reason: "No.", refused: true })?)?
+    assert l.model() == "glm-5.3" && !messages_of(l).contains("something bad") && messages_of(l).contains("left out")
+    keep(mut l, mut rows, l.say("something good")?)?
+    assert reopen(rows, rows.len())?.request()? == l.request()?
+}
+
+test "a switch keeps the effort only if the next model has it" {
+    let rows: Vec<Saved> = []
+    let l = begun("claude", "claude-opus-5-6", "xhigh", mut rows)?
+    assert (try l.say_to("claude-opus-4-6", "hi", [], "xhigh")) is .Err(.BadEffort)
+    keep(mut l, mut rows, l.say_to("claude-opus-4-6", "hi", [], "")?)?
+    assert l.effort() == "medium" && l.request()?.contains("\"output_config\":{\"effort\":\"medium\"}")
+}
+
+test "a shortened chat can be switched" {
+    let rows: Vec<Saved> = []
+    let l = Leech.new()
+    keep(mut l, mut rows, l.set_up(Setup { provider: "glm", model: "glm-5.4", tools: kit(), shorten_at: 150 })?)?
+    keep(mut l, mut rows, l.say_with("look", [picture()], "")?)?
+    keep(mut l, mut rows, l.reply(plain_reply(.Chat, "A cat."))?)?
+    keep(mut l, mut rows, l.say("go on")?)?
+    assert l.shortening()
+    keep(mut l, mut rows, l.reply(plain_reply(.Chat, "It was about a cat."))?)?
+    keep(mut l, mut rows, l.reply(.Whole { content: "{\"role\":\"assistant\",\"content\":\"ok\"}", stop: "end_turn", uses: [], used: 50, wrote: 1 })?)?
+    let before = messages_of(l)
+    keep(mut l, mut rows, l.say_to("glm-5.3", "next", [], "")?)?
+    assert messages_of(l).starts_with(before) && before.contains("This is your summary") && l.usage().limit == 150
+    assert reopen(rows, rows.len())?.request()? == l.request()?
+}

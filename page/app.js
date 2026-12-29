@@ -81,21 +81,25 @@ const free = all.find(p => p.id === 'free')
 free.models = await fetch(free.ways[0].url.replace('/v1/chat/completions', '')).then(async r => r.ok ? (await r.json()).models ?? [] : []).catch(() => [])
 page.providers = free.models.length ? all : all.filter(p => p !== free)
 page.facts = (provider, model) => JSON.parse(core.text(OP.facts, JSON.stringify({ provider, model })))
+page.now = () => ({ provider: provider().id, model: model() })
 page.relay = () => [...hands.values()].find(h => h.relay)
 page.changed = p => { if (p) problem = ''; render(); wake() }
 page.guide = relay => guide(relay)
 page.picked = (id, name) => {
-  if (state.set_up && (state.provider !== id || state.model !== name)) { pick(id, name); return go(crypto.randomUUID()) }
+  if (state.set_up && !leech.text(OP.fits, JSON.stringify({ provider: id, model: name })).includes('true')) { pick(id, name); return go(crypto.randomUUID()) }
+  nextModel = state.set_up && name !== state.model ? name : ''
   pick(id, name)
   problem = ''
   render()
   $('text').focus()
 }
 const relay = page.relay
-// Whom this chat goes to, or would if it began now.
+// Picked for the next message, which is what makes it count.
+let nextModel = ''
+// Whom the next message goes to.
 const provider = () => company(state.set_up ? state.provider : picked.provider) ?? { id: '', name: state.provider === 'free' ? free.name : state.provider, ways: [], models: [] }
-const model = () => state.set_up ? state.model : picked.model
-const facts = () => state.set_up ? state.facts : page.facts(picked.provider, picked.model)
+const model = () => state.set_up ? nextModel || state.model : picked.model
+const facts = () => state.set_up && !nextModel ? state.facts : page.facts(provider().id, model())
 
 const RETRY = new Set([408, 429, 500, 502, 503, 504, 529])
 
@@ -398,6 +402,7 @@ const draw = {
   Thinking: s => { const box = el('details', 'thinking'); box.append(el('summary', '', 'Thought about it'), s.text); return box },
   Tool: drawTool,
   Stopped: s => el('div', 'stopped', s.reason),
+  Switched: s => el('div', 'stopped', 'From here on, ' + s.model + ' answers.'),
   Shortened: () => el('div', 'stopped', 'This chat got long, so the model now works from a summary of the older messages.'),
 }
 
@@ -406,10 +411,10 @@ function drawModel() {
   $('about').hidden = state.set_up || p !== free
   $('about').textContent = 'Free, up to a daily limit. What you send goes through this site to ' + (model().startsWith('gpt-6') ? 'OpenAI.' : 'Cloudflare.')
   $('model').textContent = none ? 'Connect a company' : model() ? model() + ' · ' + p.name : 'Pick a model'
-  const effort = state.set_up ? state.effort : can.efforts.includes(picked.effort) ? picked.effort : ''
+  const now = state.set_up ? state.effort : picked.effort, effort = can.efforts.includes(now) ? now : ''
   const wanted = can.efforts.includes(nextEffort) ? nextEffort : effort
   // Once a chat has an effort, it can be changed but not taken back.
-  const choices = [...(state.set_up && state.effort ? [] : ['']), ...can.efforts]
+  const choices = [...(state.set_up && effort ? [] : ['']), ...can.efforts]
   if ($('effort').dataset.of !== choices.join()) { $('effort').dataset.of = choices.join(); $('effort').replaceChildren(...choices.map(e => new Option(e ? e[0].toUpperCase() + e.slice(1) : 'Default', e))) }
   $('effort').value = wanted
   $('effort').hidden = none || !can.efforts.length
@@ -531,6 +536,7 @@ $('stop').onclick = e => { if (e.detail > 1) return; stop(); $('text').focus() }
 $('model').onclick = () => {
   if (!state.set_up && !usable()) return openSettings('companies')
   $('models-note').hidden = !state.set_up
+  $('models-note').textContent = 'Another model from ' + provider().name + ' can go on with this chat from your next message. Any other starts a new chat.'
   openModels()
 }
 $('effort').onchange = () => { nextEffort = $('effort').value; if (!state.set_up || nextEffort) picked.effort = nextEffort; saveUsed(); render() }
@@ -714,7 +720,8 @@ $('say').onsubmit = async e => {
       $('text').value = ''
       try {
         await begin(words || attached[0].name)
-        await commit(OP.say, JSON.stringify({ ...out, effort: facts().efforts.includes(nextEffort) ? nextEffort : '' }))
+        await commit(OP.say, JSON.stringify({ ...out, effort: facts().efforts.includes(nextEffort) ? nextEffort : '', model: nextModel }))
+        nextModel = ''
       } catch (error) { $('text').value = words; throw error }
       nextEffort = ''
       picks.clear()
