@@ -83,8 +83,9 @@ def more():
     assert first['headers']['Authorization'] == 'Bearer glm-saved-by-the-terminal' and first['json']['reasoning_effort'] == 'max', first
     assert '-picture-' in out and 'data:image/png;base64,' in json.dumps(first['json']['messages'][-1]), out
     assert second['headers']['Authorization'] == 'Bearer openai-saved' and second['json']['model'] == 'gpt-plan' and second['json']['reasoning'].get('effort') != 'max', second
-    # It's the same chat, which goes to the other company.
-    assert 'From here on, gpt-plan answers.' in out and 'With a saved key.' in second['body'] and 'data:image/png;base64,' in second['body'], out
+    # It's the same chat, which goes to the other company. Nothing is known about this model, so it isn't sent pictures.
+    assert 'From here on, gpt-plan answers.' in out and 'With a saved key.' in second['body'], out
+    assert 'this one was left out' in second['body'] and 'data:image/png;base64,' not in second['body'], second['body']
     os.remove(HOME + '/.leech/keys.json'); os.remove(BIN + '/osascript')
     # A model that's turned off isn't offered, here or in the terminal.
     drive(['offer', shot('offer'), 'query glm-5.3', 'go', 'escape', 'models', shot('models-off')], env)

@@ -271,3 +271,18 @@ test "someone else's summary keeps older thinking away from Claude" {
     let r = sound(l, rows, ["They counted", "second", "five!", "six"])?
     assert !r.contains("c2ln") && !r.contains("s1") && !r.contains("\"thinking\":\"")
 }
+
+test "a picture goes along to another company, if its model takes them" {
+    for (a, m) in SIDES { for (b, n) in SIDES {
+        if a == b || !facts_of(a, m).images { continue }
+        let rows: Vec<Saved> = []
+        let l = begun(a, m, "", mut rows)?
+        keep(mut l, mut rows, l.say_with("what is this?", [picture()], "")?)?
+        keep(mut l, mut rows, l.reply(plain_reply(l.format(), "A square."))?)?
+        keep(mut l, mut rows, l.say_to(to(b, n), "and now?", [], "")?)?
+        let r = sound(l, rows, ["what is this?", "A square."])?
+        assert r.contains("QUJD") == facts_of(b, n).images
+        // DeepSeek gets all of that as one text, which says so in other words.
+        assert r.contains("left out") == (!facts_of(b, n).images && b != "deepseek")
+    } }
+}
