@@ -22,6 +22,7 @@ fn call_lines(name: str, input: str, width: u64) -> Vec<str> {
     let tool = leech.host.tool_of(name)
     let command: Option<str> = if tool == "shell" { leech.host.command_of(input) } else { .None }
     if command is .Some(text) { return block("  $ ", "    ", text, "", width) }
+    if tool == leech.SCRIPT && leech.host.code_of(input) is .Some(code) { return block("  ƒ ", "    ", code.trim(), "", width) }
     if tool == "edit_file" && leech.host.edit_of(input) is .Some(e) {
         let out = block("  ✎ ", "    ", if e.old.is_empty() { "${e.path} (new file)" } else { e.path.clone() }, "", width)
         if !e.old.is_empty() { for l in side("- ", e.old, RED, width) { out.push(l.clone()) } }

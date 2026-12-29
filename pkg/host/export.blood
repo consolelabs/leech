@@ -25,6 +25,7 @@ pub fn as_markdown(title: str, shown: [leech.Shown]) -> str {
             .Tool { name, input, answer, .. } => {
                 let tool = tool_of(name)
                 if tool == "shell" && command_of(input) is .Some(c) { out.push(block_of("sh", "\u{24} $c")) }
+                else if tool == leech.SCRIPT && code_of(input) is .Some(c) { out.push(block_of("js", c)) }
                 else if tool == "edit_file" && edit_of(input) is .Some(e) {
                     let lines = ""
                     if !e.old.is_empty() { for l in e.old.trim_end().split("\n") { lines.push("- $l\n") } }

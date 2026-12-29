@@ -17,6 +17,7 @@ flowchart LR
 | --- | --- |
 | [`pkg/core`](../pkg/core) | The agent. It does no I/O: it says what to do next and the host does it. |
 | [`pkg/web`](../pkg/web) | `core` as WebAssembly. |
+| [`pkg/script`](../pkg/script) | Runs a script the model wrote, in [QuickJS](https://github.com/quickjs-ng/quickjs). Built into the terminal version and the Mac app, and WebAssembly of its own for the page. |
 | [`page`](../page) | The website. `app.html` and `app.js` are the app: they move bytes between `core`, IndexedDB, the model and the hands. `index.html` and `docs.html` are the landing page and the docs. |
 | [`pkg/hand`](../pkg/hand) | Runs commands, reads and edits files, serves the page, and sends requests for companies that turn browsers away. |
 | [`pkg/host`](../pkg/host) | What the terminal version and the desktop app share: `core` with rows in files, requests sent by `curl`, and the hand's code to run commands. |
@@ -84,10 +85,29 @@ In `Tools`, each open call says what it needs:
 
 | Need | Meaning |
 | --- | --- |
-| `Here` | Run it in the host. It's safe to repeat. |
+| `Here` | Run it in the host. It's safe to repeat. If it's a script, see below. |
 | `Approval` | Ask the person first. |
 | `Result` | It's running on a hand. Wait for it. |
 | `Check` | It was running when the page closed. Ask the hand what became of it. |
+
+## Scripts
+
+A model can write a short program that calls several tools, and only gets back what that returns.
+[`script.blood`](../pkg/core/script.blood) in the core keeps track of it:
+
+1. `calls()` has the script as `Here`. The host takes `work(call)` and has `pkg/script` run it from the top.
+2. The script stops at its first calls without an answer. `scripted` saves them, marked as the script's, in one row.
+3. `calls()` now has those calls in the script's place. They're approved, sent and finished like any others.
+4. Once all have an answer, `calls()` has the script again. It runs from the top once more, with the answers so far, and gets
+   further. When it returns, `scripted` saves that as its result.
+
+So nothing about a running script is ever kept but its calls and their answers, and a refresh is no different from any other step.
+For that, a script has to take the same path each time: chance and the clock are fixed when it starts, and answers arrive in the
+order the calls were made. If a call still differs from the saved one, the script ends with an error, and no answer is used for
+something else.
+
+A no, or stopping one of its calls, ends the whole script. The model is told which calls had been made by then. The model only sees
+the script and its result, so a script counts as one call in what's sent to a company.
 
 ## Models from different companies
 

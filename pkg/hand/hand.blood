@@ -50,7 +50,7 @@ priv const PICK: u32 = 21
 priv const FILES: u32 = 100
 
 /// What the app is made of, and what kind each is.
-priv const PAGE: [(str, str, str); 14] = [
+priv const PAGE: [(str, str, str); 16] = [
     ("/", "app.html", "text/html; charset=utf-8"),
     ("/style.css", "style.css", "text/css; charset=utf-8"),
     ("/look.js", "look.js", "text/javascript; charset=utf-8"),
@@ -60,7 +60,9 @@ priv const PAGE: [(str, str, str); 14] = [
     ("/chat.js", "chat.js", "text/javascript; charset=utf-8"),
     ("/chatgpt.js", "chatgpt.js", "text/javascript; charset=utf-8"),
     ("/tools.js", "tools.js", "text/javascript; charset=utf-8"),
+    ("/script.js", "script.js", "text/javascript; charset=utf-8"),
     ("/leech.wasm", "leech.wasm", "application/wasm"),
+    ("/script.wasm", "script.wasm", "application/wasm"),
     ("/leech.svg", "leech.svg", "image/svg+xml"),
     ("/fonts/anton.woff2", "fonts/anton.woff2", "font/woff2"),
     ("/fonts/plex-mono-400.woff2", "fonts/plex-mono-400.woff2", "font/woff2"),

@@ -569,7 +569,7 @@ priv fn App.measure(mut a: App) needs { std.sys.Process, std.sys.Clock } fails {
     a.width = width
 }
 
-priv fn Chat.run(mut c: Chat, mut a: App) -> Next needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Stdio, std.sys.Net } fails { std.sys.IoError, std.os.Errno, clot.Error, clot.file.Unusable, leech.Error } {
+priv fn Chat.run(mut c: Chat, mut a: App) -> Next needs { leech.script.Quick, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Stdio, std.sys.Net } fails { std.sys.IoError, std.os.Errno, clot.Error, clot.file.Unusable, leech.Error } {
     let p = a.host.company(c.talk)
     if a.host.asks_key(p) { c.dialog = .Some(if a.named || c.talk.leech.is_set_up() { key_box(p) } else { a.connect_box() }) }
     a.named = false
@@ -589,7 +589,7 @@ priv fn Chat.run(mut c: Chat, mut a: App) -> Next needs { std.sys.Fs, std.sys.Pr
     }
 }
 
-priv fn one(mut a: App, id: str) -> Next needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Stdio, std.sys.Net } fails { std.sys.IoError, std.os.Errno, clot.Error, clot.file.Unusable, leech.Error } {
+priv fn one(mut a: App, id: str) -> Next needs { leech.script.Quick, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Stdio, std.sys.Net } fails { std.sys.IoError, std.os.Errno, clot.Error, clot.file.Unusable, leech.Error } {
     let c = open(a, id)?
     defer c.close()
     if c.talk.leech.is_set_up() { a.room.save_last(id)? }
@@ -598,7 +598,7 @@ priv fn one(mut a: App, id: str) -> Next needs { std.sys.Fs, std.sys.Process, st
 }
 
 /// Chats, one after another, until someone has had enough. True if the last one is worth coming back to.
-priv fn talk(mut a: App, first: str) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Stdio, std.sys.Net } fails { std.sys.IoError, std.os.Errno, clot.Error, clot.file.Unusable, leech.Error } {
+priv fn talk(mut a: App, first: str) -> bool needs { leech.script.Quick, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Stdio, std.sys.Net } fails { std.sys.IoError, std.os.Errno, clot.Error, clot.file.Unusable, leech.Error } {
     let id = first.clone()
     loop {
         let next = one(mut a, id)?
@@ -620,14 +620,14 @@ priv fn restore(saved: str) needs { std.sys.Process, std.sys.Stdio } {
 }
 
 /// The chats, in a window of their own. None if the first one is open elsewhere.
-priv fn inside(mut a: App, id: str, saved: str) -> Option<bool> needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Stdio, std.sys.Net } fails { std.sys.IoError, std.os.Errno, clot.Error, clot.file.Unusable, leech.Error } {
+priv fn inside(mut a: App, id: str, saved: str) -> Option<bool> needs { leech.script.Quick, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Stdio, std.sys.Net } fails { std.sys.IoError, std.os.Errno, clot.Error, clot.file.Unusable, leech.Error } {
     defer restore(saved)
     std.sys.Stdio.write_out(std.bytes.of_str("\u{1b}[?1049h\u{1b}[2J\u{1b}[?2004h\u{1b}[?1002h\u{1b}[?1006h"))?
     try { .Some(talk(mut a, id)?) } catch { clot.file.Unusable.Busy => .None, _ => ? }
 }
 
 pub fn main() -> u8 needs { std.sys.Env } fails { std.sys.IoError, std.os.Errno, clot.Error, clot.file.Unusable, leech.Error } {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, leech.script.Quick } {
         let parsed = try cli.parse<Args>(std.os.args())
         let args = match move parsed { .Ok(a) => a, .Err(u) => { return cli.report(u) } }
         if args.folder.len() > 1 { std.sys.Stdio.eprintln("usage: leech [-c] [--provider COMPANY] [-m MODEL] [--tools DIR] [FOLDER]"); return 2 }

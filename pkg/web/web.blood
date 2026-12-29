@@ -30,6 +30,10 @@ priv const ASIDE: u32 = 15
 priv const FILLED: u32 = 16
 priv const FRONT: u32 = 17
 priv const STOP: u32 = 18
+priv const WORK: u32 = 30
+priv const SCRIPTED: u32 = 31
+priv const REFUSE: u32 = 32
+priv const END_SCRIPT: u32 = 33
 
 @derive(std.Json)
 struct Choice { provider: str, model: str, tools: Vec<leech.Tool>, effort: str = "", places: Vec<Place> = [], notes: str = "", skills: Vec<leech.Skill> = [] }
@@ -39,6 +43,9 @@ struct Place { name: str, folder: str }
 
 @derive(std.Json)
 struct Say { text: str, extras: Vec<leech.Extra> = [], effort: str = "" }
+
+@derive(std.Json)
+struct Came { at: u64, outcome: leech.Outcome }
 
 @derive(std.Json)
 struct Which { provider: str, model: str }
@@ -102,8 +109,12 @@ fn Chat.run(mut c: Chat, op: u32, arg: u64, input: [u8]) fails { leech.Error } {
         let choice = std.json.decode_bytes<Choice>(input) ?? fail .BadTool { name: "(unreadable list)" }
         let places: Vec<(str, str)> = []
         for p in choice.places { places.push((p.name.clone(), p.folder.clone())) }
+        let tools = choice.tools.clone()
+        let far = false
+        for t in tools { if t.place != leech.HERE { far = true } }
+        if far && leech.writes_scripts(choice.provider) { tools.push(leech.script_tool()) }
         let system = leech.system(leech.Scene { app: "a page in the user's browser", reads: "Your replies are shown as formatted Markdown. The files you make with write_file stay in the page, next to the chat.", places, notes: choice.notes.clone(), skills: choice.skills.clone() })
-        c.keep(c.leech.set_up(leech.Setup { provider: choice.provider.clone(), model: choice.model.clone(), tools: choice.tools.clone(), effort: choice.effort.clone(), system })?)
+        c.keep(c.leech.set_up(leech.Setup { provider: choice.provider.clone(), model: choice.model.clone(), tools, effort: choice.effort.clone(), system })?)
     }
     else if op == SAY {
         let s = std.json.decode_bytes<Say>(input) ?? fail .BadEvent
@@ -133,6 +144,14 @@ fn Chat.run(mut c: Chat, op: u32, arg: u64, input: [u8]) fails { leech.Error } {
     else if op == FINISH {
         let answer = std.json.decode_bytes<leech.Answer>(input) ?? leech.Answer { text: "The result was unreadable.", is_error: true }
         c.keep(c.leech.finish(arg, answer)?)
+    }
+    else if op == REFUSE { c.keep(c.leech.refuse(arg)?) }
+    // Nothing comes out if there was no script to end.
+    else if op == END_SCRIPT { c.out = []; if c.leech.end_script(arg)? is .Some(row) { c.keep(row) } }
+    else if op == WORK { c.out = std.bytes.of_str(std.json.encode(c.leech.work(arg, text(input).parse_u64() ?? 0)?)) }
+    else if op == SCRIPTED {
+        let came = std.json.decode_bytes<Came>(input) ?? Came { at: 0, outcome: leech.Outcome { done: .Some(leech.Answer { text: "The script's result was unreadable.", is_error: true }) } }
+        c.keep(c.leech.scripted(arg, came.at, came.outcome)?)
     }
     else if op == PROVIDERS { c.out = std.bytes.of_str(std.json.encode(leech.providers())) }
     else if op == WAY {

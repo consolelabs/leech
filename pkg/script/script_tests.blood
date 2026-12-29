@@ -1,0 +1,57 @@
+namespace leech.script
+
+fn go(code: str, steps: Vec<leech.Step> = []) -> leech.Outcome needs { Quick } { run(leech.Work { code: code.clone(), at: 1767000000000, tools: ["shell", "read_file"], steps: steps.clone() }) }
+fn said(o: leech.Outcome) -> str { if o.done is .Some(d) { d.text.clone() } else { "(not done)" } }
+
+test "a script returns, prints and fails" {
+    provide { Quick } {
+    assert go("return 1 + 1").done == .Some(leech.Answer { text: "2", is_error: false })
+    assert said(go("console.log('a', { b: 1 }); return [1, 2]")) == "a {\"b\":1}\n[1,2]"
+    assert said(go("\nthrow new Error('no')")).starts_with("Error: no\nat <anonymous> (script:2:")
+    assert said(go("const x = ;")).starts_with("SyntaxError")
+    assert said(go("tools.nope({})")).starts_with("Error: There is no tool called nope. There is: shell, read_file")
+    }
+}
+
+test "a script stops at its calls and starts again with their answers" {
+    provide { Quick } {
+        let code = "const [a, b] = await Promise.all([tools.shell({ command: 'x' }), tools.read_file({ path: 'y' })]); return a + b + await tools.shell({ command: a })"
+        assert go(code).calls == [leech.Want { name: "shell", input: "{\"command\":\"x\"}" }, leech.Want { name: "read_file", input: "{\"path\":\"y\"}" }]
+        let steps: Vec<leech.Step> = [leech.Step { name: "shell", input: "{\"command\":\"x\"}", text: "A", is_error: false }, leech.Step { name: "read_file", input: "{\"path\":\"y\"}", text: "B", is_error: false }]
+        let last: Vec<leech.Want> = [leech.Want { name: "shell", input: "{\"command\":\"A\"}" }]
+        assert go(code, steps).calls == last
+        steps.push(leech.Step { name: "shell", input: "{\"command\":\"A\"}", text: "C", is_error: false })
+        assert said(go(code, steps)) == "ABC"
+        steps[2].is_error = true
+        assert said(go(code, steps)).starts_with("Error: C")
+        // An answer to something else is never taken.
+        steps[2].input = "{\"command\":\"rm\"}"
+        assert said(go(code, steps)).starts_with("The script did something else")
+        // One that isn't waited for is made all the same.
+        assert go("tools.shell({ command: 'x' }); return 1").calls.len() == 1
+    }
+}
+
+test "chance and the clock are the same each time" {
+    provide { Quick } {
+        let code = "return [Math.random(), Date.now(), new Date().getTime(), new Date(5).getTime()]"
+        assert go(code) == go(code)
+        assert said(go(code)).ends_with(",1767000000000,1767000000000,5]")
+    }
+}
+
+test "a script that never ends, waits for nothing or takes too much is ended" {
+    provide { Quick } {
+        for code in ["for (;;) {}", "await (async () => { for (;;) {} })()", "const a = []; for (;;) a.push('x'.repeat(1e6) + a.length)"] { assert said(go(code)).starts_with("The script was ended") }
+        assert said(go("await new Promise(() => {})")) == "Error: The script waits for something that never comes."
+        assert said(go("const f = () => f() + 1; return f()")).starts_with("RangeError")
+        assert said(go("for (;;) tools.shell({ command: 'x' })")).starts_with("Error: A script can make 200 calls at most.") || go("for (;;) tools.shell({ command: 'x' })").calls.len() == 200
+    }
+}
+
+test "a script can reach nothing but its tools" {
+    provide { Quick } {
+        assert said(go("return ['fetch', 'process', 'require', 'std', 'os', 'setTimeout', 'WebAssembly', 'Worker'].filter(n => n in globalThis)")) == "[]"
+        assert said(go("return await import('std')")).starts_with("ReferenceError")
+    }
+}

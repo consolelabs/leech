@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/consolelabs/leech/tags"><img src="https://img.shields.io/github/v/tag/consolelabs/leech?style=flat-square&amp;labelColor=0a0a0a&amp;color=dc1f3a&amp;label=version" alt="Latest version"></a>
   <a href="https://blood-lang.org"><img src="https://img.shields.io/badge/Blood-0.0.19-dc1f3a?style=flat-square&amp;labelColor=0a0a0a" alt="Built with Blood 0.0.19"></a>
-  <a href="docs/architecture.md"><img src="https://img.shields.io/badge/wasm-597%20KB-dc1f3a?style=flat-square&amp;labelColor=0a0a0a" alt="The WebAssembly is 597 KB"></a>
+  <a href="docs/architecture.md"><img src="https://img.shields.io/badge/wasm-669%20KB-dc1f3a?style=flat-square&amp;labelColor=0a0a0a" alt="The WebAssembly is 669 KB"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-dc1f3a?style=flat-square&amp;labelColor=0a0a0a" alt="License: MIT"></a>
   <a href="#not-yet"><img src="https://img.shields.io/badge/status-early-6b6b6b?style=flat-square&amp;labelColor=0a0a0a" alt="Status: early"></a>
   <a href="https://github.com/consolelabs/leech/commits/main"><img src="https://img.shields.io/github/last-commit/consolelabs/leech?style=flat-square&amp;labelColor=0a0a0a&amp;color=dc1f3a" alt="Last commit"></a>
@@ -181,6 +181,7 @@ The terminal and the Mac app also read keys from the environment: `ANTHROPIC_API
 - [x] Sets how hard the model thinks
 - [x] Keeps chats in your browser, with no server of its own
 - [x] Add tools with a JSON file, or in the page with a little JavaScript
+- [x] Lets the model write a short program that calls several tools, and still asks for each call
 - [x] Several hands in one chat, each in its own folder
 - [x] Hands on other computers, over SSH or Tailscale
 - [x] Folders on other computers in the terminal, over SSH
@@ -325,6 +326,8 @@ node test/page.mjs       # what you can type, the sides, models, and sharing a h
 node test/providers.mjs  # the same, with stand-ins for the other companies
 node test/free.mjs       # the site and its free models, in Cloudflare's local server
 node test/wasm.mjs       # many chats opened and closed in leech.wasm
+node test/script.mjs     # programs a model writes, in script.wasm
+python3 test/script.py   # the same in the terminal, with refusals and a crash halfway
 python3 test/terminal.py # the terminal version, in a real terminal
 python3 test/far.py      # the same in a folder on another computer. Needs sshd
 python3 test/desktop.py  # the Mac app without a screen, with real clicks and keys
@@ -332,5 +335,5 @@ python3 test/desktop.py  # the Mac app without a screen, with real clicks and ke
 
 ## License
 
-Built by [Console Labs](https://console.so). [MIT](LICENSE). The fonts in [`page/fonts`](page/fonts) are under the SIL Open Font License. Parts of the benchmark come from nanocode and are under the
+Built by [Console Labs](https://console.so). [MIT](LICENSE). The fonts in [`page/fonts`](page/fonts) are under the SIL Open Font License. [QuickJS](pkg/script/quickjs), which runs the scripts models write, is under [the MIT license](pkg/script/quickjs/LICENSE). Parts of the benchmark come from nanocode and are under the
 [Apache License 2.0](bench/LICENSE-APACHE): see [its README](bench/README.md#license).

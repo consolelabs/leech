@@ -5,6 +5,7 @@ and a Mac app. The default branch is `main`: branch from it, target pull request
 
 - `pkg/core` is the agent. It does no I/O: it says what to do next, and whatever runs it does it.
 - `pkg/web` is `core` as WebAssembly, and `page` is the website that uses it, in plain JavaScript with no dependencies.
+- `pkg/script` runs programs the model writes, in QuickJS. `pkg/script/quickjs` is as QuickJS released it, so never edit it.
 - `pkg/hand` runs approved commands on a computer and can serve the page.
 - `pkg/cli` is the terminal version, and `pkg/desktop` the Mac app, drawn with Blood's own `ui` library.
 - `pkg/host` is what those two share: chats in files, requests, keys and running approved commands.
@@ -91,6 +92,7 @@ While working, run `blood check` and `blood test -k "part of a test's name"`. Be
 | `page` or `pkg/hand` | `node test/browser.mjs`, `node test/page.mjs`, `node test/providers.mjs` |
 | `deploy` or the security policy | `node test/free.mjs` |
 | `page/chat.js` | `node test/wasm.mjs` |
+| `pkg/script` or `page/script.js` | `node test/script.mjs`, `python3 test/script.py` |
 | `pkg/cli`, `pkg/host` or `pkg/hand` | `python3 test/terminal.py` |
 | `pkg/host/far.blood` or `pkg/hand` | `python3 test/far.py` (needs `sshd`) |
 | `pkg/desktop`, `pkg/host` or `pkg/hand` | `python3 test/desktop.py` (macOS) |

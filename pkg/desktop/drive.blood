@@ -5,7 +5,7 @@ fn key_named(name: str) -> ui.KeyIn {
     match name { "enter" => .Enter, "escape" => .Escape, "up" => .Up, "down" => .Down, "left" => .Left, "right" => .Right, "back" => .Backspace, "tab" => .Tab, _ => .Char { ch: name.byte(0).to_u32() } }
 }
 
-fn drive(home: str, args: Vec<str>) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Net, std.sys.Stdio, ui.desktop.CredentialHost, ui.desktop.Host, pty.PtySys, std.os.Libc, Mac } {
+fn drive(home: str, args: Vec<str>) -> u8 needs { leech.script.Quick, ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Net, std.sys.Stdio, ui.desktop.CredentialHost, ui.desktop.Host, pty.PtySys, std.os.Libc, Mac } {
     let r = if args.contains("live") { ui.app.Runner.open<Win, Msg>() } else { ui.app.Runner.open_headless<Win, Msg>(if args.contains("2x") { .Retina2x } else { .Scale1x }) }
     defer r.close()
     fonts(mut r, assets())

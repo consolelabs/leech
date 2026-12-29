@@ -169,6 +169,7 @@ const commit = (...args) => last = last.catch(() => {}).then(() => commitNow(...
 async function commitNow(op, input, arg) {
   const seq = state.next_seq
   const row = leech.call(op, input, arg)
+  if (!row.length) return
   await store(row, chat, seq)
   leech.call(OP.saved)
   state = leech.state()
@@ -229,7 +230,22 @@ async function follow({ call, ask }) {
   await finish(call, now.Done.output, now.Done.is_error)
 }
 
+// Runs a script up to its next calls, or to its end. script.js says what a worker is for.
+let runner
+const inWorker = work => new Promise((ok, no) => {
+  runner ??= new Worker('script.js')
+  const over = why => { runner.terminate(); runner = null; no(new Error(why)) }
+  runner.onmessage = ({ data }) => data.wrong ? over("The script couldn't be run. " + data.wrong) : ok(data.said)
+  runner.onerror = () => over("The part of leech that runs scripts couldn't be loaded.")
+  runner.postMessage(work)
+})
+async function runScript(call) {
+  const work = leech.text(OP.work, String(Date.now()), call), outcome = JSON.parse(await inWorker(work))
+  await commit(OP.scripted, JSON.stringify({ at: JSON.parse(work).at, outcome }), call)
+}
+
 async function runHere({ call, ask }) {
+  if (ask.tool === 'script') return runScript(call)
   const past = state.shown.flatMap(s => s.Tool?.answer ? [{ ...s.Tool, input: JSON.parse(s.Tool.input) }] : [])
   let answer, failed = false
   try {
@@ -332,14 +348,14 @@ function drawEdit(args) {
   return box
 }
 
-function drawTool({ call, name, input, place, answer }) {
+function drawTool({ call, name, input, place, answer, script }) {
   const open = state.calls.find(c => c.call === call), here = place === 'Here'
   const asks = !answer && open && !here && (open.need === 'Approval' || unsure.has(call))
   const box = el('div', asks ? 'tool wait' : 'tool'), title = el('header'), what = el('span')
   let args = {}
   try { args = JSON.parse(input) } catch {}
   const entries = Object.entries(args), short = here ? name : name.startsWith(place + '_') ? name.slice(place.length + 1) : name
-  what.append(el('b', '', short), here ? ' in this tab' : ' on ' + place)
+  what.append(el('b', '', short), here ? ' in this tab' : ' on ' + place, script === null || script === undefined ? '' : ', from the script')
   title.append(what, el('em', '', asks ? 'waiting for you' : answer ? answer.is_error ? "didn't work" : 'done' : ''))
   // One text field reads best as it is. Anything else is shown whole, so nothing is approved unseen.
   box.append(title, (!here && short === 'edit_file' && drawEdit(args)) || el('pre', short === 'shell' ? 'sh' : '', spell(entries.length === 1 && typeof entries[0][1] === 'string' ? entries[0][1] : JSON.stringify(args, null, 2))))
@@ -359,11 +375,11 @@ function drawTool({ call, name, input, place, answer }) {
       unsure.delete(call)
     }, 'btn yes')
     yes.disabled = !hands.has(place)
-    acts.append(yes, button("Don't", () => finish(call, 'The user chose not to run this.', true), 'btn no'))
+    acts.append(yes, button("Don't", () => commit(OP.refuse, '', call), 'btn no'))
   } else if (trouble.has(call)) {
     acts.append(el('div', 'error', trouble.get(call)), button('Try again', () => trouble.delete(call), 'btn'), giveUp())
   } else {
-    acts.append(el('div', 'soft cur', 'Running '), button('Stop', () => hand(place, '/calls/' + chat + '-' + call + '/stop', 'POST')))
+    acts.append(el('div', 'soft cur', 'Running '), button('Stop', async () => { await commit(OP.endScript, '', call); await hand(place, '/calls/' + chat + '-' + call + '/stop', 'POST') }))
   }
   return box
 }

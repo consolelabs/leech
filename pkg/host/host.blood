@@ -359,7 +359,7 @@ pub fn open(room: Room, id: str, words: Words) -> Talk needs { std.sys.Fs, std.s
     let l = leech.Leech.new()
     for row in log.take_rows() { l.load(row.seq, row.bytes)? }
     let old: Vec<u64> = []
-    for o in l.calls() { old.push(o.call) }
+    for o in l.calls() { old.push(o.call); if o.script is .Some(s) { old.push(s) } }
     // Whatever was on its way when leech last closed is asked for again.
     leech.hand.drop_asks(room.asks(id))?
     Talk {
@@ -439,14 +439,25 @@ fn Talk.own_done(mut c: Talk, own: Own, text: str) needs { std.sys.Fs } fails { 
 }
 
 /// Sends, listens, runs and saves: whatever is next, without waiting for it.
-pub fn Talk.step(mut c: Talk, h: Host) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env } fails { std.sys.IoError, std.os.Errno, clot.Error, clot.file.Unusable, leech.Error } {
+pub fn Talk.step(mut c: Talk, h: Host) needs { leech.script.Quick, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env } fails { std.sys.IoError, std.os.Errno, clot.Error, clot.file.Unusable, leech.Error } {
     c.ticks = c.ticks + 1
     if c.own.clone() is .Some(own) { return c.watch(h, own)? }
     if !c.problem.is_empty() { return }
     if c.leech.phase() == .Model { c.model(h)? }
+    else if c.open_call() is .Some(o) && o.need == .Here && o.ask.is_script() { c.script(o.call)? }
     else if c.leech.phase() == .Tools { if c.room.far.clone() is .Some(far) { c.tool_far(h, far)? } else { c.tool()? } }
     // Right away, so a call that needs no answer never looks as if it waits for one.
-    if c.open_call() is .Some(o) && o.need == .Approval && c.awake && !c.old.contains(o.call) && c.goes_ahead(h, o)? { c.keep(c.leech.approve(o.call)?)? }
+    if c.open_call() is .Some(o) && o.need == .Approval && c.awake && !c.is_old(o) && c.goes_ahead(h, o)? { c.keep(c.leech.approve(o.call)?)? }
+}
+
+/// Whether it was there when the chat was opened, or comes from a script that was.
+priv fn Talk.is_old(c: Talk, o: leech.Open) -> bool { c.old.contains(o.call) || if o.script is .Some(s) { c.old.contains(s) } else { false } }
+
+/// Runs a script up to its next calls, which then wait their turn like any others, or to its end.
+priv fn Talk.script(mut c: Talk, call: u64) needs { std.sys.Fs, std.sys.Clock, leech.script.Quick } fails { std.sys.IoError, clot.Error, clot.file.Unusable, leech.Error } {
+    let work = c.leech.work(call, now() * 1000)?
+    let at = work.at
+    c.keep(c.leech.scripted(call, at, leech.script.run(work))?)?
 }
 
 priv fn Talk.goes_ahead(mut c: Talk, h: Host, o: leech.Open) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
@@ -560,6 +571,7 @@ pub fn Talk.stop(mut c: Talk) needs { std.sys.Fs, std.sys.Process } fails { std.
     }
     if c.leech.phase() == .Tools {
         let .Some(o) = c.open_call() else { return }
+        if o.need is .Result | .Check { if c.leech.end_script(o.call)? is .Some(row) { c.keep(row)? } }
         if c.room.far.clone() is .Some(far) {
             // Only its file is being looked for, so now someone is asked.
             if o.need == .Approval { return c.post.drop()? }
@@ -582,7 +594,7 @@ pub fn Talk.stop(mut c: Talk) needs { std.sys.Fs, std.sys.Process } fails { std.
 pub fn Talk.decide(mut c: Talk, yes: bool) needs { std.sys.Fs } fails { std.sys.IoError, clot.Error, clot.file.Unusable, leech.Error } {
     let .Some(o) = c.open_call() else { return }
     c.unsure = .None
-    if !yes { return c.finish(o.call, "The user chose not to run this.", true)? }
+    if !yes { return c.keep(c.leech.refuse(o.call)?)? }
     c.awake = true
     c.keep(c.leech.approve(o.call)?)?
 }
@@ -602,6 +614,7 @@ priv fn Talk.begin(mut c: Talk, mut h: Host, title: str) needs { std.sys.Fs, std
     if !c.leech.is_set_up() {
         let tools: Vec<leech.Tool> = []
         for o in c.room.offers { tools.push(leech.Tool { name: o.tool.name.clone(), description: o.tool.description.clone(), input_schema: o.tool.input_schema.clone(), place: PLACE.clone() }) }
+        if leech.writes_scripts(h.choice.provider) { tools.push(leech.script_tool()) }
         let mine = h.user_home()
         let scene = leech.Scene { app: c.words.app.clone(), reads: c.words.reads.clone(), places: [(PLACE.clone(), c.room.folder.clone())] }
         if c.room.far is .Some(f) {
@@ -626,6 +639,13 @@ priv fn Talk.begin(mut c: Talk, mut h: Host, title: str) needs { std.sys.Fs, std
 
 /// The tool's own name, without the computer's.
 pub fn tool_of(name: str) -> str { if name.starts_with("${PLACE}_") { name[PLACE.len() + 1..name.len()].clone() } else { name.clone() } }
+
+/// The program of a call to `script`.
+pub fn code_of(input: str) -> Option<str> {
+    let parsed = try std.json.Value.parse(input)
+    if parsed is .Ok(v) && v.get_view("code") is .Some(s) { return s.as_str() }
+    .None
+}
 
 pub fn command_of(input: str) -> Option<str> {
     let parsed = try std.json.Value.parse(input)

@@ -291,6 +291,7 @@ struct How { open: bool, waits: bool, runs: bool, snug: bool = false }
 /// What a call did or will do, in a few words: `Ran` and the command, or `Read` and the file.
 fn brief(tool: str, input: str, done: bool) -> (str, str) {
     if tool == "shell" && leech.host.command_of(input) is .Some(c) { return (if done { "Ran" } else { "Run" }, c.trim().split("\n")[0].clone()) }
+    if tool == leech.SCRIPT && leech.host.code_of(input) is .Some(c) { return (if done { "Ran a script" } else { "Script" }, c.trim().split("\n")[0].clone()) }
     let path = leech.host.path_of(input) ?? ""
     if tool == "read_file" && !path.is_empty() { return ("Read", path) }
     if tool == "edit_file" && leech.host.edit_of(input) is .Some(e) {
@@ -309,7 +310,7 @@ priv fn Part.side(mut p: Part, mark: str, text: str, look: str, fill: Fill, cols
 }
 
 /// What the model is told after a no.
-const REFUSED: str = "The user chose not to run this."
+const REFUSED: str = leech.REFUSED
 
 /// How many lines of a result are shown before someone asks for the rest.
 const SHORT: u64 = 10
@@ -376,6 +377,9 @@ fn lay(s: leech.Shown, at: u64, state: How, cols: u64, stamp: u64) -> Part {
                 p.copies.push(text.clone())
                 let first = true
                 for l in text.split("\n") { p.put(2, cells(if first { "$ " } else { "  " }, "hot"), cells(l, ""), cols - 2); first = false }
+            } else if tool == leech.SCRIPT && leech.host.code_of(input) is .Some(code) {
+                p.copies.push(code.clone())
+                for l in code.trim().split("\n") { p.put(2, [], cells(l.replace("\t", "  "), ""), cols - 2) }
             } else if tool == "edit_file" && leech.host.edit_of(input) is .Some(e) {
                 p.put(2, cells("✎ ", "hot"), cells(if e.old.is_empty() { "${e.path} (new file)" } else { e.path.clone() }, ""), cols - 2)
                 if !e.old.is_empty() { p.side("- ", e.old, "hot", .Old, cols) }

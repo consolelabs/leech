@@ -486,7 +486,7 @@ fn Engine.ask_list(mut e: Engine, id: str) needs { std.sys.Fs, std.sys.Process, 
 // ---- what goes on by itself
 
 /// One look at everything that's on its way. True if something has to be drawn again.
-fn Engine.step(mut e: Engine, mut a: App) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Net, ui.desktop.CredentialHost, ui.desktop.Host } {
+fn Engine.step(mut e: Engine, mut a: App) -> bool needs { leech.script.Quick, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Net, ui.desktop.CredentialHost, ui.desktop.Host } {
     let drawn = a.stale
     for i in 0..e.talks.len_linear() {
         if e.talks[i].leech.phase() == .Idle && e.talks[i].own is .None { continue }

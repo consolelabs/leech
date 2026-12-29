@@ -11,6 +11,8 @@ A tool is something the model can ask for. A hand is a small program that runs t
 | `read_file` | A hand, the terminal or the Mac app | On the page | Reads a real file, up to 28,000 bytes at a time |
 | `edit_file` | A hand, the terminal or the Mac app | On the page | Replaces one piece of text in a real file, or creates a file |
 
+| `script` | Where leech runs | Each of its calls does | Runs a short JavaScript program that calls the tools above |
+
 The terminal and the Mac app ask as much as you want, the same for every model:
 
 | Setting | It asks before |
@@ -31,6 +33,29 @@ It's kept in `~/.leech/rules.json`, for the terminal and the Mac app together. I
 `edit_file` changes nothing unless the old text is in the file exactly once, so what you approve is what happens. The file is
 replaced in one step and keeps its permissions. Both file tools take UTF-8 text files of up to 10 MB, and can reach files outside
 the folder by their full path. A link that leads out of the folder is refused, since you approve the path you see.
+
+## Scripts
+
+For work with many steps, the model can write a program that calls the other tools, instead of calling them one at a time:
+
+```js
+const names = (await tools.laptop_shell({ command: 'ls *.md' })).trim().split('\n')
+const texts = await Promise.all(names.map(path => tools.laptop_read_file({ path })))
+return names.filter((_, i) => texts[i].includes('TODO'))
+```
+
+Only what the program returns, or prints with `console.log`, goes back to the model.
+
+- **You approve its calls, not the program.** Each call asks, or doesn't, by the same rules as one the model makes itself. What a
+  program will do can't be told from reading it, since it works out its commands as it runs.
+- **One no ends it.** So does stopping one of its commands. The model is told what had been done by then.
+- **It can reach nothing but the tools.** It has no files, network, modules or timers of its own.
+- **It survives a refresh or a crash.** leech starts it again with the answers it already has, and never runs one of its commands
+  twice.
+- **It's ended** if it computes for too long, uses more than 64 MB, or makes more than 200 calls.
+
+It's in new chats that can reach a computer. Ollama's models and the free ones aren't offered it: small models often get such
+programs wrong.
 
 ## Add a tool
 
