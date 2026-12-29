@@ -190,7 +190,7 @@ The terminal and the Mac app also read keys from the environment: `ANTHROPIC_API
 ### Not yet
 
 - [ ] Folders on other computers in the terminal and the Mac app. Run `leech` over SSH instead
-- [ ] Signing in to OpenCode, or using a Claude plan. Both take a key for now
+- [ ] Signing in to OpenCode without a key. OpenCode has no documented way for apps like leech to offer that yet
 - [ ] Moving a chat between the browser and the terminal
 - [ ] Switching models inside a chat
 
