@@ -22,6 +22,11 @@ export async function until(what, check, ms = 15000) {
   }
 }
 
+// Linux frees a hand's port a few milliseconds after the hand is gone, so one started again at once can't have it.
+export const unused = port => until('port ' + port + ' is free', () => new Promise(r => {
+  const s = createServer().on('error', () => r(false)).listen(port, '127.0.0.1', () => s.close(() => r(true)))
+}))
+
 export function certificate(...hosts) {
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=' + hosts[0], '-addext', 'subjectAltName=' + hosts.map(h => 'DNS:' + h), '-keyout', join(dir, 'k'), '-out', join(dir, 'c')], { stdio: 'ignore' })
   return { key: readFileSync(join(dir, 'k')), cert: readFileSync(join(dir, 'c')) }

@@ -7,7 +7,7 @@ import { createServer } from 'node:https'
 import { connect } from 'node:net'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
-import { certificate, choose, chosen, click, close, dir, enter, folder, here, launch, openTab, page, refresh, shot, shows, sleep, tell, until, use } from './harness.mjs'
+import { certificate, choose, chosen, click, close, dir, enter, folder, here, launch, openTab, page, refresh, shot, shows, sleep, tell, until, unused, use } from './harness.mjs'
 
 const HOSTS = ['api.openai.com', 'auth.openai.com', 'api.deepseek.com', 'api.z.ai', 'opencode.ai']
 const seen = [], script = [], logins = []
@@ -57,6 +57,7 @@ await new Promise(r => proxy.on('listening', r))
 
 let hand
 async function startHand(...flags) {
+  await unused(8377)
   const env = { ...process.env, https_proxy: 'http://127.0.0.1:' + proxy.address().port, CURL_CA_BUNDLE: join(dir, 'c') }
   hand = spawn(join(here, '../dist/leech-hand'), [...flags, folder, join(here, '../dist')], { env, stdio: ['ignore', 'ignore', 'pipe'] })
   return new Promise((ok, fail) => { let out = ''; hand.on('exit', c => fail(new Error('hand exited ' + c + ' ' + out))); hand.stderr.on('data', d => { out += d; const m = out.match(/http:\S+/); if (m) ok(m[0]) }) })
