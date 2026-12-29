@@ -84,7 +84,20 @@ Install leech there first. **Add hand** in the page has these commands ready to 
 ends:
 
 ```sh
-ssh -t -L 8379:127.0.0.1:8379 you@server .leech/bin/leech-hand --name server --port 8379 /srv
+ssh -t -L 8379:127.0.0.1:8379 you@server .leech/bin/leech-hand --name server --port 8379 some/folder
+```
+
+The folder is looked for in your home folder on the server, unless it starts with `/`. Your user there has to be able to write in
+it, because the hand keeps its records in `.leech` inside.
+
+Closing SSH, or pressing Ctrl-C, stops the hand. A command that was already running goes on. Run the same command again and
+add the new link: the page picks up the result.
+
+If your computer changes networks or loses the connection without closing it, the server may not notice, and the old hand keeps
+the port. The new one then says the port is taken. Stop the old one, along with your other hands on that server, and try again:
+
+```sh
+ssh you@server pkill -x leech-hand
 ```
 
 **Over Tailscale.** Run this on the other computer. It prints a second link, which starts with `https://` and ends in your tailnet's
@@ -102,8 +115,11 @@ another hand: start that one with `--hands https://….trycloudflare.com`.
 
 If a hand serves the page too, its shared link opens leech itself, so you can use it from a phone or tablet.
 
-So far both kinds of sharing have only been tested with stand-ins for the two programs, and the SSH command hasn't been run
-against a real server.
+The SSH command has been tested with a real OpenSSH server, but one on the same Linux machine, in a network of its own: not over a
+real network, and not from a Mac. From the page in headless Chrome, with and without `--origin`, that covered the hand's tools,
+running and stopping commands, and closing SSH and opening it again. The page for `--origin` was served by a stand-in for the site,
+so Chrome's question about reaching this computer hasn't been tested over SSH. Both kinds of sharing have only been tested with
+stand-ins for the two programs, not with Tailscale or Cloudflare.
 
 ### Reach companies that turn browsers away
 
