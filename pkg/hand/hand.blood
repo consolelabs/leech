@@ -231,7 +231,10 @@ pub fn main() -> u8 needs { std.sys.Env } fails { std.sys.IoError, std.os.Errno,
         }
         let records = "$folder/.leech"
         if is_link(records) { std.sys.Stdio.eprintln("$records is a link, so leech won't use it. Remove it first."); return 2 }
-        std.sys.Fs.make_dir_all(records)?
+        try { std.sys.Fs.make_dir_all(records)? } catch {
+            std.sys.IoError { path: _, kind: .Denied } => { std.sys.Stdio.eprintln("You can't write in $folder, and leech keeps its records there. Pick another folder."); return 1 }
+            std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
+        }
         drop_asks("$records/.asks")?
         let others: Vec<str> = []
         for o in a.hands.split(",") {
@@ -245,6 +248,14 @@ pub fn main() -> u8 needs { std.sys.Env } fails { std.sys.IoError, std.os.Errno,
                 std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
             }
         }
+        // A relayed request holds a whole chat.
+        let limits = http.ServeOptions { config: http.Config { max_body: if a.relay { 64 << 20 } else { 1 << 20 } } }
+        // Before the link is printed, so it's never a link to nothing.
+        let listener = try { http.listen_on(limits.addr, a.port)? } catch {
+            std.sys.IoError { path: _, kind: .Other { code } } if code == std.os.EADDRINUSE => { std.sys.Stdio.eprintln("Port ${a.port} is taken, maybe by a hand that's still running. Stop that one, or pick another port with --port."); return 1 }
+            std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
+        }
+        defer { std.sys.Net.close_quiet(move listener) }
         let token = std.enc.hex_str(std.sys.Random.bytes(16)?.view_of())
         let page = if a.paths.len() == 2 { a.paths[1].clone() } else { "" }
         std.sys.Stdio.eprintln("Approved commands run in $folder")
@@ -256,9 +267,7 @@ pub fn main() -> u8 needs { std.sys.Env } fails { std.sys.IoError, std.os.Errno,
         }
         let home = std.sys.Env.var("HOME") ?? ""
         let config = Config { home, shared, others, name: a.name.clone(), folder, records, page, token, port: a.port, origin: a.origin.clone(), offers, relay: a.relay }
-        // A relayed request holds a whole chat.
-        let limits = http.ServeOptions { config: http.Config { max_body: if a.relay { 64 << 20 } else { 1 << 20 } } }
-        provide { FixedSetup(config), Hand } { http.serve_with(a.port, limits, |_| .Continue)? }
+        provide { FixedSetup(config), Hand } { http.serve_on(listener, limits, |_| .Continue)? }
     }
     0
 }
