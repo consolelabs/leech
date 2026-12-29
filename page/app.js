@@ -86,8 +86,7 @@ page.relay = () => [...hands.values()].find(h => h.relay)
 page.changed = p => { if (p) problem = ''; render(); wake() }
 page.guide = relay => guide(relay)
 page.picked = (id, name) => {
-  if (state.set_up && !leech.text(OP.fits, JSON.stringify({ provider: id, model: name })).includes('true')) { pick(id, name); return go(crypto.randomUUID()) }
-  nextModel = state.set_up && name !== state.model ? name : ''
+  next = state.set_up && (id !== state.provider || name !== state.model) ? { provider: id, model: name } : null
   pick(id, name)
   problem = ''
   render()
@@ -95,11 +94,12 @@ page.picked = (id, name) => {
 }
 const relay = page.relay
 // Picked for the next message, which is what makes it count.
-let nextModel = ''
-// Whom the next message goes to.
-const provider = () => company(state.set_up ? state.provider : picked.provider) ?? { id: '', name: state.provider === 'free' ? free.name : state.provider, ways: [], models: [] }
-const model = () => state.set_up ? nextModel || state.model : picked.model
-const facts = () => state.set_up && !nextModel ? state.facts : page.facts(provider().id, model())
+let next = null
+// Whom the next request goes to: whoever this chat is with, or was just picked for its next message.
+const whom = () => !state.set_up ? picked : state.phase === 'Idle' && next ? next : state
+const provider = () => company(whom().provider) ?? { id: '', name: whom().provider === 'free' ? free.name : whom().provider, ways: [], models: [] }
+const model = () => whom().model
+const facts = () => whom() === state ? state.facts : page.facts(whom().provider, whom().model)
 
 const RETRY = new Set([408, 429, 500, 502, 503, 504, 529])
 
@@ -536,7 +536,7 @@ $('stop').onclick = e => { if (e.detail > 1) return; stop(); $('text').focus() }
 $('model').onclick = () => {
   if (!state.set_up && !usable()) return openSettings('companies')
   $('models-note').hidden = !state.set_up
-  $('models-note').textContent = 'Another model from ' + provider().name + ' can go on with this chat from your next message. Any other starts a new chat.'
+  $('models-note').textContent = 'A model you pick answers from your next message. If it\'s not from ' + (company(state.provider)?.name ?? 'the same company') + ', all of this chat goes to its company then.'
   openModels()
 }
 $('effort').onchange = () => { nextEffort = $('effort').value; if (!state.set_up || nextEffort) picked.effort = nextEffort; saveUsed(); render() }
@@ -720,8 +720,8 @@ $('say').onsubmit = async e => {
       $('text').value = ''
       try {
         await begin(words || attached[0].name)
-        await commit(OP.say, JSON.stringify({ ...out, effort: facts().efforts.includes(nextEffort) ? nextEffort : '', model: nextModel }))
-        nextModel = ''
+        await commit(OP.say, JSON.stringify({ ...out, effort: facts().efforts.includes(nextEffort) ? nextEffort : '', to: next && { ...next, old: !!company(state.provider) && ready(company(state.provider)) } }))
+        next = null
       } catch (error) { $('text').value = words; throw error }
       nextEffort = ''
       picks.clear()

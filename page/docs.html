@@ -65,7 +65,7 @@
 
 <section id="models">
 <h1>Models</h1>
-<p>Pick a company and a model when a chat starts. The chat keeps them. You can type any model name, not only the suggested ones, and turn off the ones you don't want to see.</p>
+<p>Pick a company and a model when a chat starts. You can pick another inside the chat too, and it answers from your next message. If it's from another company, that one gets the whole chat. You can type any model name, not only the suggested ones, and turn off the ones you don't want to see.</p>
 <div class="tw"><table>
 <tr><th>Company</th><th>What you need</th></tr>
 <tr><td>Free model</td><td>Nothing. GLM-4.7 Flash or eight others, up to a daily limit</td></tr>
@@ -188,7 +188,7 @@ npx wrangler@4 deploy</pre><button data-copy>copy</button></div>
 <ul>
 <li>An approved command can do anything you can. The folder is where it starts, not a sandbox.</li>
 <li>The terminal and the Mac app don't ask before commands and changes unless you type <code>/ask</code>.</li>
-<li>What a tool reads or prints goes to the company whose model you use.</li>
+<li>What a tool reads or prints goes to the company whose model you use. Once you switch a chat to another company, that one gets all of it, from the beginning.</li>
 <li>In the browser, your key stays in the tab's session storage.</li>
 <li>The hand listens only on this computer unless you start it with <code>--share</code>, and always needs the token in its link.</li>
 <li>In the terminal, a key is only saved if you choose to. Then it's in <code>~/.leech/keys.json</code>, unencrypted and readable only by you.</li>

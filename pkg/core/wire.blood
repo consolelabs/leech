@@ -159,6 +159,60 @@ priv fn reply_message(format: Format, content: str) -> str {
     }
 }
 
+/// A reply that another company's model wrote: its words and its calls, without its thinking.
+priv fn rewritten(format: Format, text: str, calls: [Call]) -> str {
+    let said = std.json.encode(if text.is_empty() && calls.is_empty() { "(nothing)" } else { text.clone() })
+    let quiet = text.is_empty() && !calls.is_empty()
+    let parts: Vec<str> = []
+    if format is .Claude | .Messages && !quiet { parts.push("{\"type\":\"text\",\"text\":$said}") }
+    if format is .Responses && !quiet { parts.push("{\"type\":\"message\",\"role\":\"assistant\",\"content\":$said}") }
+    for c in calls {
+        let id = std.json.encode(c.ask.tool_use_id)
+        let name = std.json.encode(c.ask.name)
+        parts.push(match format {
+            .Claude | .Messages => "{\"type\":\"tool_use\",\"id\":$id,\"name\":$name,\"input\":${c.ask.input}}",
+            .Responses => "{\"type\":\"function_call\",\"call_id\":$id,\"name\":$name,\"arguments\":${std.json.encode(c.ask.input)}}",
+            .Chat => "{\"id\":$id,\"type\":\"function\",\"function\":{\"name\":$name,\"arguments\":${std.json.encode(c.ask.input)}}}",
+        })
+    }
+    let all = std.text.join(parts, ",")
+    match format {
+        .Claude | .Messages => "{\"role\":\"assistant\",\"content\":[$all]}",
+        .Responses => all,
+        .Chat => "{\"role\":\"assistant\",\"content\":${if quiet { "null" } else { said }}${if calls.is_empty() { "" } else { ",\"tool_calls\":[$all]" }}}",
+    }
+}
+
+// The same three as plain text, for a model that takes no reply without thinking.
+
+priv fn told_message(text: str, extras: [Extra]) -> str {
+    let words: Vec<str> = ["The user said:"]
+    for e in extras { words.push(if e.kind == .Image { "(a picture, ${e.name}, that isn't here anymore)" } else { told(e) }) }
+    words.push(text.clone())
+    std.text.join(words, "\n")
+}
+
+priv fn told_reply(text: str, calls: [Call]) -> str {
+    let words: Vec<str> = ["The model before you said:"]
+    if !text.is_empty() { words.push(text.clone()) }
+    for c in calls { words.push("(It called ${c.ask.name} with ${c.ask.input})") }
+    std.text.join(words, "\n")
+}
+
+priv fn told_results(calls: [Call]) -> str {
+    let out: Vec<str> = []
+    for c in calls { if c.answer is .Some(a) { out.push("${if a.is_error { "Error from" } else { "Result of" }} ${c.ask.name}:\n${a.text}") } }
+    std.text.join(out, "\n\n")
+}
+
+/// DeepSeek turns down a chat with tools in which a reply has no thinking of its own.
+priv fn wants_thinking(a: Author) -> bool {
+    let parts = a.model.split("/")
+    parts[parts.len() - 1].starts_with("deepseek")
+}
+
+priv fn model_in(params: str) -> str { str_at(std.json.Value.parse(params) ?? std.json.Value.Null, "model") }
+
 /// Every result of one reply, in the order the model asked.
 priv fn results_message(format: Format, calls: [Call]) -> str {
     let out = ""

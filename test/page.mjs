@@ -195,7 +195,7 @@ try {
   await shows('A black square.')
   const saw = await sent(asked)
   assert.ok(JSON.stringify(saw).includes('image_url'))
-  await page('document.querySelector("#model").click()'); await shows('Another model from GLM can go on with this chat'); await shot('p14-switch')
+  await page('document.querySelector("#model").click()'); await shows('If it\'s not from GLM, all of this chat goes to its company'); await shot('p14-switch')
   await page('document.querySelector("#models").close()')
   await pickModel('glm-5.4'); await pickModel('glm-6-secret')
   assert.match(await page('document.querySelector("#model").textContent'), /^glm-6-secret/)

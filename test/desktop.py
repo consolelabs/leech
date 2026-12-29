@@ -78,11 +78,13 @@ def more():
     os.chmod(BIN + '/osascript', 0o755)
     done = {'type': 'response.completed', 'response': {'usage': {'input_tokens': 1, 'output_tokens': 1}}}
     script[:] = [says('With a saved key.'), {'events': [{'type': 'response.output_item.done', 'output_index': 0, 'item': {'type': 'message', 'role': 'assistant', 'content': [{'type': 'output_text', 'text': 'No effort.'}]}}, done]}]
-    out = drive(['use glm glm-5.4', 'new', 'effort max', 'focus', 'cmd v', 'state', 'type what is this', 'send', 'wait With a saved key', 'wait idle', 'use openai gpt-plan', 'state', 'type Hi', 'send', 'wait No effort', 'wait idle'])
+    out = drive(['use glm glm-5.4', 'new', 'effort max', 'focus', 'cmd v', 'state', 'type what is this', 'send', 'wait With a saved key', 'wait idle', 'use openai gpt-plan', 'state', 'type Hi', 'send', 'wait No effort', 'wait idle', 'say'])
     first, second = seen[-2], seen[-1]
     assert first['headers']['Authorization'] == 'Bearer glm-saved-by-the-terminal' and first['json']['reasoning_effort'] == 'max', first
     assert '-picture-' in out and 'data:image/png;base64,' in json.dumps(first['json']['messages'][-1]), out
     assert second['headers']['Authorization'] == 'Bearer openai-saved' and second['json']['model'] == 'gpt-plan' and second['json']['reasoning'].get('effort') != 'max', second
+    # It's the same chat, which goes to the other company.
+    assert 'From here on, gpt-plan answers.' in out and 'With a saved key.' in second['body'] and 'data:image/png;base64,' in second['body'], out
     os.remove(HOME + '/.leech/keys.json'); os.remove(BIN + '/osascript')
     # A model that's turned off isn't offered, here or in the terminal.
     drive(['offer', shot('offer'), 'query glm-5.3', 'go', 'escape', 'models', shot('models-off')], env)

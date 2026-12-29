@@ -95,11 +95,22 @@ In `Tools`, each open call says what it needs:
 of four formats. The chat's first row saves which company, model and format it uses, so a later change to the list doesn't
 change old chats.
 
-Another model of the same company can take over. `say_to` saves that as a `Switched` entry, in the row of the message it's for,
+Another model can take over. `say_to` saves that as a `Switched` entry, in the row of the message it's for,
 with the start of the new model's requests. The first row, the tools and every saved reply stay as they are. Claude and OpenAI
 leave out the thinking their models can't read by themselves. If the new model can't look at pictures, or the old one couldn't,
 the messages are written again from the history. Only the history goes into them, because Claude rejects a chat whose earlier
-messages change. A leech from before this can't open a chat with a `Switched` in it. `fits` says which models can take over.
+messages change. A leech from before this can't open a chat with a `Switched` in it.
+
+If the new model is from another company, `retell` also writes the messages again, in the new format:
+
+- Its own earlier replies stay as they came. Those of others keep their words and calls, and lose their thinking.
+- Calls that came from elsewhere get new IDs, because companies disagree on what an ID may look like.
+- DeepSeek wants thinking with every earlier reply. It gets everything up to the last reply of others as one text instead.
+- Once a summary by another company takes the place of the beginning, Claude's replies from before it lose their thinking too.
+  Claude only accepts thinking after exactly the messages it came from.
+
+If the chat is over the new model's `shorten_at`, the switch waits, and the old model writes a summary first. If it can't be
+asked, for lack of a key, the new model is.
 
 | Format | Used by |
 | --- | --- |

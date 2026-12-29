@@ -305,7 +305,7 @@ priv fn Chat.enter(mut c: Chat, mut a: App) -> Next needs { std.sys.Fs, std.sys.
     .Stay
 }
 
-priv fn Chat.send(mut c: Chat, mut a: App, text: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, clot.Error, clot.file.Unusable, leech.Error } {
+priv fn Chat.send(mut c: Chat, mut a: App, text: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env } fails { std.sys.IoError, clot.Error, clot.file.Unusable, leech.Error } {
     if !a.shelf.read && (text.contains("\u{24}") || text.starts_with("/")) { a.fill_shelf()? }
     let out = leech.host.outgoing(a.room.folder, a.shelf.skills, c.picks, text)
     if !out.why.is_empty() { c.talk.note = out.why; return }
@@ -356,7 +356,7 @@ priv fn Chat.act(mut c: Chat, mut a: App, name: str, rest: str) -> Next needs { 
         else if levels.contains(rest) { c.think(mut a, rest) }
         else { c.dialog = .Some(effort_box(levels, c.effort(a), !c.talk.leech.is_set_up())) }
     }
-    else if name == "models" { if rest.is_empty() { c.dialog = .Some(a.models_box()?) } else { return c.choose(mut a, rest) } }
+    else if name == "models" { if rest.is_empty() { c.dialog = .Some(a.models_box()?) } else { c.choose(mut a, rest); return .Stay } }
     .Stay
 }
 
@@ -375,13 +375,14 @@ priv fn Chat.think_next(mut c: Chat, mut a: App) {
     c.think(mut a, levels[(at + 1) % levels.len()].clone())
 }
 
-/// Switches to a model, named as `company/model` or just `model`. A chat that has begun goes on with another model
-/// of the same company from the next message. For any other, it's left for a new one.
-priv fn Chat.choose(mut c: Chat, mut a: App, name: str) -> Next {
+/// Switches to a model, named as `company/model` or just `model`. A chat that has begun goes on with it from the next
+/// message.
+priv fn Chat.choose(mut c: Chat, mut a: App, name: str) {
     a.host.choose(name, a.host.company(c.talk).id)
-    if !c.talk.switch(a.host.choice) { return .New }
-    if !c.talk.to.is_empty() { c.talk.note = "${c.talk.to} answers from your next message." }
-    .Stay
+    let was = c.talk.leech.provider()
+    c.talk.switch(a.host.choice)
+    let .Some(t) = c.talk.to else { return }
+    c.talk.note = if t.provider == was { "${t.model} answers from your next message." } else { "Your next message sends this whole chat to ${a.host.company(c.talk).name}." }
 }
 
 // ---- dialogs
@@ -397,7 +398,7 @@ priv fn Chat.in_dialog(mut c: Chat, mut a: App, key: leech.host.Key) -> Next nee
         if d.kind == .Key { c.typed_key(d); return .Stay }
         if d.at < n { return c.chose(mut a, d, found[d.at])? }
         let typed = d.query.text.trim()
-        if d.kind == .Models && !typed.is_empty() { c.dialog = .None; return c.choose(mut a, typed) }
+        if d.kind == .Models && !typed.is_empty() { c.dialog = .None; c.choose(mut a, typed); return .Stay }
         return .Stay
     }
     if n > 0 {
@@ -427,7 +428,7 @@ priv fn Chat.chose(mut c: Chat, mut a: App, d: Dialog, e: Entry) -> Next needs {
     let value = e.value.clone()
     match d.kind {
         .Commands => { return c.act(mut a, value, "")? }
-        .Models => { return c.choose(mut a, value) }
+        .Models => { c.choose(mut a, value); return .Stay }
         .Chats => { return if value == c.talk.id { .Stay } else { .Open { id: value } } }
         .Effort => c.think(mut a, value),
         .Skills => { c.draft.insert("$value "); }
@@ -493,7 +494,7 @@ priv fn Chat.login(mut c: Chat, mut a: App) -> Next needs { std.sys.Fs, std.sys.
     c.dialog = .None
     c.talk.problem = ""
     c.talk.note = "Signed in with ChatGPT."
-    if a.host.company(c.talk).id != "openai" { return c.choose(mut a, "openai") }
+    if a.host.company(c.talk).id != "openai" { c.choose(mut a, "openai"); return .Stay }
     .Stay
 }
 

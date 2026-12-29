@@ -19,6 +19,8 @@ fn plain_reply(format: Format, text: str) -> Reply {
     .Whole { content, stop: "end_turn", uses: [], used: 200, wrote: 10 }
 }
 
+fn to(provider: str, model: str) -> To { To { provider: provider.clone(), model: model.clone() } }
+
 /// What a request says after its model, its settings and its instructions.
 fn messages_of(l: Leech) -> str { l.messages.clone() }
 
@@ -31,7 +33,7 @@ test "another model of the same company goes on with the chat as it was" {
         let l = begun(who, first, "high", mut rows)?
         keep(mut l, mut rows, l.say("list my files")?)?
         keep(mut l, mut rows, l.reply(thoughtful(l.format()))?)?
-        assert (try l.say_to(other, "wait", [], "")) is .Err(.Busy)
+        assert (try l.say_to(to(who, other), "wait", [], "")) is .Err(.Busy)
         let call = l.calls()[0].call
         keep(mut l, mut rows, l.approve(call)?)?
         keep(mut l, mut rows, l.finish(call, Answer { text: "a", is_error: false })?)?
@@ -42,7 +44,7 @@ test "another model of the same company goes on with the chat as it was" {
 
         // One row, so a switch is never saved without the message it was made for.
         let count = rows.len()
-        keep(mut l, mut rows, l.say_to(other, "and now?", [], "")?)?
+        keep(mut l, mut rows, l.say_to(to(who, other), "and now?", [], "")?)?
         assert rows.len() == count + 1
         assert l.model() == other && l.provider() == who && l.effort() == "high" && l.tools() == tools
         assert l.shown().to_vec().contains(.Switched { model: other.clone() })
@@ -55,27 +57,10 @@ test "another model of the same company goes on with the chat as it was" {
 
         // And back again, as if nothing had happened.
         keep(mut l, mut rows, l.reply(plain_reply(l.format(), "Still one."))?)?
-        keep(mut l, mut rows, l.say_to(first, "sure?", [], "max")?)?
+        keep(mut l, mut rows, l.say_to(to(who, first), "sure?", [], "max")?)?
         assert l.model() == first && l.effort() == "max"
         assert reopen(rows, rows.len())?.request()? == l.request()?
         assert reopen(rows, rows.len())?.shown() == l.shown()
-    }
-}
-
-test "a chat goes on only with models that can read it" {
-    let rows: Vec<Saved> = []
-    assert !Leech.new().fits("claude", "claude-opus-5-6")
-    for (who, model, to, other, fits) in [
-        ("claude", "claude-opus-5-6", "claude", "claude-sonnet-5-6", true), ("claude", "claude-opus-5-6", "openai", "gpt-6-luna", false),
-        ("claude", "claude-opus-5-6", "zen", "claude-opus-5-6", false), ("claude", "claude-opus-5-6", "claude", "", false),
-        ("zen", "claude-opus-5-6", "zen", "gpt-6.3-astra", false), ("zen", "glm-5.3", "zen", "kimi-k3.1-pro", true),
-        // Signed thinking stays with whoever made the model.
-        ("openrouter", "z-ai/glm-5.4", "openrouter", "z-ai/glm-5.3", true), ("openrouter", "z-ai/glm-5.4", "openrouter", "anthropic/claude-opus-5.6", false),
-        ("go", "qwen4-max", "go", "minimax-m4", false), ("free", "gemma-4-26b-a4b-it", "free", "gpt-oss-20b", true),
-    ] {
-        let l = begun(who, model, "", mut rows)?
-        assert l.fits(to, other) == fits
-        if who == to && !fits && !other.is_empty() { assert (try l.say_to(other, "hi", [], "")) is .Err(.OtherModel) }
     }
 }
 
@@ -90,9 +75,9 @@ test "a model that can't look at pictures is told there was one, and the next on
     keep(mut l, mut rows, l.reply(plain_reply(.Chat, "A cat."))?)?
     let seen = messages_of(l)
     assert seen.contains("QUJD")
-    assert (try l.say_to("glm-5.3", "and this?", [picture()], "")) is .Err(.NoImages)
+    assert (try l.say_to(to("glm", "glm-5.3"), "and this?", [picture()], "")) is .Err(.NoImages)
 
-    keep(mut l, mut rows, l.say_to("glm-5.3", "sure?", [], "")?)?
+    keep(mut l, mut rows, l.say_to(to("glm", "glm-5.3"), "sure?", [], "")?)?
     let blind = messages_of(l)
     assert !blind.contains("QUJD") && blind.contains("a.png") && blind.contains("left out")
     // The rest is the same, results included.
@@ -100,7 +85,7 @@ test "a model that can't look at pictures is told there was one, and the next on
     assert reopen(rows, rows.len())?.request()? == l.request()?
 
     keep(mut l, mut rows, l.reply(plain_reply(.Chat, "Yes."))?)?
-    keep(mut l, mut rows, l.say_to("glm-5.4", "and you?", [picture()], "")?)?
+    keep(mut l, mut rows, l.say_to(to("glm", "glm-5.4"), "and you?", [picture()], "")?)?
     assert messages_of(l).starts_with(seen)
     assert reopen(rows, rows.len())?.request()? == l.request()?
 }
@@ -110,7 +95,7 @@ test "a refusal takes back the message, not the switch" {
     let l = begun("glm", "glm-5.4", "", mut rows)?
     keep(mut l, mut rows, l.say_with("look", [picture()], "")?)?
     keep(mut l, mut rows, l.reply(plain_reply(.Chat, "A cat."))?)?
-    keep(mut l, mut rows, l.say_to("glm-5.3", "something bad", [], "")?)?
+    keep(mut l, mut rows, l.say_to(to("glm", "glm-5.3"), "something bad", [], "")?)?
     keep(mut l, mut rows, l.reply(.Unusable { reason: "No.", refused: true })?)?
     assert l.model() == "glm-5.3" && !messages_of(l).contains("something bad") && messages_of(l).contains("left out")
     keep(mut l, mut rows, l.say("something good")?)?
@@ -120,8 +105,8 @@ test "a refusal takes back the message, not the switch" {
 test "a switch keeps the effort only if the next model has it" {
     let rows: Vec<Saved> = []
     let l = begun("claude", "claude-opus-5-6", "xhigh", mut rows)?
-    assert (try l.say_to("claude-opus-4-6", "hi", [], "xhigh")) is .Err(.BadEffort)
-    keep(mut l, mut rows, l.say_to("claude-opus-4-6", "hi", [], "")?)?
+    assert (try l.say_to(to("claude", "claude-opus-4-6"), "hi", [], "xhigh")) is .Err(.BadEffort)
+    keep(mut l, mut rows, l.say_to(to("claude", "claude-opus-4-6"), "hi", [], "")?)?
     assert l.effort() == "medium" && l.request()?.contains("\"output_config\":{\"effort\":\"medium\"}")
 }
 
@@ -136,7 +121,153 @@ test "a shortened chat can be switched" {
     keep(mut l, mut rows, l.reply(plain_reply(.Chat, "It was about a cat."))?)?
     keep(mut l, mut rows, l.reply(.Whole { content: "{\"role\":\"assistant\",\"content\":\"ok\"}", stop: "end_turn", uses: [], used: 50, wrote: 1 })?)?
     let before = messages_of(l)
-    keep(mut l, mut rows, l.say_to("glm-5.3", "next", [], "")?)?
+    keep(mut l, mut rows, l.say_to(to("glm", "glm-5.3"), "next", [], "")?)?
     assert messages_of(l).starts_with(before) && before.contains("This is your summary") && l.usage().limit == 150
     assert reopen(rows, rows.len())?.request()? == l.request()?
+}
+
+/// Everyone, in every format, by way of a model that takes pictures or none.
+const SIDES: [(str, str); 6] = [("claude", "claude-opus-5-6"), ("openai", "gpt-6.2-sol"), ("glm", "glm-5.4"), ("deepseek", "deepseek-v4-pro"), ("openrouter", "z-ai/glm-5.4"), ("openrouter", "anthropic/claude-opus-5.6")]
+
+/// A message, a reply with thinking and two calls, their results and an answer.
+fn worked(mut l: Leech, mut rows: Vec<Saved>, text: str) fails { Error } {
+    keep(mut l, mut rows, l.say(text)?)?
+    keep(mut l, mut rows, l.reply(thoughtful(l.format()))?)?
+    let call = l.calls()[0].call
+    keep(mut l, mut rows, l.approve(call)?)?
+    keep(mut l, mut rows, l.finish(call, Answer { text: "a.txt", is_error: false })?)?
+    keep(mut l, mut rows, l.reply(plain_reply(l.format(), "One file."))?)?
+}
+
+/// A request that's sound, holds these words, and is the same when the chat is opened again after any row.
+fn sound(l: Leech, rows: Vec<Saved>, words: [str]) -> str fails { Error } {
+    let r = l.request()?
+    assert (try std.json.Value.parse(r)) is .Ok(_)
+    for w in words { assert r.contains(w) }
+    assert reopen(rows, rows.len())?.request()? == r
+    r
+}
+
+test "a chat goes from any company to any other and back" {
+    for (a, m) in SIDES { for (b, n) in SIDES {
+        if a == b && m == n { continue }
+        let rows: Vec<Saved> = []
+        let l = begun(a, m, "", mut rows)?
+        worked(mut l, mut rows, "list my files")?
+        let before = messages_of(l)
+        keep(mut l, mut rows, l.say_to(to(b, n), "and now?", [], "")?)?
+        assert l.provider() == b && l.model() == n && l.way() is .Some(_)
+        let there = sound(l, rows, ["list my files", "laptop_shell", "a.txt", "There is no tool called gone.", "One file.", "and now?", "You are a helpful agent."])?
+        // Nobody gets thinking they can't read, nor an ID in someone else's shape.
+        for not in ["\"hm\"", "s1", "encrypted_content\":\"abc", "\"t1\"", "\"t2\""] { assert !there.contains(not) }
+        // Those that need thinking with every reply get none of the older ones as a reply.
+        assert there.contains("This chat began with another model") == (b == "deepseek")
+        assert b != "deepseek" || !messages_of(l).contains("\"assistant\"")
+
+        keep(mut l, mut rows, l.reply(thoughtful(l.format()))?)?
+        let call = l.calls()[0].call
+        keep(mut l, mut rows, l.approve(call)?)?
+        keep(mut l, mut rows, l.finish(call, Answer { text: "b.txt", is_error: false })?)?
+        let on = sound(l, rows, ["b.txt"])?
+        assert on.starts_with(there[0..there.len() - 2])
+        keep(mut l, mut rows, l.reply(plain_reply(l.format(), "Two files."))?)?
+
+        // Back with the first, its own replies are as they came, thinking included.
+        keep(mut l, mut rows, l.say_to(to(a, m), "sure?", [], "")?)?
+        let back = sound(l, rows, ["One file.", "b.txt", "Two files.", "sure?"])?
+        if a == "deepseek" { assert !back.contains("\"hm\"") } else { assert messages_of(l).starts_with(before) }
+        keep(mut l, mut rows, l.reply(plain_reply(l.format(), "Sure."))?)?
+        keep(mut l, mut rows, l.say("bye")?)?
+        assert sound(l, rows, ["Sure.", "bye"])?.starts_with(back[0..back.len() - 2])
+    } }
+}
+
+/// A chat of 200 tokens, which is more than the next model is given.
+fn long_chat(who: str, model: str, mut rows: Vec<Saved>) -> Leech fails { Error } {
+    let l = Leech.new()
+    keep(mut l, mut rows, l.set_up(Setup { provider: who.clone(), model: model.clone(), tools: kit() })?)?
+    worked(mut l, mut rows, "list my files")?
+    keep(mut l, mut rows, l.say("tell me more")?)?
+    let r = thoughtful(l.format())
+    let .Whole { content, stop, uses, .. } = r else { return l }
+    keep(mut l, mut rows, l.reply(.Whole { content: content.clone(), stop: stop.clone(), uses: uses.clone(), used: 30000, wrote: 10 })?)?
+    let call = l.calls()[0].call
+    keep(mut l, mut rows, l.finish(call, Answer { text: "c.txt", is_error: false })?)?
+    keep(mut l, mut rows, l.reply(.Unusable { reason: "You stopped this.", refused: false })?)?
+    l
+}
+
+fn a_summary(l: Leech) -> Reply { if l.format() == .Claude { .Summary { block: SUMMARY.clone() } } else { plain_reply(l.format(), "They said one") } }
+
+test "a chat that's too long for the next model is shortened by the one before" {
+    for (who, model) in SIDES {
+        let rows: Vec<Saved> = []
+        let l = long_chat(who, model, mut rows)?
+        let before = l.head.clone()
+        keep(mut l, mut rows, l.say_to(to("free", "glm-4.7-flash"), "next, please", [], "")?)?
+        // Still with the one before, which is asked for a summary and nothing else.
+        assert l.shortening() && l.model() == model && l.provider() == who
+        let ask = sound(l, rows, ["list my files"])?
+        assert ask.starts_with(before) && !ask.contains("next, please")
+        assert reopen(rows, rows.len())?.shortening()
+        keep(mut l, mut rows, l.reply(a_summary(l))?)?
+        assert !l.shortening() && l.model() == "glm-4.7-flash" && l.phase() == .Model
+        let r = sound(l, rows, ["This is a summary of the chat so far", "They said", "c.txt", "next, please"])?
+        assert !r.contains("list my files") && !r.contains("\"hm\"") && !r.contains("\"signature\"")
+        keep(mut l, mut rows, l.reply(plain_reply(.Chat, "Going."))?)?
+
+        // Back with the first. What it thought before someone else's words took the place of the beginning stays out.
+        keep(mut l, mut rows, l.say_to(to(who, model), "and you?", [], "")?)?
+        assert l.usage().limit == 150000
+        let _ = sound(l, rows, ["c.txt", "Going.", "and you?"])?
+    }
+}
+
+test "without that summary the chat goes on whole" {
+    let rows: Vec<Saved> = []
+    let l = long_chat("claude", "claude-opus-5-6", mut rows)?
+    keep(mut l, mut rows, l.say_to(to("free", "glm-4.7-flash"), "go on", [], "")?)?
+    keep(mut l, mut rows, l.reply(.Unusable { reason: "You stopped this.", refused: false })?)?
+    assert l.model() == "glm-4.7-flash" && !l.shortening()
+    let _ = sound(l, rows, ["list my files", "c.txt", "go on"])?
+    keep(mut l, mut rows, l.reply(.Unusable { reason: "You stopped this.", refused: false })?)?
+    assert l.phase() == .Idle
+
+    // If the one before can't be asked, the next one is.
+    let other: Vec<Saved> = []
+    let m = long_chat("claude", "claude-opus-5-6", mut other)?
+    keep(mut m, mut other, m.say_to(To { provider: "free", model: "glm-4.7-flash", old: false }, "go on", [], "")?)?
+    assert m.shortening() && m.model() == "glm-4.7-flash"
+    let _ = sound(m, other, ["list my files", "Summarize this chat"])?
+}
+
+test "someone else's summary keeps older thinking away from Claude" {
+    let rows: Vec<Saved> = []
+    let l = Leech.new()
+    keep(mut l, mut rows, l.set_up(Setup { provider: "claude", model: "claude-opus-5-6", tools: kit(), shorten_at: 150 })?)?
+    keep(mut l, mut rows, l.say("one")?)?
+    keep(mut l, mut rows, l.reply(plain_reply(.Claude, "first"))?)?
+    // Claude's own summary: its thinking after that stays as it is, also after a visit elsewhere.
+    keep(mut l, mut rows, l.say("two")?)?
+    keep(mut l, mut rows, l.reply(summary())?)?
+    keep(mut l, mut rows, l.reply(thoughtful(.Claude))?)?
+    keep(mut l, mut rows, l.finish(l.calls()[0].call, Answer { text: "a", is_error: false })?)?
+    let own = messages_of(l)
+    keep(mut l, mut rows, l.reply(plain_reply(.Claude, "second"))?)?
+    assert own.contains("\"signature\":\"c2ln\"") && own.contains("s1")
+    keep(mut l, mut rows, l.say_to(To { provider: "glm", model: "glm-5.4", old: false }, "three", [], "")?)?
+    keep(mut l, mut rows, l.reply(.Unusable { reason: "", refused: false })?)?
+    keep(mut l, mut rows, l.reply(.Unusable { reason: "", refused: false })?)?
+    keep(mut l, mut rows, l.say_to(To { provider: "claude", model: "claude-opus-5-6", old: false }, "four", [], "")?)?
+    assert messages_of(l).starts_with(own)
+    // Now one by GLM, over the same.
+    keep(mut l, mut rows, l.reply(.Unusable { reason: "", refused: false })?)?
+    keep(mut l, mut rows, l.reply(.Unusable { reason: "", refused: false })?)?
+    keep(mut l, mut rows, l.say_to(To { provider: "glm", model: "glm-5.4", old: false }, "five", [], "")?)?
+    assert l.shortening()
+    keep(mut l, mut rows, l.reply(plain_reply(.Chat, "They counted"))?)?
+    keep(mut l, mut rows, l.reply(.Whole { content: "{\"role\":\"assistant\",\"content\":\"five!\"}", stop: "end_turn", uses: [], used: 20, wrote: 1 })?)?
+    keep(mut l, mut rows, l.say_to(to("claude", "claude-opus-5-6"), "six", [], "")?)?
+    let r = sound(l, rows, ["They counted", "second", "five!", "six"])?
+    assert !r.contains("c2ln") && !r.contains("s1") && !r.contains("\"thinking\":\"")
 }

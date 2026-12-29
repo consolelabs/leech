@@ -287,7 +287,7 @@ def main():
     assert 'glm-5.3-flash' not in t.text()
     t.type('\x18').shows('Connect a company').shows('ZAI_API_KEY in your shell').shows('○ Claude').type('\x1b').gone('Connect a company')
 
-    # Another company, by a ChatGPT plan. The chat keeps its model, so this starts a new one.
+    # Another company, by a ChatGPT plan, goes on with this chat, and gets all of it but what the other one thought.
     t.type('/login\r').shows('gpt-').shows('OpenAI')
     ask, code = logins
     assert code['client_id'] == 'issued-1' and code['code'] == 'a/b' and code['redirect_uri'] == ask['redirect_uri']
@@ -298,8 +298,19 @@ def main():
     t.type('\r').shows('gpt-plan · OpenAI')
     done = {'type': 'response.completed', 'response': {'usage': {'input_tokens': 1, 'output_tokens': 1}}}
     script[:] = [{'events': [{'type': 'response.output_item.done', 'output_index': 0, 'item': {'type': 'message', 'role': 'assistant', 'content': [{'type': 'output_text', 'text': 'On your plan.'}]}}, done]}]
-    t.type('hello\r').shows('On your plan.').idle()
+    t.type('over to you\r').shows('From here on, gpt-plan answers.').shows('On your plan.').idle()
     assert seen[-1]['headers']['Authorization'] == 'Bearer access-1' and seen[-1]['json']['model'] == 'gpt-plan'
+    told = seen[-1]['json']['input']
+    ran = [i['call_id'] for i in told if i['type'] == 'function_call']; came = [i['call_id'] for i in told if i['type'] == 'function_call_output']
+    assert ran and ran == came and len(set(ran)) == len(ran) and 'Went ahead.' in seen[-1]['body'] and 'Better look.' not in seen[-1]['body']
+    # Back with the first, its own thinking is there again. A chat that's opened again asks for the same.
+    script[:] = [says('Back with GLM.')]
+    t.type('/models glm/glm-5.4\r').shows('sends this whole chat to GLM.').type('and back\r').shows('Back with GLM.').idle()
+    assert seen[-1]['json']['model'] == 'glm-5.4' and 'Better look.' in seen[-1]['body'] and 'On your plan.' in seen[-1]['body']
+    # A new chat starts with whoever was picked last.
+    script[:] = [{'events': [{'type': 'response.output_item.done', 'output_index': 0, 'item': {'type': 'message', 'role': 'assistant', 'content': [{'type': 'output_text', 'text': 'On your plan.'}]}}, done]}]
+    t.type('/models openai/gpt-plan\r').shows('sends this whole chat to OpenAI.').type('/new\r').gone('and back').shows('gpt-plan · OpenAI').type('hello\r').shows('On your plan.').idle()
+    assert len(seen[-1]['json']['input']) < len(told)
 
     # Older chats can be opened again, from the list or from the top.
     t.type('/chats\r').shows('Chats in this folder').type('here').gone('● hello').type('\r').shows('glm-5.4 · GLM')
@@ -322,7 +333,7 @@ def main():
 
     # It goes on with the chat used last, not the one started last. A tiny window doesn't break it.
     t = Terminal('-c', env={'ZAI_API_KEY': KEY}, cols=20, rows=5)
-    t.shows('Went ahead.')
+    t.shows('Back with GLM.')
     script[:] = [{'events': [delta({'content': 'word ' * 8}) for _ in range(12)] + [delta({}, 'stop')], 'slow': 0.1}]
     t.type('tiny\r').shows('word word')
     t.resize(60, 24); t.idle()

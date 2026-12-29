@@ -155,11 +155,12 @@ Skills and commands are the ones you may already have for other agents: `SKILL.m
 | Free model | Nothing | GLM-4.7 Flash or eight others, on [a site you deploy to Cloudflare](docs/deploy.md#the-free-models) |
 
 Models are grouped by company, and each can be turned off so it isn't offered. You can type any model name, not only the
-suggested ones. In a chat that has begun, another model of the same company answers from your next message on, and a model that
-can't look at pictures is told where there was one. The first reply after a switch costs more, since the new model reads the
-whole chat afresh. A model it can't go on with starts a new chat: one from another company, or, on OpenRouter and OpenCode,
-sometimes one from another maker. How hard it thinks can be changed at any time, for models that allow it. To add a company that
-speaks one of the same formats, add an entry to [`pkg/core/providers.blood`](pkg/core/providers.blood).
+suggested ones. In a chat that has begun, any other model you pick answers from your next message on. If it's from another
+company, the whole chat goes to that company, with what your commands and files put in it, but without the earlier models'
+thinking. The first reply after a switch costs more, since the new model reads the whole chat afresh. A model that can't look at
+pictures is told where there was one, and if the chat is too long for the new model, the old one writes a summary first. How
+hard it thinks can be changed at any time, for models that allow it. To add a company that speaks one of the same formats, add
+an entry to [`pkg/core/providers.blood`](pkg/core/providers.blood).
 
 The terminal and the Mac app also read keys from the environment: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`,
 `OPENROUTER_API_KEY`, `ZAI_API_KEY`, `ZAI_CODING_API_KEY` and `OPENCODE_API_KEY`.
@@ -174,7 +175,7 @@ The terminal and the Mac app also read keys from the environment: `ANTHROPIC_API
 - [x] Files, pictures, skills and your own commands, with help while you type
 - [x] Shows how full the chat is, and the tokens it used
 - [x] Sets how hard the model thinks
-- [x] Switches to another model of the same company inside a chat
+- [x] Switches to another model inside a chat, also one from another company
 - [x] Keeps chats in your browser, with no server of its own
 - [x] Add tools with a JSON file, or in the page with a little JavaScript
 - [x] Several hands in one chat, each in its own folder
@@ -195,7 +196,6 @@ The terminal and the Mac app also read keys from the environment: `ANTHROPIC_API
 - [ ] Folders on other computers in the terminal and the Mac app. Run `leech` over SSH instead
 - [ ] Signing in to OpenCode, or using a Claude plan. Both take a key for now
 - [ ] Moving a chat between the browser and the terminal
-- [ ] Switching to another company's model inside a chat
 
 ## How to stop it
 
@@ -256,7 +256,8 @@ short chats faster too. These are the native numbers. In Chrome, opening takes a
 - Opening a saved chat never runs anything by itself, since a chat can come with a repository. What was waiting in it asks.
 - A command can do anything you can. The folder is where it starts, not a sandbox. The file tools can reach
   files outside it too, but only by a path that says so: a link that leads out of the folder is refused.
-- What a tool reads or prints goes to the company whose model you use.
+- What a tool reads or prints goes to the company whose model you use. Once you switch a chat to another company, that one gets
+  all of it, from the beginning.
 - In the browser, your key stays in the tab's session storage and goes only to the company it's for. The hand never gets
   it, except for OpenCode with `--relay`: then it passes the key on and doesn't save it.
 - In the terminal, a key you type is kept in memory until you close it, unless you choose to save it. Then it's in

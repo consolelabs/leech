@@ -164,7 +164,7 @@ priv fn Chat.prompt(c: Chat, a: App, width: u64, roomy: bool) -> (Vec<Vec<leech.
         cursor = .Some((2 + x, r - from))
         if roomy {
             lines.push("")
-            let picked = c.talk.answers(a.host.choice)
+            let picked = c.talk.next(a.host.choice).model
             let model = if picked.is_empty() { "no model yet" } else { picked }
             let effort = c.effort(a)
             lines.push(" ${paint(cut(join([if c.shell { leech.host.cells("Shell", YELLOW) } else { [] }, leech.host.cells(model, ""), leech.host.cells(p.name, DIM), if effort.is_empty() { [] } else { leech.host.cells(effort, RED) }, if a.host.free(a.room.folder) { [] } else { leech.host.cells("asks first", DIM) }]), inner))}")
