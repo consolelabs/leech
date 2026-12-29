@@ -56,8 +56,9 @@ Examples: `fix(page): say why Safari can't reach a hand`, `docs: explain the fre
 - One logical change each. Keep moved code apart from changed code where you can.
 - Say what changed for the person using it, then how you checked it, and what you didn't check.
 - Add a picture when something looks different.
-- Pull requests don't start any checks on GitHub, so run them yourself. The `release` workflow can be started by hand on
-  a branch to build and test Linux and macOS. It publishes nothing that way.
+- A pull request to `main` starts the `check` workflow: the build and every check below on Linux, except `test/desktop.py`,
+  which needs macOS. Run that one yourself. The `release` workflow can be started by hand on a branch to build and test
+  Linux and macOS. It publishes nothing that way.
 
 ## Style
 
@@ -97,5 +98,7 @@ While working, run `blood check` and `blood test -k "part of a test's name"`. Be
 - These use `dist`, so build first. The build needs `wasm-ld`; set `BLOOD_WASM_LD` to its path if it isn't found.
 - The browser tests need Chrome (`CHROME` sets its path). `browser.mjs` and `providers.mjs` also need port 8377, which a
   running hand uses. Don't stop a hand you didn't start: ask.
+- On Linux, the build needs clang 19 or newer (`BLOOD_CC` sets it), and `free.mjs` needs `WRANGLER` set to an installed
+  `wrangler`, because one started by `npx` doesn't stop when told. `.github/workflows/check.yml` does both.
 - The tests use stand-ins for the model companies. Don't use real keys or paid models without asking.
 - When a test breaks, find out why before changing it. Say which checks you couldn't run.

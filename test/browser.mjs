@@ -6,7 +6,7 @@ import { createServer as plain } from 'node:http'
 import { createServer } from 'node:https'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
-import { certificate, click, close, enter, dir, folder, here, launch, openPort, openTab, page, refresh, shot, shows, sleep, tell, until, use } from './harness.mjs'
+import { certificate, click, close, enter, dir, folder, here, launch, openPort, openTab, page, refresh, shot, shows, sleep, tell, until, unused, use } from './harness.mjs'
 
 const KEY = 'sk-test-not-a-real-key'
 // ---- a stand-in for api.anthropic.com, reached through Chrome's resolver rules
@@ -85,6 +85,7 @@ writeFileSync(join(toolDir, 'count.json'), JSON.stringify({
 }))
 let hand
 async function startHand() {
+  await unused(8377)
   hand = spawn(join(here, '../dist/leech-hand'), ['--tools', toolDir, folder, join(here, '../dist')], { stdio: ['ignore', 'ignore', 'pipe'] })
   return new Promise((ok, fail) => { let out = ''; hand.on('exit', c => fail(new Error('hand exited ' + c + ' ' + out))); hand.stderr.on('data', d => { out += d; const m = out.match(/http:\S+/); if (m) ok(m[0]) }) })
 }
