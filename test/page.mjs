@@ -104,6 +104,13 @@ try {
   await shot('p7-files')
   await key('ArrowDown'); await key('ArrowUp'); await key('Enter')
   assert.equal(await value(), 'look at @src/app.ts ')
+  // The folder is read again meanwhile. What was chosen stays chosen when that's done.
+  await page('{ const real = fetch; self.held = new Promise(r => { self.letGo = () => { self.fetch = real; r() } }); self.fetch = (url, how) => String(url).endsWith("/around") ? held.then(() => real(url, how)) : real(url, how) }')
+  await type('see @app'); await hint('src/apple.ts'); await key('ArrowDown')
+  await page('self.row = document.querySelector("#hints").firstChild; letGo()')
+  await until('the list is drawn again', () => page('!row.isConnected'))
+  await key('Enter')
+  assert.equal(await value(), 'see @src/apple.ts ')
   await type('look at @src/app.ts with $ti'); await hint('Tidies a folder'); await key('Enter')
   assert.equal(await value(), 'look at @src/app.ts with $tidy ')
   // A picture that's too wide is made smaller, and a text file goes as it is.
@@ -191,6 +198,13 @@ try {
   await shot('p15-ssh')
   await click('Over Tailscale')
   assert.match(await page('document.querySelector("#start").textContent'), /--share tailscale ~\/some\/folder$/)
+
+  // The window changes size while the page is still being read.
+  const early = await page.send('Page.addScriptToEvaluateOnNewDocument', { source: 'new MutationObserver(() => { if (document.body?.dataset.look && !document.querySelector("#menu")) { self.early = true; dispatchEvent(new Event("resize")) } }).observe(document, { subtree: true, childList: true, attributes: true })' })
+  await refresh()
+  await until('the page is back', () => page('document.readyState === "complete"').catch(() => false))
+  assert.ok(await page('self.early'), 'it was early enough')
+  await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: early.result.identifier })
   assert.deepEqual(page.problems, [])
 
   // Shared on a tailnet, the hand answers to that name and no other, and stops sharing when it ends.

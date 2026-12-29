@@ -76,9 +76,11 @@ export class Hints {
   items = []
   at = 0
   constructor(list, input, pick) { this.list = list; this.input = input; this.pick = pick }
-  show(items) {
+  // With `keep`, what the person moved to stays chosen if it's still there.
+  show(items, keep) {
+    const was = keep && this.at ? this.items[this.at] : undefined
+    this.at = Math.max(0, items.findIndex(h => h.kind === was?.kind && h.name === was.name && h.place === was.place))
     this.items = items
-    this.at = 0
     this.list.hidden = !items.length
     this.input.ariaExpanded = String(items.length > 0)
     this.list.replaceChildren(...items.map((h, i) => {

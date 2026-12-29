@@ -592,7 +592,7 @@ async function suggest() {
   hinted = t.mark + t.from
   const was = box.value
   await lookAround()
-  if (box.value === was && document.activeElement === box) hints.show(best(list(), t.query, t.mark === '/' ? 20 : 10))
+  if (box.value === was && document.activeElement === box) hints.show(best(list(), t.query, t.mark === '/' ? 20 : 10), true)
 }
 $('text').oninput = () => { suggest(); render() }
 $('text').onblur = () => hints.show([])

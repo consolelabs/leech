@@ -11,7 +11,8 @@
   }
   // Where there's room, the sides are part of the page and stay as they were left. Elsewhere they open over it.
   const roomy = side => document.body.dataset.look === 'chat' && matchMedia(side === 'menu' ? '(min-width:861px)' : '(min-width:1181px)').matches
-  const told = () => { for (const side of ['menu', 'panel']) document.getElementById(side === 'menu' ? 'menu' : 'details').ariaExpanded = String(roomy(side) ? !document.body.classList.contains('no-' + side) : document.body.classList.contains(side)) }
+  // The window can change size before the buttons are there. This runs again once they are.
+  const told = () => { if (document.readyState === 'loading') return; for (const side of ['menu', 'panel']) document.getElementById(side === 'menu' ? 'menu' : 'details').ariaExpanded = String(roomy(side) ? !document.body.classList.contains('no-' + side) : document.body.classList.contains(side)) }
   const open = (side, on) => { document.body.classList.toggle(side, on); told() }
   const toggle = side => {
     if (!roomy(side)) return open(side, !document.body.classList.contains(side))
