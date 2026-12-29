@@ -5,9 +5,8 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
-import { click, close, dir, folder, here, launch, openTab, page, shot, shows, sleep, tell, until, use } from './harness.mjs'
+import { click, close, dir, folder, here, launch, openPort, openTab, page, shot, shows, sleep, tell, until, use } from './harness.mjs'
 
-const openPort = async () => { const s = createServer().listen(0, '127.0.0.1'); await new Promise(r => s.on('listening', r)); const { port } = s.address(); await new Promise(r => s.close(r)); return String(port) }
 const sitePort = await openPort(), handPort = await openPort(), site = 'http://127.0.0.1:' + sitePort, SECRET = 'sk-test-not-a-real-key', seen = [], script = []
 const completed = (input_tokens, output_tokens) => ({ type: 'response.completed', response: { status: 'completed', usage: { input_tokens, input_tokens_details: { cached_tokens: 0 }, output_tokens }, metadata: {} } })
 const answer = (text, tokens = [1000, 100]) => ({ events: [{ type: 'response.output_text.delta', output_index: 0, delta: text }, { type: 'response.output_item.done', output_index: 0, item: { id: 'm', type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] } }, completed(...tokens)] })
@@ -111,8 +110,11 @@ try {
   await until('the second request', () => seen.length === 2)
   assert.equal(seen[1].json.query.messages[2].content, 'Hello from Cloudflare.')
 
-  // Whatever is asked for, this is what's sent.
-  assert.equal((await chat(says('hi', { model: 'qwen3.8-27b', max_tokens: 1e6, n: 9, tools: [] }))).status, 200)
+  // Whatever is asked for, this is what's sent. The replies are read to the end: one that's dropped stays
+  // charged for the most it could cost, which can be more than the limits below.
+  const plain = await chat(says('hi', { model: 'qwen3.8-27b', max_tokens: 1e6, n: 9, tools: [] }))
+  assert.equal(plain.status, 200)
+  await plain.text()
   assert.deepEqual(seen.at(-1).json.query, { model: '@cf/qwen/qwen3.8-27b', messages: [{ role: 'user', content: 'hi' }], stream: true, stream_options: { include_usage: true }, max_tokens: 4096 })
   // A reply that was only a tool call has no words, which some of the models refuse.
   await (await chat({ model: 'gpt-oss-20b', messages: [{ role: 'user', content: 'hi' }, { role: 'assistant', content: null, tool_calls: [] }] })).text()
@@ -167,7 +169,9 @@ try {
   assert.deepEqual(page.problems, [])
 
   // Whatever is asked for, this is what's sent.
-  assert.equal((await ask({ ...words('hi'), model: 'gpt-6.3-astra', max_output_tokens: 1e6, store: true, service_tier: 'priority', tools: [{ type: 'web_search' }], reasoning: { effort: 'max' }, background: true })).status, 200)
+  const luna = await ask({ ...words('hi'), model: 'gpt-6.3-astra', max_output_tokens: 1e6, store: true, service_tier: 'priority', tools: [{ type: 'web_search' }], reasoning: { effort: 'max' }, background: true })
+  assert.equal(luna.status, 200)
+  await luna.text()
   const { input, safety_identifier, ...rest } = seen.at(-1).json
   assert.deepEqual(rest, { model: 'gpt-6-luna', stream: true, store: false, include: ['reasoning.encrypted_content'], reasoning: { effort: 'low', summary: 'auto' }, max_output_tokens: 8192 })
   const count = seen.length

@@ -6,7 +6,7 @@ import { createServer as plain } from 'node:http'
 import { createServer } from 'node:https'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
-import { certificate, click, close, enter, dir, folder, here, launch, openTab, page, refresh, shot, shows, sleep, tell, until, use } from './harness.mjs'
+import { certificate, click, close, enter, dir, folder, here, launch, openPort, openTab, page, refresh, shot, shows, sleep, tell, until, use } from './harness.mjs'
 
 const KEY = 'sk-test-not-a-real-key'
 // ---- a stand-in for api.anthropic.com, reached through Chrome's resolver rules
@@ -193,8 +193,8 @@ try {
   token = (await startHand()).split('/#')[1]
 
   // A second hand, not written in Blood and on another origin, joins by its link.
-  other = spawn('node', [join(here, '../examples/clock-hand.mjs')], { stdio: ['ignore', 'ignore', 'pipe'] })
-  const otherLink = await new Promise(r => other.stderr.on('data', d => { const m = String(d).match(/http:\S+/); if (m) r(m[0]) }))
+  other = spawn('node', [join(here, '../examples/clock-hand.mjs')], { env: { ...process.env, PORT: await openPort() }, stdio: ['ignore', 'ignore', 'pipe'] })
+  const otherLink = await new Promise((ok, fail) => { let out = ''; other.on('exit', c => fail(new Error('clock hand exited ' + c + ' ' + out))); other.stderr.on('data', d => { out += d; const m = out.match(/http:\S+/); if (m) ok(m[0]) }) })
   await page('location.hash = ' + JSON.stringify(token))
   const add = link => page('document.querySelector("#more").click(); document.querySelector("#link").value = ' + JSON.stringify(link) + '; document.querySelector("#add").requestSubmit()')
   // The guide's command leaves the first hand its name and port.

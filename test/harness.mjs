@@ -1,5 +1,6 @@
 // What the browser tests share: a headless Chrome, and a page to drive in it.
 import { spawn, execFileSync } from 'node:child_process'
+import { createServer } from 'node:http'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -8,6 +9,9 @@ export const here = import.meta.dirname, dir = mkdtempSync(join(tmpdir(), 'leech
 execFileSync('mkdir', [folder])
 const chrome = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 export const sleep = ms => new Promise(r => setTimeout(r, ms))
+
+// A port nothing is using.
+export const openPort = async () => { const s = createServer().listen(0, '127.0.0.1'); await new Promise(r => s.on('listening', r)); const { port } = s.address(); await new Promise(r => s.close(r)); return String(port) }
 
 export async function until(what, check, ms = 15000) {
   for (const end = Date.now() + ms; ;) {
@@ -29,7 +33,8 @@ export async function launch(rules) {
     '--host-resolver-rules=' + rules, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
   devtools = await new Promise(ok => { let out = ''; browser.stderr.on('data', d => { out += d; const m = out.match(/ws:\/\/([^/]+)\S+/); if (m) ok(m[1]) }) })
 }
-export const close = () => browser?.kill()
+// Something Chrome started can outlive it and hold its stderr open, which would keep the test from ending.
+export const close = () => { browser?.kill(); browser?.stderr.destroy() }
 
 export async function openTab(url) {
   const tab = await (await fetch('http://' + devtools + '/json/new?' + encodeURIComponent(url), { method: 'PUT' })).json()

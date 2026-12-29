@@ -3,7 +3,7 @@
 import { createServer } from 'node:http'
 import { randomBytes } from 'node:crypto'
 
-const PORT = 8378
+const PORT = Number(process.env.PORT ?? 8378)
 const PAGE = 'http://127.0.0.1:8377' // the only page that may use this hand
 const token = randomBytes(16).toString('hex')
 
