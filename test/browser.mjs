@@ -6,7 +6,7 @@ import { createServer as plain } from 'node:http'
 import { createServer } from 'node:https'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
-import { certificate, click, close, enter, dir, folder, here, launch, openPort, openTab, page, refresh, shot, shows, sleep, tell, until, unused, use } from './harness.mjs'
+import { certificate, click, close, enter, dir, folder, here, launch, openPort, openTab, page, refresh, saved, shot, shows, sleep, tell, until, unused, use } from './harness.mjs'
 
 const KEY = 'sk-test-not-a-real-key'
 // ---- a stand-in for api.anthropic.com, reached through Chrome's resolver rules
@@ -200,6 +200,7 @@ try {
   await shows('Give up on it'); await click('Give up on it')
   assert.ok((await sentBack(9)).is_error)
   await shows('That is everything.')
+  await saved() // this chat is opened again further on
   token = (await startHand()).split('/#')[1]
 
   // A second hand, not written in Blood and on another origin, joins by its link.
@@ -246,6 +247,7 @@ try {
   assert.equal(later[3].content, 'second', 'a file written in the same reply')
 
   // The chat's files are still there after a refresh.
+  await saved()
   await refresh()
   await shows('Still here.')
   await tell('Read it')
@@ -267,6 +269,7 @@ try {
     { role: 'assistant', content: [{ type: 'text', text: 'Read it back.' }] },
     { role: 'user', content: [{ type: 'text', text: 'Go on, briefly' }] },
   ] })
+  await saved()
   await refresh()
   await shows('works from a summary')
   await shows('Counted.')
@@ -309,6 +312,7 @@ try {
   await page('document.querySelector("#text").value = "/help"; document.querySelector("#say").requestSubmit()')
   await shows('Start a new chat')
   assert.equal(seen.length, asked, 'commands stay here')
+  await saved()
   await refresh()
   await shows('Changed it.')
   assert.equal(await page('document.body.dataset.look'), 'cli', 'the look is remembered')
@@ -354,6 +358,7 @@ try {
     await sleep(2500) // longer than the wait before a first retry
     assert.equal(seen.length, asked, 'nothing was sent again')
   }
+  await saved()
   assert.ok(await page('document.querySelector("#stop").hidden'), 'nothing to stop')
   const before = seen.length, cutOff = hungUp
   await page('document.querySelector("#text").value = "Never mind"')

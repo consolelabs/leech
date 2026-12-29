@@ -60,9 +60,10 @@ export const page = Object.assign(async code => tab ? tab(code) : '', { send: (.
 Object.defineProperty(page, 'problems', { get: () => tab.problems })
 export const shows = words => until('page shows ' + words, () => page('document.body.innerText.includes(' + JSON.stringify(words) + ')').catch(() => false))
 export const click = words => page('[...document.querySelectorAll("button")].find(b => b.textContent === ' + JSON.stringify(words) + ').click()')
-// Send is off until the last reply is saved, which is a little after its words show.
+// Send is off until the last reply is saved, which is a little after its words show. A refresh before that asks for it again.
+export const saved = () => until('Send is on', () => page('!document.querySelector("#send").disabled').catch(() => false))
 export const tell = async words => {
-  await until('Send is on', () => page('!document.querySelector("#send").disabled').catch(() => false))
+  await saved()
   await page('document.querySelector("#text").value = ' + JSON.stringify(words) + '; document.querySelector("#say").requestSubmit()')
 }
 // Connects a company with a key, the way a person would, and picks one of its models: the first, unless named.

@@ -7,7 +7,7 @@ import { createServer } from 'node:https'
 import { connect } from 'node:net'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
-import { certificate, choose, chosen, click, close, dir, enter, folder, here, launch, openTab, page, refresh, shot, shows, sleep, tell, until, unused, use } from './harness.mjs'
+import { certificate, choose, chosen, click, close, dir, enter, folder, here, launch, openTab, page, refresh, saved, shot, shows, sleep, tell, until, unused, use } from './harness.mjs'
 
 const HOSTS = ['api.openai.com', 'auth.openai.com', 'api.deepseek.com', 'api.z.ai', 'opencode.ai']
 const seen = [], script = [], logins = []
@@ -94,6 +94,7 @@ try {
   assert.equal(first.json.input[0].type, 'additional_tools')
   assert.ok(second.body.startsWith(first.body.slice(0, -2)))
   assert.deepEqual(second.json.input.slice(-3), [thought, call, { type: 'function_call_output', call_id: 'call_1', output: 'Saved a.md.' }])
+  await saved()
   await refresh()
   await shows('Noted, by OpenAI.')
   await shows('gpt-6.3-astra · OpenAI')
@@ -175,13 +176,14 @@ try {
   // Stop ends a request on the hand too, and a refresh doesn't send it again.
   const asks = () => execFileSync('ls', [join(folder, '.leech/.asks')], { encoding: 'utf8' })
   script.push({ slow: 400, events: Array(40).fill(delta({ content: 'on and on ' })) })
+  const cutOff = hungUp
   await tell('Go on')
   await shows('on and on')
   assert.notEqual(asks(), '')
   await page('document.querySelector("#stop").click()')
   await shows('You stopped this.')
   await until('the hand let go', () => asks() === '')
-  await until('the request ended', () => hungUp === 1)
+  await until('the request ended', () => hungUp === cutOff + 1)
   await refresh()
   await shows('You stopped this.')
   await sleep(1500)
