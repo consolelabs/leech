@@ -160,7 +160,7 @@ const wake = () => { again = true; resume() }
 let asking, stopping = false
 // Calls to send because Run was just clicked, calls being watched, calls their hand turned out to
 // know nothing about, and what went wrong with the rest.
-const toSend = new Set(), watched = new Set(), unsure = new Set(), trouble = new Map()
+const toSend = new Set(), watched = new Set(), unsure = new Set(), deciding = new Set(), trouble = new Map()
 const isOpen = call => state.calls.some(c => c.call === call)
 
 // Makes a row, stores it, and only then lets it count. One at a time.
@@ -369,13 +369,15 @@ function drawTool({ call, name, input, place, answer, script }) {
     acts.append(el('div', 'q', '△ ' + ask))
     if (unsure.has(call)) acts.append(el('div', 'error', 'You approved this before, but ' + place + ' has no record of it. If it ran somewhere else, it would run twice.'))
     if (!hands.has(place)) acts.append(el('div', 'error', place + " isn't connected."))
-    const yes = button(unsure.has(call) ? 'Run it anyway' : does, async () => {
+    // Only the first answer counts. An approval is still being saved when the buttons are there to click again.
+    const once = act => async () => { if (deciding.has(call)) return; deciding.add(call); try { await act() } finally { deciding.delete(call) } }
+    const yes = button(unsure.has(call) ? 'Run it anyway' : does, once(async () => {
       if (open.need !== 'Result') await commit(OP.approve, '', call)
       toSend.add(call)
       unsure.delete(call)
-    }, 'btn yes')
+    }), 'btn yes')
     yes.disabled = !hands.has(place)
-    acts.append(yes, button("Don't", () => commit(OP.refuse, '', call), 'btn no'))
+    acts.append(yes, button("Don't", once(() => commit(OP.refuse, '', call)), 'btn no'))
   } else if (trouble.has(call)) {
     acts.append(el('div', 'error', trouble.get(call)), button('Try again', () => trouble.delete(call), 'btn'), giveUp())
   } else {

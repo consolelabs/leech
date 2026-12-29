@@ -21,6 +21,8 @@ return out.map(o => o.trim()).join('+') + ' ' + ['fetch', 'document', 'postMessa
   () => say('As you like.'),
   () => uses("for (const n of [1, 2]) { try { await tools.laptop_shell({ command: 'echo ' + n + ' >> stop; sleep 60' }) } catch {} }"),
   () => say('Stopped it.'),
+  () => uses("return (await tools.laptop_shell({ command: 'echo q >> quick; sleep 1; echo quick-done' })).trim()"),
+  () => say('It was quick.'),
   () => uses('for (;;) {}'),
   () => say('That one never ended.'),
 ]
@@ -62,7 +64,7 @@ try {
   await refresh()
   await asking(1)
   await click('Run')
-  await shows('echo last')
+  await until('both ran', () => ran('ran') === 'one\ntwo\n')
   await asking(1)
   await refresh()
   await asking(1)
@@ -78,7 +80,7 @@ try {
   await tell('And this')
   await asking(1)
   await click('Run')
-  await shows('echo b')
+  await until('the first ran', () => ran('no') === 'a\n')
   await asking(1)
   await click("Don't")
   await shows('As you like.')
@@ -95,6 +97,14 @@ try {
   await shows('Stopped it.')
   assert.equal(ran('stop'), '1\n')
   assert.ok(answer().content.includes('The user stopped it.'))
+
+  // The first answer counts, also when the other button is clicked before the page is drawn again.
+  await tell('Quick')
+  await asking(1)
+  await page('for (const words of ["Run", "Don\'t"]) [...document.querySelectorAll("button")].find(b => b.textContent === words).click()')
+  await shows('It was quick.')
+  assert.equal(ran('quick'), 'q\n')
+  assert.deepEqual(answer(), { type: 'tool_result', tool_use_id: answer().tool_use_id, content: 'quick-done' })
 
   // One that never ends is ended, and the page stays usable meanwhile.
   await tell('Try')
