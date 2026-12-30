@@ -1,5 +1,5 @@
 # Builds everything and runs the tests on each pull request to main. The models are stand-ins, so it needs no keys.
-# test/desktop.py isn't here: it needs macOS.
+# test/desktop.py and test/desktop_far.py aren't here: they need the Mac app.
 name: check
 on:
   pull_request:

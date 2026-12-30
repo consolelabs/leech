@@ -85,6 +85,7 @@ fn App.keep_plan(mut a: App) {
     let prompt = a.draft.text.trim()
     if prompt.is_empty() { return }
     if a.folder.is_empty() { return a.wish(.PickFolder) }
+    if leech.host.is_far(a.folder) { return a.say_so("Automations only work in folders on this Mac for now") }
     let now = a.wall
     let s = a.sketch
     let next = next_run(s.often, s.minute, s.day, now, a.zone)

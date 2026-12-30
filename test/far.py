@@ -85,7 +85,7 @@ def text(path):
     with open(path) as f: return f.read()
 def kill(t): os.kill(t.pid, signal.SIGKILL); os.close(t.fd); os.waitpid(t.pid, 0)
 def started(name): until(name + ' is there', lambda: os.path.exists(far(name)))
-def hang_up(host): subprocess.run([BIN + '/ssh', '-S', HOME + '/.leech/ssh/%C', '-O', 'exit', host], capture_output=True)
+def hang_up(host): subprocess.run([BIN + '/ssh', '-S', HOME + '/.leech/ssh/' + hashlib.sha256(host.encode()).hexdigest()[:12], '-O', 'exit', host], capture_output=True)
 def result(): return seen[-1]['json']['messages'][-1]['content']
 
 def main():

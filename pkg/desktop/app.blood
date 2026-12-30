@@ -254,6 +254,8 @@ pub struct App {
     menu_at: u64 = 99,
     asked: Option<Asked> = .None,
     asked_text: str = "",
+    /// How it's going with the folder on another computer that was asked for.
+    far_note: str = "",
     archive: Vec<Gone> = [],
     planning: bool = false,
     /// What was typed for the chat, while the automations are open.
@@ -307,14 +309,23 @@ pub struct App {
 }
 
 fn App.wish(mut a: App, w: Wish) { a.wishes.push(w.clone()) }
+/// What went wrong with reaching another computer, where it was asked for.
+fn App.far_said(mut a: App, why: str) { if a.asked == .Some(.Far) { a.far_note = why.clone() } else { a.say_so(why) } }
+
+/// What's in the open folder on another computer.
+fn App.take_shelf(mut a: App, far: leech.host.Far) {
+    a.shelf = leech.host.Shelf { files: far.place.around.files.clone(), skills: far.place.around.skills.clone(), read: true }
+    a.replant()
+}
+
 fn App.say_so(mut a: App, text: str) { a.toast = text.clone(); a.toast_until = a.now + 2_600_000_000 }
 
 fn App.company_of(a: App, id: str) -> Option<u64> { for i in 0..a.companies.len() { if a.companies[i].id == id { return .Some(i) } }; .None }
 fn App.ready(a: App, id: str) -> bool { if a.company_of(id) is .Some(i) { a.companies[i].ready != .No } else { false } }
 fn App.name_of(a: App, id: str) -> str { if a.company_of(id) is .Some(i) { a.companies[i].name.clone() } else { id.clone() } }
 
-/// A folder by its last name.
-fn short(path: str) -> str { let parts = path.split("/"); if parts.len() > 0 && !parts[parts.len() - 1].is_empty() { parts[parts.len() - 1].clone() } else { path.clone() } }
+/// A folder by its last name, and the computer it's on if that's another one.
+fn short(path: str) -> str { let parts = path.split("/"); if leech.host.is_far(path) && parts.len() > 1 { "${path.split(":")[0]}:${parts[parts.len() - 1]}" } else if parts.len() > 0 && !parts[parts.len() - 1].is_empty() { parts[parts.len() - 1].clone() } else { path.clone() } }
 
 // ---- where things are
 
@@ -451,6 +462,8 @@ fn App.edit(mut a: App, key: leech.host.Key, stretch: bool) {
 fn App.attach(mut a: App, full: str) {
     let home = "${a.folder}/"
     let path = if full.starts_with(home) { full[home.len()..full.len()].clone() } else { full.clone() }
+    // A file on this Mac, for a folder that isn't.
+    if leech.host.is_far(a.folder) && full.starts_with("/") && !a.picks.here.contains(full) { a.picks.here.push(full.clone()) }
     a.picks.add(path)
     let gap = a.draft.at > 0 && a.draft.text.byte(a.draft.at - 1) > 32
     a.edit(.Text { text: "${if gap { " " } else { "" }}@$path " }, false)
@@ -580,7 +593,7 @@ fn App.items(a: App) -> Vec<Item> {
         }
         .Actions => {
             all = [
-                Item { label: "New chat", side: "⌘N", msg: .New }, Item { label: "Open a folder", side: "⌘O", msg: .PickFolder },
+                Item { label: "New chat", side: "⌘N", msg: .New }, Item { label: "Open a folder", side: "⌘O", msg: .PickFolder }, Item { label: "Open a folder on another computer", side: "", msg: .Ask { what: .Far } },
                 Item { label: "Pick a model", side: "⌘/", msg: .Show { list: .Models } }, Item { label: "Turn models on or off", side: "", msg: .Show { list: .Offer } },
                 Item { label: "Set how hard it thinks", side: "⌘E", msg: .Show { list: .Efforts } }, Item { label: "Send a file or picture along", side: "⌘U", msg: .Attach },
                 Item { label: "Settings and keys", side: "⌘,", msg: .Settings },
@@ -611,10 +624,10 @@ fn able(company: str, model: str) -> str {
     if f.images { "${leech.host.short(f.context)}, pictures" } else { leech.host.short(f.context) }
 }
 
-const DEEDS: [(str, str); 14] = [
+const DEEDS: [(str, str); 15] = [
     ("new", "Start a new chat"), ("models", "Pick a model"), ("effort", "Set how hard it thinks"), ("connect", "Connect a company, or change its key"),
     ("offer", "Turn models on or off"), ("attach", "Send a file or picture along"), ("usage", "See how much this chat takes up"),
-    ("copy", "Copy the last reply"), ("folder", "Open a folder"), ("ask", "Ask before commands and changes"), ("review", "Review what changed"), ("terminal", "Open a terminal"), ("automations", "Things it does by itself"), ("help", "See everything you can do"),
+    ("copy", "Copy the last reply"), ("folder", "Open a folder"), ("far", "Open a folder on another computer"), ("ask", "Ask before commands and changes"), ("review", "Review what changed"), ("terminal", "Open a terminal"), ("automations", "Things it does by itself"), ("help", "See everything you can do"),
 ]
 
 fn deeds() -> Vec<leech.host.Hint> {
@@ -626,7 +639,7 @@ fn deeds() -> Vec<leech.host.Hint> {
 fn deed(name: str) -> Msg {
     match name {
         "new" => .New, "models" => .Show { list: .Models }, "effort" => .Show { list: .Efforts }, "connect" => .Connect, "review" => .In { does: .New { kind: .Review } }, "terminal" => .In { does: .New { kind: .Terminal } }, "automations" => .Plans, "offer" => .Show { list: .Offer }, "attach" => .Attach,
-        "usage" => .In { does: .Pick { id: 0 } }, "copy" => .CopyReply, "folder" => .PickFolder, "ask" => .CalmDown, _ => .Show { list: .Actions },
+        "usage" => .In { does: .Pick { id: 0 } }, "copy" => .CopyReply, "folder" => .PickFolder, "far" => .Ask { what: .Far }, "ask" => .CalmDown, _ => .Show { list: .Actions },
     }
 }
 
@@ -803,13 +816,23 @@ pub fn on(mut a: App, move msg: Msg, mut c: ui.Cmds<Msg>) {
         .Ask { what } => {
             a.shut()
             if what is .Rename { folder, id } { a.asked_text = a.title_of(folder, id); c.focus(name_box()) }
+            if what == .Far { a.asked_text = ""; a.far_note = ""; c.focus(name_box()) }
             a.asked = .Some(what)
         }
         .AskText { text } => { a.asked_text = text }
         .AskYes => {
             let .Some(what) = a.asked.clone() else { return }
+            if what == .Far {
+                // It stays open until that computer has answered.
+                let name = a.asked_text.trim()
+                if name.is_empty() { return }
+                if leech.host.far_parts(name) is .None { a.far_note = "Name the computer first, such as you@server:some/folder."; return }
+                a.far_note = "Reaching ${name.split(":")[0]}…"
+                a.wish(.Look { folder: name })
+                return
+            }
             a.asked = .None
-            match what { .Rename { folder, id } => { if !a.asked_text.trim().is_empty() { a.wish(.Rename { folder: folder.clone(), id: id.clone(), title: a.asked_text.trim() }) } }, .Delete { folder, id } => a.wish(.Delete { folder: folder.clone(), id: id.clone() }) }
+            match what { .Far => {}, .Rename { folder, id } => { if !a.asked_text.trim().is_empty() { a.wish(.Rename { folder: folder.clone(), id: id.clone(), title: a.asked_text.trim() }) } }, .Delete { folder, id } => a.wish(.Delete { folder: folder.clone(), id: id.clone() }) }
             c.focus(text_box())
         }
         .Mark { folder, id, what, on } => { a.wish(.Mark { folder, id, what, on }); if a.settings { a.wish(.Archived) } }

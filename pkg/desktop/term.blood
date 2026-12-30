@@ -115,7 +115,9 @@ fn Engine.tend_terms(mut e: Engine, mut a: App) -> (bool, Vec<str>) needs { pty.
         let term = Term.new(t.id, wide, high)
         let shell = std.sys.Env.var("SHELL") ?? "/bin/sh"
         let home = std.sys.Env.var("HOME") ?? "/"
-        let got = try ui.terminal.LocalSession.spawn_with_env(shell, ["-l"], if a.folder.is_empty() { home } else { a.folder.clone() }, CELL.grid_for(wide, high), [("TERM_PROGRAM", "leech")])
+        let far = leech.host.room_at(e.host.home, a.folder).far
+        let args: Vec<str> = if far is .Some(f) { ["-c", f.login(e.host.home)] } else { ["-l"] }
+        let got = try ui.terminal.LocalSession.spawn_with_env(if far is .Some(_) { "/bin/sh" } else { shell }, args, if a.folder.is_empty() || far is .Some(_) { home } else { a.folder.clone() }, CELL.grid_for(wide, high), [("TERM_PROGRAM", "leech")])
         match move got {
             .Ok(session) => e.shells.push_linear(Running { id: t.id, session: move session }),
             .Err(_) => { let none: Vec<ui.terminal.PaneAction> = []; term.pane.feed(std.bytes.of_str("$shell didn't start."), a.now, mut none) }

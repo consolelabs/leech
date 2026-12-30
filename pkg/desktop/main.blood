@@ -138,7 +138,7 @@ fn begin(mut e: Engine, mut a: App) needs { std.sys.Fs, std.sys.Process, std.sys
     a.company = e.host.choice.provider.clone()
     a.model = e.host.choice.model.clone()
     a.keyed = a.company.clone()
-    for f in e.settings.folders.clone() { if (std.sys.Fs.exists(f) ?? false) { e.read_folder(mut a, f) } }
+    for f in e.settings.folders.clone() { if leech.host.is_far(f) || (std.sys.Fs.exists(f) ?? false) { e.read_folder(mut a, f) } }
     if !a.folders.is_empty() {
         let first = a.folders[0].path.clone()
         let _: Option<()> = try e.look(mut a, first)

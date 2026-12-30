@@ -10,9 +10,9 @@ struct Menu { of: MenuOf, x: f32, y: f32 }
 /// One line of a menu. A `gap` sets it apart from what's above.
 struct Choice { symbol: str, label: str, side: str, msg: Msg, hot: bool = false, gap: bool = false }
 
-/// Something small that's asked about a chat.
+/// Something small that's asked: about a chat, or which folder on another computer.
 @derive(Eq, Show)
-enum Asked { Rename { folder: str, id: str }, Delete { folder: str, id: str } }
+enum Asked { Rename { folder: str, id: str }, Delete { folder: str, id: str }, Far }
 
 const MENU_W: f32 = 216.0
 
@@ -215,6 +215,18 @@ fn draw_menu(a: App, m: Menu, mut v: ui.View<Msg>) {
     v.on_input(|move e| if e.kind is .Down { .. } { .Send(.MenuShut) } else { .Pass })
 }
 
+/// Text in lines of at most `most`, broken between words.
+fn in_lines(text: str, most: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let line = ""
+    for w in text.split(" ") {
+        if !line.is_empty() && columns(line) + 1 + columns(w) > most { out.push(line.clone()); line = "" }
+        line.push(if line.is_empty() { w.clone() } else { " $w" })
+    }
+    out.push(line)
+    out
+}
+
 fn draw_asked(a: App, what: Asked, mut v: ui.View<Msg>) {
     let shade = v.style(shade_style())
     v.col("shade", ui.Box { style: shade, h: .Fill, align: .Center, pad: ui.Insets { left: 0.0, top: std.f32.max(a.h * 0.26, 20.0), right: 0.0, bottom: 0.0 } }) { mut v =>
@@ -223,6 +235,14 @@ fn draw_asked(a: App, what: Asked, mut v: ui.View<Msg>) {
             let h = v.style(words(INK, strong(14.0)))
             let t = v.style(words(SOFT, mono(12.5)))
             match what {
+                .Far => {
+                    v.text_box("head", "Open a folder on another computer", .Fill, .Fixed(20.0), h)
+                    let f = v.style(field_style())
+                    v.field("name", "you@server:some/folder", a.asked_text, ui.FieldSpec { h: .Fixed(40.0), style: f }, |move text| Msg.AskText { text })
+                    let hot = v.style(words(HOT, mono(12.5)))
+                    let lines: Vec<str> = if a.far_note.is_empty() { ["leech has to be installed there too.", "Chats and keys stay on this Mac."] } else { in_lines(a.far_note, 52) }
+                    for i in 0..lines.len() { v.row_at("said", i, ui.Box { h: .Fixed(18.0) }) { mut v => v.text_box("t", lines[i], .Fill, .Fixed(18.0), if a.far_note.is_empty() || a.far_note.starts_with("Reaching") { t } else { hot }) } }
+                }
                 .Rename { .. } => {
                     v.text_box("head", "Rename this chat", .Fill, .Fixed(20.0), h)
                     let f = v.style(field_style())
@@ -236,7 +256,7 @@ fn draw_asked(a: App, what: Asked, mut v: ui.View<Msg>) {
             }
             v.row("ends", ui.Box { h: .Fixed(36.0), gap: 8.0, align: .Center, justify: .End }) { mut v =>
                 press(mut v, "no", "Cancel", other_button(), .Escape)
-                press(mut v, "yes", if what is .Rename { .. } { "Rename" } else { "Delete" }, main_button(), .AskYes)
+                press(mut v, "yes", match what { .Rename { .. } => "Rename", .Delete { .. } => "Delete", .Far => "Open" }, main_button(), .AskYes)
             }
         }
         v.key(.Enter, ui.Mods {}, .AskYes)

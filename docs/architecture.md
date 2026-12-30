@@ -198,6 +198,8 @@ port, no token, and nothing that keeps running and can be left behind.
 - **Where a path leads is asked there,** before a file is read or changed without asking. If there's no answer, you're asked.
 - **Records are in the other computer's home folder,** not in the folder, so `git clean` can't make a call look new.
 - **None of it makes the window wait,** except reading what you picked, when you send it.
+- **Deleting a chat in the Mac app asks the other computer to stop and forget its calls,** once. If it can't be reached, a
+  running command goes on and the records stay.
 
 ## The desktop app
 

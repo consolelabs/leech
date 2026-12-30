@@ -238,7 +238,7 @@ fn draw_empty(a: App, p: Place, mut v: ui.View<Msg>) {
     let line = if a.folder.is_empty() { "Open a folder and leech will work in it." } else { "Hungry. What's for dinner?" }
     let first = columns(line).to_f32() * COL / 2.0
     write_text(mut v, mid - first, high + 118.0, 600.0, LINE, line, INK, mono(PT))
-    let under = if a.folder.is_empty() { "⌘O" } else { "It works in ${clip(short(a.folder), 30)}${match a.asks { .Secrets => "", .Changes => " and asks before it changes anything", .Each => " and asks before everything" }}." }
+    let under = if a.folder.is_empty() { "⌘O" } else { "It works in ${clip(short(a.folder), 30)}${match a.asks { .Secrets => if leech.host.is_far(a.folder) { " and asks before it changes anything" } else { "" }, .Changes => " and asks before it changes anything", .Each => " and asks before everything" }}." }
     if a.always && !a.folder.is_empty() { under = "It works in ${clip(short(a.folder), 30)}." }
     write_text(mut v, mid - columns(under).to_f32() * 3.75, high + 142.0, 700.0, LINE, under, SOFT, mono(12.5))
     mascot(mut v, mid, high - 10.0, 150.0, x, y, 0.55, 0.0)
