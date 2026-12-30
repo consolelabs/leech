@@ -320,7 +320,7 @@ fn lay(s: leech.Shown, at: u64, state: How, cols: u64, stamp: u64) -> Part {
     match s {
         .User { text, sent } => {
             let along = ""
-            for x in sent { along.push("${if along.is_empty() { "" } else { "  " }}${match x.kind { .Image => "▣ ", .File => "@", .Skill => "\u{24}", .Ran => "! " }}${x.name}") }
+            for x in sent { along.push("${if along.is_empty() { "" } else { "  " }}${match x.kind { .Image => "▣ ", .File => "@", .Skill => "\u{24}", .Ran => "! ", .Moved => "" }}${x.name}") }
             // Short messages are as wide as they need to be, on the right.
             let most = if cols > 40 { cols * 4 / 5 } else { cols }
             let wide: u64 = 0
@@ -359,8 +359,7 @@ fn lay(s: leech.Shown, at: u64, state: How, cols: u64, stamp: u64) -> Part {
         }
         .Stopped { reason } => p.plain(0, reason, "soft", cols),
         .Shortened => p.plain(0, "This chat got long, so the model now works from a summary of the older messages.", "soft", cols),
-        .Tool { name, input, answer, .. } => {
-            let tool = leech.host.tool_of(name)
+        .Tool { tool, input, answer, .. } => {
             let done = if state.waits { cells("waits for you", "hot") } else if answer is .Some(a) { if a.text == REFUSED { cells("not run", "soft") } else if a.is_error { cells("didn't work", "hot") } else { cells("done", "soft") } } else if state.runs { cells("running", "hot") } else { cells("next", "soft") }
             let (verb, what) = brief(tool, input, answer is .Some(a) && a.text != REFUSED)
             // One line, until someone asks for more or it needs an answer.

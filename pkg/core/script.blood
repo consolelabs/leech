@@ -68,12 +68,24 @@ pub fn Leech.scripted(l: Leech, call: u64, at: u64, outcome: Outcome) -> clot.Ro
     said.text = start_of(said.text, MOST_SAID)
     if said.is_error {
         // What it did before that is done, and the model has seen none of it.
-        let made = ""
-        for s in l.calls { if s.script == .Some(call) && s.answer is .Some(a) { made.push("\n- ${s.ask.name} ${short(s.ask.input)}: ${short(a.text)}") } }
-        if !made.is_empty() { said.text.push("\n\nCalls it had made by then, and what came of them:${start_of(made, MOST_SAID)}") }
+        said.text.push(l.made_by(call))
     }
     d.finish(call, answer_bytes(said))
     l.row(d)?
+}
+
+/// Answers each script without a result, for a chat that goes on somewhere else. Its own open calls have to be answered too.
+fn Leech.leave_scripts(l: Leech, mut d: clot.Draft) {
+    for c in l.calls {
+        if c.ask.is_script() && c.answer is .None { d.finish(c.id, answer_bytes(Answer { text: "The chat was moved before this script was done. If one of its calls was running, that may have run, fully or in part.${l.made_by(c.id)}", is_error: true })) }
+    }
+}
+
+/// The calls of a script that have an answer, for a model that won't see it any other way.
+priv fn Leech.made_by(l: Leech, script: u64) -> str {
+    let made = ""
+    for s in l.calls { if s.script == .Some(script) && s.answer is .Some(a) { made.push("\n- ${s.ask.name} ${short(s.ask.input)}: ${short(a.text)}") } }
+    if made.is_empty() { made } else { "\n\nCalls it had made by then, and what came of them:${start_of(made, MOST_SAID)}" }
 }
 
 /// Ends the script that made this call, if one did, before the call itself is stopped.

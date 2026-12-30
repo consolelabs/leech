@@ -52,6 +52,8 @@ Only what the program returns, or prints with `console.log`, goes back to the mo
 - **It can reach nothing but the tools.** It has no files, network, modules or timers of its own.
 - **It survives a refresh or a crash.** leech starts it again with the answers it already has, and never runs one of its commands
   twice.
+- **It stays behind** if the chat is moved to another app before it's done. The model is told what it had done. In a chat from a
+  file, a script's calls ask like all others, whatever the folder's rules say.
 - **It's ended** if it computes for too long, uses more than 64 MB, or makes more than 200 calls.
 
 It's in new chats that can reach a computer. Ollama's models and the free ones aren't offered it: small models often get such

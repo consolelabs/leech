@@ -171,6 +171,31 @@ def main():
     assert text(far('j.txt')) == 'j\n' and 'Always' not in t.text().split('Run this on box?')[1]
     t.type('n').shows('No secrets.').idle()
     assert json.load(open(HOME + '/.leech/rules.json')) == {'asks': 'Secrets', 'free': ['box:' + FAR + '/work']}
+
+    # A chat that's moved is a file here, not there. It asks again, even though Always was picked for the folder.
+    os.mkdir(HOME + '/Downloads'); assert 'asks first' not in t.text()
+    t.type('/export\r').shows('Saved as').type('/export saved\r').shows('saved.leech')
+    os.rename(HOME + '/Downloads/' + os.listdir(HOME + '/Downloads')[0], HOME + '/Downloads/moved.leech')
+    assert os.path.exists(HOME + '/saved.leech') and not [p for _, _, names in os.walk(FAR) for p in names if p.endswith('.leech')]
+    code = "for (const n of ['m', 'o']) await tools.computer_shell({ command: 'echo ' + n + ' > ' + n + '.txt' })"
+    by_script = {'events': [delta({'tool_calls': [{'index': 0, 'id': 's0', 'type': 'function', 'function': {'name': 'script', 'arguments': json.dumps({'code': code})}}]}, 'tool_calls')]}
+    script[:] = [calls('echo l > l.txt'), by_script, says('Moved in.')]
+    t.type('/import\r').shows('moved.leech').type('\r').shows('moved here').shows('asks first').type('go on\r').shows('l.txt').shows('Run this on box?')
+    for _ in range(20): t.read()
+    assert not os.path.exists(far('l.txt')), 'nothing runs unasked'
+    note = seen[-1]['json']['messages'][-1]['content']
+    assert 'on box, reached with ssh' in note and 'in the folder ' + FAR + '/work' in note, note
+    # So do the calls of a script.
+    t.type('y').shows('echo m > m.txt').shows('Run this on box?')
+    for _ in range(20): t.read()
+    assert text(far('l.txt')) == 'l\n' and not os.path.exists(far('m.txt'))
+    t.type('a').shows('Moved in.').idle(); assert text(far('m.txt')) == 'm\n' and text(far('o.txt')) == 'o\n' and 'asks first' not in t.text()
+    # One from there that's opened in a folder here works here.
+    h = Terminal(); script[:] = [calls('echo n > n.txt'), says('Here now.')]
+    h.shows('Ask for something').type('/import ~/saved.leech\r').shows('moved here').shows('asks first').type('go on\r').shows('n.txt').shows('Run this?').type('y').shows('Here now.').idle()
+    assert text(WORK + '/n.txt') == 'n\n' and not os.path.exists(far('n.txt')) and 'reached with ssh' not in seen[-1]['json']['messages'][-3]['content']
+    h.type('\x04'); assert h.ends() == 0
+
     t.type('/ask\r').shows('It asks before commands and changes.').shows('asks first').type('\x04'); assert t.ends() == 0
     assert json.load(open(HOME + '/.leech/rules.json')) == {'asks': 'Secrets', 'free': []}
     assert t.text().strip().endswith('leech -c box:work')

@@ -31,6 +31,10 @@ The landing page ends with a field for the mail list of Console Labs, the makers
 `letters.console.so`, the one address `form-action` in the security policy allows. On a site of your own, take the form out of
 `page/index.html`.
 
+On Cloudflare, the Worker also asks `https://go.console.so/said/leech.json` at most every 5 minutes to show recent posts in
+the "People poke it" section of the landing page. Nothing about the visitor is sent, and the page stays unchanged when there
+are no posts or the request fails. On a site of your own, set `SAID_URL` to `""` in `deploy/wrangler.jsonc` to turn it off.
+
 Only the Cloudflare setup has been deployed for real. Its tests use Cloudflare's own local server and stand-ins for the
 models (`node test/free.mjs`).
 

@@ -66,9 +66,12 @@ linear struct Chat {
     seen: Screen,
 }
 
+priv fn words() -> leech.host.Words {
+    leech.host.Words { app: "a terminal on the user's computer", reads: "Your replies are read in a terminal, so keep them short and plain. Bold, lists and code are shown as such. Tables aren't.", key: "Try /connect", sign_in: "Try /login again" }
+}
+
 priv fn open(a: App, id: str) -> Chat needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, clot.Error, clot.file.Unusable, leech.Error } {
-    let words = leech.host.Words { app: "a terminal on the user's computer", reads: "Your replies are read in a terminal, so keep them short and plain. Bold, lists and code are shown as such. Tables aren't.", key: "Try /connect", sign_in: "Try /login again" }
-    let talk = leech.host.open(a.room, id, words)?
+    let talk = leech.host.open(a.room, id, words())?
     Chat {
         talk: move talk, drawn: [], scroll: 0, draft: leech.host.Draft { text: "", at: 0 }, picks: leech.host.Picks {}, shell: false, hints: [], hint: 0, about: "", hushed: "", history: 0,
         dialog: .None, button: 0, quitting: false, leading: false, range: .None, seen: Screen.new(1, 1),
@@ -182,7 +185,7 @@ priv fn copy(text: str) needs { std.sys.Process, std.sys.Stdio } fails { std.sys
 /// Yes, always, no.
 priv fn Chat.decide(mut c: Chat, mut a: App, key: leech.host.Key) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, clot.Error, clot.file.Unusable, leech.Error } {
     let choice: Option<u64> = .None
-    let free = a.host.free(a.room.place())
+    let free = c.free(a)
     let many: u64 = if free { 2 } else { 3 }
     match key {
         .Left | .BackTab => { c.button = (c.button + many - 1) % many }
@@ -194,7 +197,7 @@ priv fn Chat.decide(mut c: Chat, mut a: App, key: leech.host.Key) needs { std.sy
     }
     let .Some(n) = choice else { return }
     c.button = 0
-    if n == 1 { a.host.set_free(a.room.place(), true)?; c.talk.note = "It goes ahead in this folder from now on. /ask changes that." }
+    if n == 1 { a.host.set_free(a.room.place(), true)?; c.talk.trusted = true; c.talk.note = "It goes ahead in this folder from now on. /ask changes that." }
     c.talk.decide(n != 2)?
 }
 
@@ -275,7 +278,7 @@ priv fn Chat.take_hint(mut c: Chat, mut a: App, go: bool) -> Next needs { std.sy
     .Stay
 }
 
-/// A picture dropped on the window arrives as its path.
+/// A picture or a saved chat dropped on the window arrives as its path.
 priv fn Chat.dropped(mut c: Chat, a: App, text: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
     let path = text.trim()
     if path.len() > 2 && path.starts_with("'") && path.ends_with("'") { path = path[1..path.len() - 1].clone() }
@@ -283,6 +286,7 @@ priv fn Chat.dropped(mut c: Chat, a: App, text: str) -> bool needs { std.sys.Fs 
     if path.starts_with("file://") { let rest = path[7..path.len()].clone(); path = rest.replace("%20", " ") }
     if !path.starts_with("/") || path.contains("\n") { return false }
     let name = std.text.ascii_lower_str(path)
+    if name.ends_with(".leech") && c.draft.text.is_empty() && (std.sys.Fs.exists(path) ?? false) { c.draft.set("/import $path"); return true }
     let picture = false
     for end in [".png", ".jpg", ".jpeg", ".gif", ".webp"] { if name.ends_with(end) { picture = true } }
     if !picture || !(std.sys.Fs.exists(path) ?? false) { return false }
@@ -353,7 +357,7 @@ priv fn Chat.send(mut c: Chat, mut a: App, text: str) needs { std.sys.Fs, std.sy
 /// Does one of [[ACTIONS]].
 priv fn Chat.act(mut c: Chat, mut a: App, name: str, rest: str) -> Next needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Stdio, std.sys.Net } fails { std.sys.IoError, std.os.Errno, clot.Error, clot.file.Unusable, leech.Error } {
     c.dialog = .None
-    if c.talk.busy() && (name == "new" || name == "chats" || name == "login" || name == "models" || name == "init") { c.talk.note = "Stop this first, with esc."; return .Stay }
+    if c.talk.busy() && (name == "new" || name == "chats" || name == "login" || name == "models" || name == "init" || name == "import") { c.talk.note = "Stop this first, with esc."; return .Stay }
     if name == "quit" { return .Quit }
     if name == "new" { return .New }
     if name == "help" { c.dialog = .Some(help_box()) }
@@ -368,6 +372,11 @@ priv fn Chat.act(mut c: Chat, mut a: App, name: str, rest: str) -> Next needs { 
         let last = ""
         for s in c.talk.leech.shown() { if s is .Text { text } { last = text.trim() } }
         if last.is_empty() { c.talk.note = "There's no reply to copy yet." } else { copy(last)?; c.talk.note = "Copied." }
+    }
+    else if name == "export" { let (_, said) = leech.host.export(c.talk, rest)?; c.talk.note = said }
+    else if name == "import" {
+        if rest.is_empty() { c.dialog = .Some(a.import_box()?); return .Stay }
+        return c.bring(a, rest)?
     }
     else if name == "usage" {
         let u = c.talk.leech.usage()
@@ -386,6 +395,12 @@ priv fn Chat.act(mut c: Chat, mut a: App, name: str, rest: str) -> Next needs { 
     }
     else if name == "models" { if rest.is_empty() { c.dialog = .Some(a.models_box()?) } else { return c.choose(mut a, rest) } }
     .Stay
+}
+
+/// Opens a chat that was saved as a file.
+priv fn Chat.bring(mut c: Chat, a: App, path: str) -> Next needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env } fails { std.sys.IoError, std.os.Errno, clot.Error, leech.Error } {
+    let got = try { .Open { id: leech.host.import(a.room, words(), path)? } } catch { leech.host.NotIn { reason } => { c.talk.note = reason.clone(); Next.Stay }, _ => ? }
+    got
 }
 
 priv fn Chat.think(mut c: Chat, mut a: App, level: str) {
@@ -456,6 +471,7 @@ priv fn Chat.chose(mut c: Chat, mut a: App, d: Dialog, e: Entry) -> Next needs {
         .Models => { return c.choose(mut a, value) }
         .Chats => { return if value == c.talk.id { .Stay } else { .Open { id: value } } }
         .Effort => c.think(mut a, value),
+        .Import => { return c.bring(a, value)? }
         .Skills => { c.draft.insert("$value "); }
         .Offer => {
             let id = value.split("/")[0].clone()

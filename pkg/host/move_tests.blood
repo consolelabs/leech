@@ -1,0 +1,6 @@
+namespace leech.host
+
+test "a chat's title makes a name any computer takes" {
+    assert file_name_of("What's in ~/my folder?") == "what-s-in-my-folder" && file_name_of("../../etc") == "etc" && file_name_of("Привет") == "chat"
+    assert file_name_of("a".repeat(100)).len() == 40
+}

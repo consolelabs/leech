@@ -89,3 +89,28 @@ test "stopping a call ends its script, and a call a script gets wrong is answere
     keep(mut l, mut rows, l.scripted(script, 5, wants(["c"]))?)?
     assert ids(l).len() == 1
 }
+
+test "a chat that moves leaves its script behind, and later ones work where it went" {
+    let rows: Vec<Saved> = []
+    let l = scripter(mut rows)?
+    let script = ids(l)[0]
+    keep(mut l, mut rows, l.scripted(script, 5, wants(["a"]))?)?
+    keep(mut l, mut rows, l.approve(ids(l)[0])?)?
+    keep(mut l, mut rows, l.finish(ids(l)[0], Answer { text: "ran", is_error: false })?)?
+    keep(mut l, mut rows, l.scripted(script, 5, wants(["b", "c"]))?)?
+    keep(mut l, mut rows, l.approve(ids(l)[0])?)?
+    keep(mut l, mut rows, l.move_to("a terminal", "", [Place { name: "Hand", now: "box", folder: "/b" }])?)?
+    for l2 in [l.clone(), reopen(rows, rows.len())?] {
+        assert l2.phase() == .Idle && l2.calls().is_empty()
+        let said = ""
+        for s in l2.shown() { if s is .Tool { call, answer: .Some(a), .. } && call == script { said = a.text.clone() } }
+        assert said.starts_with("The chat was moved before this script was done.") && said.contains("\"a\"}: ran")
+    }
+    keep(mut l, mut rows, l.say("go on")?)?
+    assert l.request()?.contains("The chat was moved before this script was done.")
+    keep(mut l, mut rows, l.reply(.Whole { content: "[]", stop: "tool_use", uses: [Use { id: "t3", name: "script", input: "{\"code\":\"y\"}" }], used: 1, wrote: 1 })?)?
+    let next = ids(l)[0]
+    assert l.work(next, 9)?.steps.is_empty()
+    keep(mut l, mut rows, l.scripted(next, 9, wants(["d"]))?)?
+    assert l.calls()[0].need == .Approval && l.calls()[0].ask.place == "box" && l.calls()[0].ask.tool == "shell"
+}

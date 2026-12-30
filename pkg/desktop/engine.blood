@@ -254,7 +254,7 @@ fn Engine.grant(mut e: Engine, mut a: App, w: Wish) needs { std.sys.Fs, std.sys.
         .Switch { company, model, on } => { e.host.switch(company, model, on)?; a.stale = true }
         .Stop => { if e.shown(a) is .Some(i) { e.talks[i].stop()?; a.stale = true } }
         .Again => { if e.shown(a) is .Some(i) { let id = e.host.company(e.talks[i]).id; e.fetch_key(id); e.talks[i].problem = ""; a.stale = true } }
-        .Decide { yes, always } => { if e.shown(a) is .Some(i) { if always { e.host.set_free(a.folder, true)? }; e.talks[i].decide(yes)?; a.stale = true } }
+        .Decide { yes, always } => { if e.shown(a) is .Some(i) { if always { e.host.set_free(a.folder, true)?; e.talks[i].trusted = true }; e.talks[i].decide(yes)?; a.stale = true } }
         .CalmDown => { e.host.set_free(a.folder, false)?; a.say_so("It asks before commands and changes"); a.stale = true }
         .Delete { folder, id } => {
             if e.at(folder, id) is .Some(i) {
@@ -548,7 +548,7 @@ fn Engine.reflect(mut e: Engine, mut a: App) needs { std.sys.Fs, std.sys.Env, st
     e.settle(a.folder, a.chat)
     if a.stale { e.show_companies(mut a) }
     a.stale = false
-    a.always = e.host.free(a.folder)
+    a.always = e.host.free(a.folder) && (if e.shown(a) is .Some(i) { !e.talks.view_linear()[i].wary() } else { true })
     a.asks = e.host.rules.asks
     a.free = e.host.rules.free.clone()
     for f in mut a.folders { for c in mut f.chats {
@@ -597,7 +597,7 @@ fn tell(t: leech.host.Talk, choice: leech.host.Choice, mut a: App) {
     a.usage = t.leech.usage()
     let changes: Vec<Change> = []
     for s in t.leech.shown() {
-        if s is .Tool { name, input, answer: .Some(x), .. } && !x.is_error && leech.host.tool_of(name) == "edit_file" && leech.host.edit_of(input) is .Some(d) { changes.push(Change { path: d.path.clone(), old: d.old.clone(), new: d.new.clone() }) }
+        if s is .Tool { tool, input, answer: .Some(x), .. } && !x.is_error && tool == "edit_file" && leech.host.edit_of(input) is .Some(d) { changes.push(Change { path: d.path.clone(), old: d.old.clone(), new: d.new.clone() }) }
     }
     a.changes = changes
     let said: Vec<str> = []

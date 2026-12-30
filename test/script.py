@@ -91,8 +91,34 @@ def main():
     assert read('planted') == '1\n', 'one yes is for one call'
     t.type('y').shows('Both, after a yes each.').idle().type('\x04'); assert t.ends() == 0
     assert read('planted') == '1\n2\n'
+
+    # Moved while its first command runs, a script stays behind. In a chat from elsewhere the next one asks for each call,
+    # though leech goes ahead by itself in this folder, until someone picks Always.
+    ask_first(HOME)
+    t = Terminal('--provider', 'glm', env=KEYS, cols=200); t.shows('Ask for something')
+    script[:] = [writes("for (const n of [1, 2]) await tools.computer_shell({ command: 'echo ' + n + ' >> first; sleep 60' })")]
+    t.type('move me\r').shows('sleep 60').shows('Run this?').type('y')
+    until('it runs', lambda: t.read() or os.path.exists(WORK + '/first'))
+    t.type('/export %s/moved.leech\r' % DIR).shows('Saved as')
+    script[:] = [says('Stopped here.')]
+    t.type('\x1b').shows('Stopped here.').idle().type('\x04'); assert t.ends() == 0
+    os.remove(HOME + '/.leech/rules.json')
+    t = Terminal('--provider', 'glm', env=KEYS, cols=200); t.shows('Ask for something')
+    count = len(seen)
+    t.type('/import %s/moved.leech\r' % DIR).shows('moved here').shows('before this script was done').shows('asks first')
+    for _ in range(20): t.read()
+    assert len(seen) == count and read('first') == '1\n', 'opening it does nothing'
+    script[:] = [writes("for (const n of [1, 2, 3]) await tools.computer_shell({ command: 'echo ' + n + ' >> second' }); return 'all'"), says('All three.')]
+    t.type('go on\r').shows('echo 1 >> second').shows('Run this?')
+    for _ in range(20): t.read()
+    assert not os.path.exists(WORK + '/second')
+    t.type('y').shows('echo 2 >> second').shows('Run this?')
+    for _ in range(20): t.read()
+    assert read('second') == '1\n', 'one yes is for one call'
+    t.type('a').shows('All three.').idle().type('\x04'); assert t.ends() == 0
+    assert read('second') == '1\n2\n3\n' and result()['content'] == 'all'
     print('ok: scripts that asked, were refused, stopped, wrong and endless, and outlived kill -9 without running anything twice')
 
 if __name__ == '__main__':
-    signal.alarm(120)
+    signal.alarm(180)
     main()

@@ -34,6 +34,7 @@ jobs:
       - run: python3 test/terminal.py
       - run: python3 test/far.py
       - run: python3 test/script.py
+      - run: python3 test/move.py
       - run: node test/wasm.mjs
       - run: node test/browser.mjs
       - run: node test/page.mjs

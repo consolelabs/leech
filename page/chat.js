@@ -1,7 +1,7 @@
 // One chat in leech.wasm, and its rows in IndexedDB. Used by the page and by the benchmark.
 
 // Same numbers as in pkg/web/web.blood.
-export const OP = { load: 0, saved: 1, state: 2, setUp: 3, say: 4, request: 5, streamStart: 6, streamPush: 7, streamBroken: 8, reply: 9, approve: 10, finish: 11, providers: 12, way: 13, facts: 14, aside: 15, filled: 16, front: 17, stop: 18, work: 30, scripted: 31, refuse: 32, endScript: 33 }
+export const OP = { load: 0, saved: 1, state: 2, setUp: 3, say: 4, request: 5, streamStart: 6, streamPush: 7, streamBroken: 8, reply: 9, approve: 10, finish: 11, providers: 12, way: 13, facts: 14, aside: 15, filled: 16, front: 17, stop: 18, pack: 19, unpack: 20, row: 21, move: 22, work: 30, scripted: 31, refuse: 32, endScript: 33 }
 const utf8 = new TextEncoder(), text = new TextDecoder()
 
 // ---- leech.wasm
@@ -62,11 +62,35 @@ export const read = (store, run) => new Promise((ok, fail) => {
   r.onerror = () => fail(r.error)
 })
 
+async function saved(chat) {
+  const range = IDBKeyRange.bound([chat, 0], [chat, Infinity])
+  return Promise.all([read('rows', s => s.getAllKeys(range)), read('rows', s => s.getAll(range))])
+}
 // The chat's saved rows, replayed.
 export async function reopen(chat) {
-  const leech = new Leech(), range = IDBKeyRange.bound([chat, 0], [chat, Infinity])
-  const [keys, rows] = await Promise.all([read('rows', s => s.getAllKeys(range)), read('rows', s => s.getAll(range))])
+  const leech = new Leech(), [keys, rows] = await saved(chat)
   try { rows.forEach((row, i) => leech.call(OP.load, row, keys[i][1])) } catch (e) { leech.close(); throw e }
   return leech
 }
 export const store = (row, chat, seq) => write('rows', s => s.add(row, [chat, seq]))
+
+// ---- a chat as a file, to go on with it somewhere else
+
+export async function pack(leech, chat) {
+  const [keys, rows] = await saved(chat)
+  return new Blob(rows.map((row, i) => leech.call(OP.pack, row, keys[i][1])), { type: 'application/octet-stream' })
+}
+// Saves the chat in such a file as a new one, and returns its id. The file can come from anyone, so whatever was
+// going on in it ends here, and none of its tools work until someone picks a hand for them.
+export async function unpack(bytes) {
+  const leech = new Leech(), chat = crypto.randomUUID()
+  try {
+    const rows = Array.from({ length: Number(leech.text(OP.unpack, bytes)) }, (_, i) => leech.call(OP.row, '', i))
+    rows.push(leech.call(OP.move, '[]'))
+    const t = db.transaction(['rows', 'chats'], 'readwrite', { durability: 'strict' }), done = new Promise((ok, fail) => { t.oncomplete = ok; t.onabort = () => fail(t.error) })
+    rows.forEach((row, seq) => t.objectStore('rows').add(row, [chat, seq]))
+    t.objectStore('chats').put({ title: leech.state().title.slice(0, 60), at: Date.now() }, chat)
+    await done
+    return chat
+  } finally { leech.close() }
+}

@@ -18,8 +18,7 @@ const VERSION: str = "0.3.0"
 priv fn side(mark: str, text: str, look: str, width: u64) -> Vec<str> { block("    $mark", "    $mark", text.replace("\t", "⇥ "), look, width) }
 
 /// A call as it will run, whole, so nothing is approved unseen.
-fn call_lines(name: str, input: str, width: u64) -> Vec<str> {
-    let tool = leech.host.tool_of(name)
+fn call_lines(tool: str, input: str, width: u64) -> Vec<str> {
     let command: Option<str> = if tool == "shell" { leech.host.command_of(input) } else { .None }
     if command is .Some(text) { return block("  $ ", "    ", text, "", width) }
     if tool == leech.SCRIPT && leech.host.code_of(input) is .Some(code) { return block("  ƒ ", "    ", code.trim(), "", width) }
@@ -91,8 +90,8 @@ priv fn draw(s: leech.Shown, width: u64) -> Vec<Vec<leech.host.Cell>> {
         .Thinking { text } => plain_rows(block("  ", "  ", text.trim(), THOUGHT, width)),
         .Stopped { reason } => plain_rows(block("  ", "  ", reason, DIM, width)),
         .Shortened => plain_rows(block("  ", "  ", "This chat got long, so the model now works from a summary of the older messages.", DIM, width)),
-        .Tool { name, input, answer, .. } => {
-            let lines = call_lines(name, input, width)
+        .Tool { tool, input, answer, .. } => {
+            let lines = call_lines(tool, input, width)
             if answer is .Some(said) { for l in answer_lines(said.text, if said.is_error { RED } else { DIM }, width) { lines.push(l.clone()) } }
             plain_rows(lines)
         }
@@ -127,6 +126,9 @@ priv fn join(parts: [Vec<leech.host.Cell>]) -> Vec<leech.host.Cell> {
     out
 }
 
+/// Whether commands go ahead without a question in this chat.
+fn Chat.free(c: Chat, a: App) -> bool { a.host.free(a.room.place()) && !c.talk.wary() }
+
 /// How hard it thinks from the next message on.
 fn Chat.effort(c: Chat, a: App) -> str {
     if !c.talk.effort.is_empty() { return c.talk.effort.clone() }
@@ -151,7 +153,7 @@ priv fn Chat.prompt(c: Chat, a: App, width: u64, roomy: bool) -> (Vec<Vec<leech.
         // Where it goes ahead anyway, this is about a secret, and there's no always for those.
         let two: Vec<str> = [does.clone(), "Don't"]
         let three: Vec<str> = [does, "Always", "Don't"]
-        let names = if a.host.free(a.room.place()) { two } else { three }
+        let names = if c.free(a) { two } else { three }
         for i in 0..names.len() { for x in leech.host.cells(" ${names[i]} ", if c.button == i { CHOSEN } else { DIM }) { line.push(x.clone()) }; line.push(leech.host.Cell { text: " ", width: 1, look: "" }) }
         lines.push(paint(line))
         bar = YELLOW
@@ -170,7 +172,7 @@ priv fn Chat.prompt(c: Chat, a: App, width: u64, roomy: bool) -> (Vec<Vec<leech.
             let set = c.talk.leech.is_set_up()
             let model = if set { c.talk.leech.model() } else if a.host.choice.model.is_empty() { "no model yet" } else { a.host.choice.model.clone() }
             let effort = c.effort(a)
-            lines.push(" ${paint(cut(join([if c.shell { leech.host.cells("Shell", YELLOW) } else { [] }, leech.host.cells(model, ""), leech.host.cells(p.name, DIM), if effort.is_empty() { [] } else { leech.host.cells(effort, RED) }, if a.host.free(a.room.place()) { [] } else { leech.host.cells("asks first", DIM) }]), inner))}")
+            lines.push(" ${paint(cut(join([if c.shell { leech.host.cells("Shell", YELLOW) } else { [] }, leech.host.cells(model, ""), leech.host.cells(p.name, DIM), if effort.is_empty() { [] } else { leech.host.cells(effort, RED) }, if c.free(a) { [] } else { leech.host.cells("asks first", DIM) }]), inner))}")
         }
     }
     let rows = boxed(lines, bar, width)
