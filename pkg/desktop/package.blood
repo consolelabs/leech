@@ -6,6 +6,7 @@ Package {
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     deps: [
         Dep { name: "leech" }
+        Dep { name: "leech.script", allow_ffi: true }
         Dep { name: "leech.host", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "leech.hand", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "clot", source: .Git { url: "https://github.com/consolelabs/clot", tag: "v0.1.0", path: "core" } }

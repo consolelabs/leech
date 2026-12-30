@@ -11,6 +11,8 @@ A tool is something the model can ask for. A hand is a small program that runs t
 | `read_file` | A hand, the terminal or the Mac app | On the page | Reads a real file, up to 28,000 bytes at a time |
 | `edit_file` | A hand, the terminal or the Mac app | On the page | Replaces one piece of text in a real file, or creates a file |
 
+| `script` | Where leech runs | Each of its calls does | Runs a short JavaScript program that calls the tools above |
+
 The terminal and the Mac app ask as much as you want, the same for every model:
 
 | Setting | It asks before |
@@ -22,12 +24,40 @@ The terminal and the Mac app ask as much as you want, the same for every model:
 Calls that were waiting in a chat when it was opened always ask, and nothing goes ahead until you've said something or said yes,
 since a chat can come with a cloned repository.
 
+In a folder on another computer, **Goes ahead** means **Before changes** until you pick Always there. A yes to going ahead on your
+own computer isn't one for a server. Always is for that one folder, and `/ask` there takes it back.
+
 It's kept in `~/.leech/rules.json`, for the terminal and the Mac app together. If that file can't be read, it asks every time. The rules are in
 [`rules.blood`](../pkg/host/rules.blood).
 
 `edit_file` changes nothing unless the old text is in the file exactly once, so what you approve is what happens. The file is
 replaced in one step and keeps its permissions. Both file tools take UTF-8 text files of up to 10 MB, and can reach files outside
 the folder by their full path. A link that leads out of the folder is refused, since you approve the path you see.
+
+## Scripts
+
+For work with many steps, the model can write a program that calls the other tools, instead of calling them one at a time:
+
+```js
+const names = (await tools.laptop_shell({ command: 'ls *.md' })).trim().split('\n')
+const texts = await Promise.all(names.map(path => tools.laptop_read_file({ path })))
+return names.filter((_, i) => texts[i].includes('TODO'))
+```
+
+Only what the program returns, or prints with `console.log`, goes back to the model.
+
+- **You approve its calls, not the program.** Each call asks, or doesn't, by the same rules as one the model makes itself. What a
+  program will do can't be told from reading it, since it works out its commands as it runs.
+- **One no ends it.** So does stopping one of its commands. The model is told what had been done by then.
+- **It can reach nothing but the tools.** It has no files, network, modules or timers of its own.
+- **It survives a refresh or a crash.** leech starts it again with the answers it already has, and never runs one of its commands
+  twice.
+- **It stays behind** if the chat is moved to another app before it's done. The model is told what it had done. In a chat from a
+  file, a script's calls ask like all others, whatever the folder's rules say.
+- **It's ended** if it computes for too long, uses more than 64 MB, or makes more than 200 calls.
+
+It's in new chats that can reach a computer. Ollama's models and the free ones aren't offered it: small models often get such
+programs wrong.
 
 ## Add a tool
 
@@ -59,6 +89,40 @@ answer. This is `tools/issues.json`:
 ```
 
 The terminal version takes the same folder: `./dist/leech --tools that/folder`.
+
+## A folder on another computer, in the terminal and the Mac app
+
+Install leech on both computers, the same version. Then name the folder as `scp` does:
+
+```sh
+leech you@server:some/folder
+```
+
+In the Mac app, press ⌘K, pick **Open a folder on another computer** and type the same name.
+
+The folder is looked for in your home folder there, unless it starts with `/`. Anything `ssh` can reach works, with your keys and
+`~/.ssh/config`, so also a computer on your tailnet. If `ssh` has to ask for a password, the terminal version lets it
+do so before leech opens. The Mac app can't: open the folder in the terminal version first, and the app uses that connection. A
+folder of yours with a colon in its name is still found first in the terminal.
+
+Commands and file changes happen there. So do `!` commands, `@` files, skills and `AGENTS.md`. Chats, keys and requests to
+the model's company stay on this computer. A picture you drop or paste comes from here.
+
+In the Mac app, the terminal at the side opens there too, and Files shows the files there. Some things don't work there yet:
+`--tools` in the terminal version, and in the Mac app automations and opening a file in Finder or another app. Review shows only
+what leech changed in the chat, not what you or a command did.
+
+**If the connection breaks,** a command that was running goes on there. leech keeps trying, and picks up the result. The same
+goes for closing leech and opening it again with `leech -c you@server:some/folder`. A command never runs twice. If you press
+Esc while there's no connection, it's stopped as soon as there is one. A second Esc stops waiting and leaves it as it is.
+
+leech keeps the SSH connection open for an hour after its last use, so it doesn't sign in for every step. There's a file for
+each computer in `~/.leech/ssh`, and `ssh -S ~/.leech/ssh/FILE -O exit you@server` closes it sooner. What was run is recorded in
+`~/.leech/calls` there, output included, and nothing is added to the folder itself. Deleting a chat in the Mac app stops
+what it was running there and deletes its records, if that computer can be reached. If it can't, both are left there.
+
+This has been tested with a real OpenSSH server on Linux and on a Mac, but one on the same computer: not over a real network, and
+not with a password.
 
 ## Add a hand
 

@@ -5,6 +5,7 @@ and a Mac app. The default branch is `main`: branch from it, target pull request
 
 - `pkg/core` is the agent. It does no I/O: it says what to do next, and whatever runs it does it.
 - `pkg/web` is `core` as WebAssembly, and `page` is the website that uses it, in plain JavaScript with no dependencies.
+- `pkg/script` runs programs the model writes, in QuickJS. `pkg/script/quickjs` is as QuickJS released it, so never edit it.
 - `pkg/hand` runs approved commands on a computer and can serve the page.
 - `pkg/cli` is the terminal version, and `pkg/desktop` the Mac app, drawn with Blood's own `ui` library.
 - `pkg/host` is what those two share: chats in files, requests, keys and running approved commands.
@@ -27,7 +28,7 @@ In `pkg/desktop`:
 | `mac.blood`, `mac/` | Right-clicks and web pages, which Blood's window doesn't have. Objective-C |
 | `page.blood` | Lays a chat out as lines, so all of it can be selected |
 | `scene.blood`, `art.blood` | The opening, and the leech in it |
-| `drive.blood` | Runs the app without a screen, for `test/desktop.py` |
+| `drive.blood` | Runs the app without a screen, for `test/desktop.py` and `test/desktop_far.py` |
 | `bundle.sh`, `launch.c`, `launch.sh` | Builds `dist/Leech.app`, and what starts first inside it |
 | `notarize.sh` | Signs the app for other Macs and sends it to Apple. Only when asked |
 | `assets/` | The fonts, and the icon: change `Leech.icon`, then run `icon.sh` |
@@ -56,8 +57,8 @@ Examples: `fix(page): say why Safari can't reach a hand`, `docs: explain the fre
 - One logical change each. Keep moved code apart from changed code where you can.
 - Say what changed for the person using it, then how you checked it, and what you didn't check.
 - Add a picture when something looks different.
-- A pull request to `main` starts the `check` workflow: the build and every check below on Linux, except `test/desktop.py`,
-  which needs macOS. Run that one yourself. The `release` workflow can be started by hand on a branch to build and test
+- A pull request to `main` starts the `check` workflow: the build and every check below on Linux, except `test/desktop.py`
+  and `test/desktop_far.py`, which need the Mac app. Run those two yourself. The `release` workflow can be started by hand on a branch to build and test
   Linux and macOS. It publishes nothing that way.
 
 ## Style
@@ -91,8 +92,11 @@ While working, run `blood check` and `blood test -k "part of a test's name"`. Be
 | `page` or `pkg/hand` | `node test/browser.mjs`, `node test/page.mjs`, `node test/providers.mjs` |
 | `deploy` or the security policy | `node test/free.mjs` |
 | `page/chat.js` | `node test/wasm.mjs` |
+| `pkg/script` or `page/script.js` | `node test/script.mjs`, `python3 test/script.py` |
 | `pkg/cli`, `pkg/host` or `pkg/hand` | `python3 test/terminal.py` |
-| `pkg/desktop`, `pkg/host` or `pkg/hand` | `python3 test/desktop.py` (macOS) |
+| `pkg/host/far.blood` or `pkg/hand` | `python3 test/far.py` (needs `sshd`) |
+| `pkg/core/file.blood` or `pkg/host/move.blood` | `python3 test/move.py` |
+| `pkg/desktop`, `pkg/host` or `pkg/hand` | `python3 test/desktop.py` (macOS), and `python3 test/desktop_far.py` for folders on other computers |
 | Only docs | Nothing, but try the commands you wrote |
 
 - These use `dist`, so build first. The build needs `wasm-ld`; set `BLOOD_WASM_LD` to its path if it isn't found.

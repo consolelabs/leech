@@ -1,6 +1,6 @@
 namespace leech.host
 
-priv fn host_with(asks: Asks) -> Host { Host { home: "/nowhere/.leech", choice: Choice { provider: "", model: "" }, typed: [], rules: Rules { asks, free: ["/tmp/free"] } } }
+fn host_with(asks: Asks) -> Host { Host { home: "/nowhere/.leech", choice: Choice { provider: "", model: "" }, typed: [], rules: Rules { asks, free: ["/tmp/free"] } } }
 
 test "files with secrets are known by their names" {
     for yes in [".env", "a/.env", "prod.env", ".env.local", ".ENV", "/x/.env.production"] { assert secret(yes) }

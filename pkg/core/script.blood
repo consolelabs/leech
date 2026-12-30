@@ -1,0 +1,120 @@
+/// Scripts: the model writes one that calls several tools, and only what it returns goes back to the model.
+///
+/// A script is a call like any other, answered in the end with what it came to. The calls it makes are saved like the
+/// model's own and marked as its own, and each asks and runs as if the model had made it. The script itself isn't kept
+/// halfway: it starts from the top with the answers there are, and always takes the same path up to there. So a refresh
+/// is no different from any other step. Running it is the host's job: see `pkg/script`.
+namespace leech
+
+pub const SCRIPT: str = "script"
+pub const REFUSED: str = "The user chose not to run this."
+
+/// The most a script can give back, which is also the most a file or a command gives.
+priv const MOST_SAID: u64 = 28_000
+
+/// A call a script made, and what came of it.
+@derive(Eq, Show, std.Json)
+pub struct Step { pub name: str, pub input: str, pub text: str, pub is_error: bool }
+
+/// All that running a script takes. `at` is when it was first started, in milliseconds, and `tools` the names it can call.
+@derive(Eq, Show, std.Json)
+pub struct Work { pub code: str, pub at: u64, pub tools: Vec<str>, pub steps: Vec<Step> = [] }
+
+@derive(Eq, Show, std.Json)
+pub struct Want { pub name: str, pub input: str }
+
+/// What a script came to: either `done`, or the calls that need an answer before it can go on.
+@derive(Eq, Show, std.Json)
+pub struct Outcome { pub done: Option<Answer> = .None, pub calls: Vec<Want> = [] }
+
+/// The tool to offer for it, along with the others.
+pub fn script_tool() -> Tool {
+    Tool {
+        name: SCRIPT.clone(),
+        description: "Run a short JavaScript program that calls your other tools. Use it when steps depend on each other, repeat over many items, or give long results you only need a part of: only what the program returns or prints with console.log comes back to you. For one or two calls, call the tools directly. Every other tool is an async function on `tools` under its own name, takes the same input object and gives its result as text, or throws if it fails. Example: const list = await tools.NAME({ ... }); return list.split('\\n').filter(l => l.includes('x')).length. Use Promise.all for calls that don't depend on each other. Each call is shown to the user and may have to be approved, and if one is turned down the program ends. There is nothing else to call: no files, network, modules or timers. Math.random and the clock are fixed. At most 200 calls.",
+        input_schema: "{\"type\":\"object\",\"properties\":{\"code\":{\"type\":\"string\",\"description\":\"The body of an async function. Return the result.\"}},\"required\":[\"code\"]}",
+    }
+}
+
+/// Whether a model is offered scripts. Small ones often get them wrong, and have little room for one more tool.
+pub fn writes_scripts(provider: str) -> bool { provider != "ollama" && provider != "free" }
+
+pub fn Ask.is_script(a: Ask) -> bool { a.place == HERE && a.tool == SCRIPT }
+
+/// What to run a script with now. `now` counts only until it has made its first calls.
+pub fn Leech.work(l: Leech, call: u64, now: u64) -> Work fails { Error } {
+    let c = l.script_call(call)?
+    let tools: Vec<str> = []
+    for t in l.tools { if t.place != HERE || t.name != SCRIPT { tools.push(t.full_name()) } }
+    let steps: Vec<Step> = []
+    for s in l.calls { if s.script == .Some(call) && s.answer is .Some(a) { steps.push(Step { name: s.ask.name.clone(), input: s.ask.input.clone(), text: a.text.clone(), is_error: a.is_error }) } }
+    let input = std.json.Value.parse(c.ask.input) ?? std.json.Value.Null
+    Work { code: text_field(input, "code") ?? "", at: if c.at > 0 { c.at } else { now }, tools, steps }
+}
+
+/// Saves what running a script came to: the calls it wants made, or its result. If it was ended meanwhile, what it came to
+/// doesn't count.
+pub fn Leech.scripted(l: Leech, call: u64, at: u64, outcome: Outcome) -> clot.Row fails { Error } {
+    let c = l.script_call(call)?
+    let d = l.history.draft()
+    if c.ended.is_empty() && outcome.done is .None && !outcome.calls.is_empty() {
+        d.entry(event(.Step { script: call, at: if c.at > 0 { c.at } else { at } }))
+        // A script in a script would never be done waiting for itself.
+        for w in outcome.calls { l.ask_in(mut d, "", if w.name == SCRIPT { "" } else { w.name }, w.input) }
+        return l.row(d)?
+    }
+    let said = outcome.done ?? Answer { text: "The script came to nothing.", is_error: true }
+    if !c.ended.is_empty() { said = Answer { text: "The script was ended. ${c.ended}", is_error: true } }
+    said.text = start_of(said.text, MOST_SAID)
+    if said.is_error {
+        // What it did before that is done, and the model has seen none of it.
+        said.text.push(l.made_by(call))
+    }
+    d.finish(call, answer_bytes(said))
+    l.row(d)?
+}
+
+/// Answers each script without a result, for a chat that goes on somewhere else. Its own open calls have to be answered too.
+fn Leech.leave_scripts(l: Leech, mut d: clot.Draft) {
+    for c in l.calls {
+        if c.ask.is_script() && c.answer is .None { d.finish(c.id, answer_bytes(Answer { text: "The chat was moved before this script was done. If one of its calls was running, that may have run, fully or in part.${l.made_by(c.id)}", is_error: true })) }
+    }
+}
+
+/// The calls of a script that have an answer, for a model that won't see it any other way.
+priv fn Leech.made_by(l: Leech, script: u64) -> str {
+    let made = ""
+    for s in l.calls { if s.script == .Some(script) && s.answer is .Some(a) { made.push("\n- ${s.ask.name} ${short(s.ask.input)}: ${short(a.text)}") } }
+    if made.is_empty() { made } else { "\n\nCalls it had made by then, and what came of them:${start_of(made, MOST_SAID)}" }
+}
+
+/// Ends the script that made this call, if one did, before the call itself is stopped.
+pub fn Leech.end_script(l: Leech, call: u64) -> Option<clot.Row> fails { Error } {
+    let d = l.history.draft()
+    if !l.end_in(mut d, call, "The user stopped it.") { return .None }
+    .Some(l.row(d)?)
+}
+
+/// Notes that the script behind a call is over, and answers its other calls that haven't started. False if there was none, or it was over already.
+fn Leech.end_in(l: Leech, mut d: clot.Draft, call: u64, why: str) -> bool {
+    let script: Option<u64> = .None
+    for c in l.calls { if c.id == call { script = c.script } }
+    let .Some(of) = script else { return false }
+    for c in l.calls { if c.id == of && !c.ended.is_empty() { return false } }
+    d.entry(event(.Ended { script: of, why: why.clone() }))
+    for o in l.calls() {
+        if o.script == script && o.call != call && o.need is .Approval | .Here { d.finish(o.call, answer_bytes(Answer { text: "This wasn't run, because its script was ended.", is_error: true })) }
+    }
+    true
+}
+
+priv fn Leech.script_call(l: Leech, call: u64) -> Call fails { Error } {
+    if l.need(call)? != .Here { fail .UnknownCall }
+    for c in l.calls { if c.id == call && c.ask.is_script() { return Call { id: c.id, ask: c.ask.clone(), answer: .None, script: .None, at: c.at, ended: c.ended.clone() } } }
+    fail .UnknownCall
+}
+
+priv fn short(text: str) -> str {
+    let line = text.trim().split("\n")[0].clone()
+    if line.len() > 160 { "${line[0..line.floor_char_boundary(160)]}…" } else if line.len() < text.trim().len() { "$line …" } else { line }
+}

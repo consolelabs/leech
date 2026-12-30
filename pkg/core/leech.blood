@@ -28,6 +28,8 @@ pub enum ExtraKind {
     Skill,
     /// A command someone ran themselves, and what came out.
     Ran,
+    /// Where the chat goes on, once it has been moved. Only leech writes these.
+    Moved,
 }
 
 /// What a person sends along with a message.
@@ -36,6 +38,16 @@ pub struct Extra { pub kind: ExtraKind, pub name: str, pub media: str = "", pub 
 
 @derive(Eq, Show, std.Json)
 pub struct Sent { pub kind: ExtraKind, pub name: str }
+
+/// Where a chat's tools work. A chat keeps the names its tools started with, so after a move these aren't the same.
+@derive(Eq, Show, std.Json)
+pub struct Place {
+    /// What the tools are named after: the hand they came from.
+    pub name: str,
+    /// The hand they're sent to now, or nothing if there's none.
+    pub now: str = "",
+    pub folder: str = "",
+}
 
 /// How much room a chat takes up, in tokens.
 @derive(Copy, Eq, Show, std.Json)
@@ -71,6 +83,13 @@ priv enum Event {
     /// A reply that couldn't be used, and why. The model never sees it. If it was refused, the model
     /// must not see the turn that led to it again either, or it goes on refusing.
     Stopped { reason: str, refused: bool },
+    /// The calls asked for in the same row were made by this script, first started at `at`, in milliseconds.
+    Step { script: u64, at: u64 },
+    /// This script doesn't go on.
+    Ended { script: u64, why: str },
+    /// The chat goes on somewhere else, or its tools work on another computer. `note` tells the model, word for
+    /// word, and goes along with the next message.
+    Moved { places: Vec<Place>, note: str },
 }
 
 @derive(Eq, Show)
@@ -91,6 +110,8 @@ pub enum Error {
     NoImages,
     /// This chat's model can't be told to think that hard.
     BadEffort,
+    /// Not a saved chat, or one that's damaged.
+    NoChat,
     /// A tool's name is taken or not allowed, or its schema isn't for an object.
     BadTool { name: str },
 }
@@ -118,8 +139,9 @@ pub enum Need {
     Check,
 }
 
+/// `script` is the call of the script that made this one, if one did.
 @derive(Eq, Show, std.Json)
-pub struct Open { pub call: u64, pub need: Need, pub ask: Ask }
+pub struct Open { pub call: u64, pub need: Need, pub ask: Ask, pub script: Option<u64> = .None }
 
 @derive(Eq, Show, std.Json)
 pub enum Shown {
@@ -128,7 +150,8 @@ pub enum Shown {
     Ran { command: str, output: str },
     Text { text: str },
     Thinking { text: str },
-    Tool { call: u64, name: str, input: str, place: str, answer: Option<Answer> },
+    /// `name` is what the model called it, and `tool` what `place` does.
+    Tool { call: u64, name: str, tool: str = "", input: str, place: str, answer: Option<Answer>, script: Option<u64> = .None },
     Stopped { reason: str },
     /// From here on, the model has a summary of the older messages instead of the messages.
     Shortened,
@@ -136,7 +159,16 @@ pub enum Shown {
     Switched { model: str },
 }
 
-priv struct Call { id: u64, ask: Ask, answer: Option<Answer> }
+priv struct Call {
+    id: u64,
+    ask: Ask,
+    answer: Option<Answer>,
+    /// The script that made it.
+    script: Option<u64>,
+    /// For a script: when it was first started, once that's saved, and why it was ended.
+    at: u64 = 0,
+    ended: str = "",
+}
 
 /// How things stood when a person last said something, to go back to if the model refuses.
 priv struct Turn {
@@ -148,6 +180,8 @@ priv struct Turn {
     before: Option<str>,
     /// Where in `shown` the note about that summary is.
     note: u64,
+    /// The word of a move that went along with it. A refusal mustn't lose that.
+    news: str,
 }
 
 pub struct Leech {
@@ -159,6 +193,11 @@ pub struct Leech {
     /// The start of every request, up to its first message.
     priv head: str,
     priv tools: Vec<Tool>,
+    /// Where the tools work, if the chat was ever moved.
+    priv places: Vec<Place>,
+    priv moved: bool,
+    /// What the model is told about a move, with the next message.
+    priv news: str,
     /// Finished messages as JSON, joined by commas. Only added to, until a summary replaces the older
     /// ones: a model can reject any other change.
     priv messages: str,
@@ -176,8 +215,10 @@ pub struct Leech {
     /// What goes along with the next message.
     priv asides: Vec<Extra>,
     priv turn: Turn,
-    /// The calls of the latest reply, in the order the model made them.
+    /// The calls of the latest reply, in the order the model made them, then those its scripts made.
     priv calls: Vec<Call>,
+    /// The script that the calls coming next in the history belong to.
+    priv script: Option<u64>,
     priv phase: Phase,
     priv shown: Vec<Shown>,
     /// This one is only here to write another's messages again. See [[Leech.retell]].
@@ -185,7 +226,7 @@ pub struct Leech {
 }
 
 pub fn Leech.new() -> Leech {
-    Leech { history: clot.Clot.new(), seen: 0, provider: "", model: "", format: .Claude, head: "", tools: [], messages: "", cut: 0, used: 0, limit: 0, shorten_at: 0, sent: 0, wrote: 0, effort: "", blind: false, asides: [], turn: Turn { at: 0, cut: 0, used: 0, before: .None, note: 0 }, calls: [], phase: .Idle, shown: [], retelling: false }
+    Leech { history: clot.Clot.new(), seen: 0, provider: "", model: "", format: .Claude, head: "", tools: [], places: [], moved: false, news: "", messages: "", cut: 0, used: 0, limit: 0, shorten_at: 0, sent: 0, wrote: 0, effort: "", blind: false, asides: [], turn: Turn { at: 0, cut: 0, used: 0, before: .None, note: 0, news: "" }, calls: [], script: .None, phase: .Idle, shown: [], retelling: false }
 }
 
 pub fn Leech.phase(l: Leech) -> Phase { l.phase }
@@ -223,14 +264,45 @@ pub fn Leech.fits(l: Leech, provider_id: str, model: str) -> bool {
 /// The tools this chat started with. It keeps them for good.
 pub fn Leech.tools(l: Leech) -> [Tool] { l.tools.view_of() }
 
-/// Calls with no answer yet, in the order the model made them.
+/// Whether this chat began somewhere else. Someone else may have written it, so nothing in it counts as this person's word.
+pub fn Leech.is_moved(l: Leech) -> bool { l.moved }
+
+/// Each hand this chat's tools came from, and where they work now.
+pub fn Leech.places(l: Leech) -> Vec<Place> {
+    let out: Vec<Place> = []
+    for t in l.tools {
+        if t.place == HERE { continue }
+        let known = false
+        for p in out { if p.name == t.place { known = true } }
+        if known { continue }
+        let folder = ""
+        for p in l.places { if p.name == t.place { folder = p.folder.clone() } }
+        out.push(Place { name: t.place.clone(), now: l.goes_to(t.place), folder })
+    }
+    out
+}
+
+priv fn Leech.goes_to(l: Leech, place: str) -> str {
+    if place == HERE || !l.moved { return place.clone() }
+    for p in l.places { if p.name == place { return p.now.clone() } }
+    ""
+}
+
+/// Calls with no answer yet, in the order the model made them. Those of a script take its place until all have an answer.
 pub fn Leech.calls(l: Leech) -> Vec<Open> {
-    let out: Vec<Open> = []
+    let open: Vec<Open> = []
     for c in l.history.calls() {
         let need: Need = match c.state { .Asked => .Approval, .Running => .Result, .Interrupted => .Check }
         for mine in l.calls {
-            if mine.id == c.id { out.push(Open { call: c.id, need: if mine.ask.place == HERE { .Here } else { need }, ask: mine.ask.clone() }) }
+            if mine.id == c.id { open.push(Open { call: c.id, need: if mine.ask.place == HERE { .Here } else { need }, ask: mine.ask.clone(), script: mine.script }) }
         }
+    }
+    let out: Vec<Open> = []
+    for o in open {
+        if o.script is .Some(_) { continue }
+        let waits = false
+        for of in open { if of.script == .Some(o.call) { waits = true; out.push(of.clone()) } }
+        if !waits { out.push(o.clone()) }
     }
     out
 }
@@ -326,6 +398,30 @@ pub fn Leech.aside(l: Leech, extra: Extra) -> clot.Row fails { Error } {
     l.row(d)?
 }
 
+/// Goes on in another app, or with other hands. `places` says where the tools work from here on; those it leaves out
+/// work nowhere. Whatever was going on ends, so a chat that was just moved never does anything by itself.
+pub fn Leech.move_to(l: Leech, app: str, reads: str, places: [Place]) -> clot.Row fails { Error } {
+    if !l.is_set_up() { fail .NotSetUp }
+    let d = l.history.draft()
+    for o in l.calls() {
+        if o.ask.is_script() { continue }
+        let text = if o.need == .Check || o.need == .Result { "The chat was moved while this was running. It may have run, fully or in part." } else { "The chat was moved before this ran." }
+        d.finish(o.call, std.bytes.of_str(std.json.encode(Answer { text, is_error: true })))
+    }
+    l.leave_scripts(mut d)
+    let all = l.places()
+    let note = "The user moved this chat. You now run in $app. $reads What you were told at the start about where you run and in which folder no longer holds. Files may differ from what you saw, so look again before you rely on them.\n"
+    for p in mut all {
+        p.now = ""
+        p.folder = ""
+        for to in places { if to.name == p.name { p.now = to.now.clone(); p.folder = to.folder.clone() } }
+        note.push(if p.now.is_empty() { "- Tools whose names start with ${p.name}_ don't work for now: no computer is connected for them.\n" }
+            else { "- Tools whose names start with ${p.name}_ now work on the computer called ${p.now}, in the folder ${p.folder}. If there's an AGENTS.md or CLAUDE.md there, read it first.\n" })
+    }
+    d.entry(event(.Moved { places: all, note: note.trim() }))
+    l.row(d)?
+}
+
 /// Saves the model's reply and every call in it together. A call that can't work is answered in the
 /// same row, with what's wrong with it. While [[Leech.shortening]], anything but a summary means the
 /// chat goes on without one for now.
@@ -347,21 +443,27 @@ pub fn Leech.reply(l: Leech, reply: Reply) -> clot.Row fails { Error } {
         .Whole { content, stop, uses, used, wrote } => {
             d.entry(event(.Reply { content: content.clone(), stop: stop.clone(), used, wrote }))
             for u in uses {
-                let ask = Ask { tool_use_id: u.id.clone(), name: u.name.clone(), input: u.input.clone(), place: HERE.clone() }
-                let wrong: Option<str> = .Some("There is no tool called ${u.name}.")
-                for t in l.tools {
-                    if t.full_name() == u.name {
-                        ask.place = t.place.clone()
-                        ask.tool = t.name.clone()
-                        wrong = wrong_input(t.input_schema, u.input)
-                    }
-                }
-                let call = d.ask(if ask.place == HERE { .Safe } else { .Once }, std.bytes.of_str(std.json.encode(ask)))
-                if wrong is .Some(text) { d.finish(call, std.bytes.of_str(std.json.encode(Answer { text: text.clone(), is_error: true }))) }
+                l.ask_in(mut d, u.id, u.name, u.input)
             }
         }
     }
     l.row(d)?
+}
+
+/// Adds a call to a row, with an answer if it can't work.
+fn Leech.ask_in(l: Leech, mut d: clot.Draft, id: str, name: str, input: str) {
+    let ask = Ask { tool_use_id: id.clone(), name: name.clone(), input: input.clone(), place: HERE.clone() }
+    let wrong: Option<str> = .Some("There is no tool called $name.")
+    for t in l.tools {
+        if t.full_name() == name {
+            let to = l.goes_to(t.place)
+            ask.place = if to.is_empty() { t.place.clone() } else { to }
+            ask.tool = t.name.clone()
+            wrong = if to.is_empty() { .Some("No computer is connected for this since the chat was moved. The user has to connect one first.") } else { wrong_input(t.input_schema, input) }
+        }
+    }
+    let call = d.ask(if ask.place == HERE { .Safe } else { .Once }, std.bytes.of_str(std.json.encode(ask)))
+    if wrong is .Some(text) { d.finish(call, std.bytes.of_str(std.json.encode(Answer { text: text.clone(), is_error: true }))) }
 }
 
 /// A person said yes. Send the call to the hand once this row is saved. Also use this when the hand
@@ -375,22 +477,33 @@ pub fn Leech.approve(l: Leech, call: u64) -> clot.Row fails { Error } {
     l.row(d)?
 }
 
-/// Saves a call's result, a refusal, or that nobody knows what happened.
-pub fn Leech.finish(l: Leech, call: u64, answer: Answer) -> clot.Row fails { Error } {
+/// A person said no. If a script made the call, that ends the script, and what it still waits for isn't run.
+pub fn Leech.refuse(l: Leech, call: u64) -> clot.Row fails { Error } {
     let _ = l.need(call)?
     let d = l.history.draft()
-    d.finish(call, std.bytes.of_str(std.json.encode(answer)))
+    d.finish(call, answer_bytes(Answer { text: REFUSED.clone(), is_error: true }))
+    l.end_in(mut d, call, "The user turned down one of its calls.")
     l.row(d)?
 }
 
-priv fn Leech.need(l: Leech, call: u64) -> Need fails { Error } {
+/// Saves a call's result, or that nobody knows what happened.
+pub fn Leech.finish(l: Leech, call: u64, answer: Answer) -> clot.Row fails { Error } {
+    let _ = l.need(call)?
+    let d = l.history.draft()
+    d.finish(call, answer_bytes(answer))
+    l.row(d)?
+}
+
+fn Leech.need(l: Leech, call: u64) -> Need fails { Error } {
     for open in l.calls() { if open.call == call { return open.need } }
     fail .UnknownCall
 }
 
-priv fn Leech.row(l: Leech, d: clot.Draft) -> clot.Row fails { Error } {
+fn Leech.row(l: Leech, d: clot.Draft) -> clot.Row fails { Error } {
     try { l.history.row(d)? } catch { e => fail .History { error: e } }
 }
+
+priv fn answer_bytes(a: Answer) -> Vec<u8> { std.bytes.of_str(std.json.encode(a)) }
 
 priv fn event(e: Event) -> Vec<u8> { std.bytes.of_str(std.json.encode(e)) }
 
@@ -411,12 +524,16 @@ priv fn Leech.take(mut l: Leech, item: clot.Item) fails { Error } {
         .Entry { body } => {
             let e = std.json.decode_bytes<Event>(body) ?? fail .BadEvent
             l.settle()
+            l.script = .None
             l.fold(e)
         }
         .Asked { call, body, .. } => {
             let ask = std.json.decode_bytes<Ask>(body) ?? fail .BadEvent
-            l.shown.push(.Tool { call, name: ask.name.clone(), input: ask.input.clone(), place: ask.place.clone(), answer: .None })
-            l.calls.push(Call { id: call, ask, answer: .None })
+            let front = "${ask.place}_"
+            // Older chats didn't save the tool's own name.
+            let tool = if !ask.tool.is_empty() { ask.tool.clone() } else if ask.name.starts_with(front) { ask.name[front.len()..ask.name.len()].clone() } else { ask.name.clone() }
+            l.shown.push(.Tool { call, name: ask.name.clone(), tool, input: ask.input.clone(), place: ask.place.clone(), answer: .None, script: l.script })
+            l.calls.push(Call { id: call, ask, answer: .None, script: l.script })
             l.phase = .Tools
         }
         .Started { .. } | .Retried { .. } => {}
@@ -475,9 +592,13 @@ priv fn Leech.fold(mut l: Leech, e: Event) {
             l.blind = !sees
         }
         .User { text, extras, effort } => {
-            l.turn = Turn { at: l.messages.len(), cut: l.cut, used: l.used, before: .None, note: 0 }
+            l.turn = Turn { at: l.messages.len(), cut: l.cut, used: l.used, before: .None, note: 0, news: "" }
             if !effort.is_empty() { l.head = with_effort(l.format, l.head, effort); l.effort = effort.clone() }
-            let all = l.asides.clone()
+            let all: Vec<Extra> = []
+            if !l.news.is_empty() { all.push(Extra { kind: .Moved, name: "", body: l.news.clone() }) }
+            l.turn.news = l.news.clone()
+            l.news = ""
+            for x in l.asides { all.push(x.clone()) }
             for x in extras { all.push(x.clone()) }
             l.asides = []
             l.push_message(full_message(l.format, text, all, l.blind))
@@ -511,14 +632,31 @@ priv fn Leech.fold(mut l: Leech, e: Event) {
                 } else { l.messages = l.messages[0..l.turn.at].clone() }
                 l.cut = l.turn.cut
                 l.used = l.turn.used
+                if l.news.is_empty() { l.news = l.turn.news.clone() }
             }
             l.shown.push(.Stopped { reason: reason.clone() })
             l.phase = .Idle
+        }
+        .Moved { places, note } => {
+            // What was open has its answers by now, earlier in the same row.
+            if l.phase == .Tools { l.push_results() }
+            l.phase = .Idle
+            l.places = places.clone()
+            l.news = note.clone()
+            let said = if l.moved { "" } else { "This chat was moved here. " }
+            l.moved = true
+            for p in places { said.push(if p.now.is_empty() { "Nothing is connected for its ${p.name} tools yet. " } else { "Its ${p.name} tools now work on ${p.now}, in ${p.folder}. " }) }
+            if !said.is_empty() { l.shown.push(.Stopped { reason: said.trim() }) }
         }
         .Shortened { block } => {
             // Without a summary the chat is still whole. Ask again a while later.
             if block is .Some(b) { l.shorten(b) } else { l.limit = l.used + l.shorten_at / 3 }
         }
+        .Step { script, at } => {
+            l.script = .Some(script)
+            for c in mut l.calls { if c.id == script && c.at == 0 { c.at = at } }
+        }
+        .Ended { script, why } => { for c in mut l.calls { if c.id == script { c.ended = why.clone() } } }
     }
 }
 
@@ -530,7 +668,7 @@ priv fn Leech.shorten(mut l: Leech, block: str) {
             l.turn.before = .Some(l.messages[0..l.turn.at].clone())
             l.turn.note = l.shown.len()
         }
-        else { l.turn = Turn { at: l.turn.at - l.cut + messages.len(), cut: 0, used: 0, before: .None, note: 0 } }
+        else { l.turn = Turn { at: l.turn.at - l.cut + messages.len(), cut: 0, used: 0, before: .None, note: 0, news: l.turn.news.clone() } }
     }
     messages.push(l.messages[l.cut..])
     l.messages = messages
@@ -543,15 +681,17 @@ priv fn Leech.shorten(mut l: Leech, block: str) {
 priv fn Leech.answered(mut l: Leech, call: u64, answer: Answer) {
     for i in 0..l.calls.len() { if l.calls[i].id == call { l.calls[i].answer = .Some(answer.clone()) } }
     for i in 0..l.shown.len() {
-        let next: Option<Shown> = if l.shown[i] is .Tool { call: c, name, input, place, .. } && c == call {
-            .Some(.Tool { call, name: name.clone(), input: input.clone(), place: place.clone(), answer: .Some(answer.clone()) })
+        let next: Option<Shown> = if l.shown[i] is .Tool { call: c, name, tool, input, place, script, .. } && c == call {
+            .Some(.Tool { call, name: name.clone(), tool: tool.clone(), input: input.clone(), place: place.clone(), answer: .Some(answer.clone()), script })
         } else { .None }
         if next is .Some(s) { l.shown[i] = s.clone() }
     }
 }
 
 priv fn Leech.push_results(mut l: Leech) {
-    l.push_message(results_message(l.format, l.calls))
+    let made: Vec<Call> = []
+    for c in l.calls { if c.script is .None { made.push(Call { id: c.id, ask: c.ask.clone(), answer: c.answer.clone(), script: .None }) } }
+    l.push_message(results_message(l.format, made))
     l.calls = []
     l.phase = .Model
 }

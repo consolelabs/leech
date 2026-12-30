@@ -1,0 +1,116 @@
+namespace leech
+
+fn scripter(mut rows: Vec<Saved>) -> Leech fails { Error } {
+    let shell = "{\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\"}},\"required\":[\"command\"]}"
+    let l = Leech.new()
+    keep(mut l, mut rows, l.set_up(Setup { tools: [Tool { name: "shell", description: "", input_schema: shell, place: "Hand" }, script_tool()] })?)?
+    keep(mut l, mut rows, l.say("go")?)?
+    keep(mut l, mut rows, l.reply(.Whole { content: "[]", stop: "tool_use", uses: [Use { id: "t1", name: "script", input: "{\"code\":\"x\"}" }, Use { id: "t2", name: "Hand_shell", input: "{\"command\":\"after\"}" }], used: 1, wrote: 1 })?)?
+    l
+}
+
+fn wants(commands: [str]) -> Outcome {
+    let calls: Vec<Want> = []
+    for c in commands { calls.push(Want { name: "Hand_shell", input: "{\"command\":\"$c\"}" }) }
+    Outcome { calls }
+}
+
+fn ids(l: Leech) -> Vec<u64> { let out: Vec<u64> = []; for o in l.calls() { out.push(o.call) }; out }
+
+test "a script's calls are asked about one by one, and only its result goes back" {
+    let rows: Vec<Saved> = []
+    let l = scripter(mut rows)?
+    let first = ids(l)
+    let (script, after) = (first[0], first[1])
+    assert l.calls()[0].need == .Here
+    assert l.work(script, 5)? == Work { code: "x", at: 5, tools: ["Hand_shell"] }
+    keep(mut l, mut rows, l.scripted(script, 5, wants(["a", "b"]))?)?
+    // Its calls come where the script was, before what the model asked for after it.
+    let now = ids(l)
+    assert now.len() == 3 && now[2] == after
+    assert l.calls()[0].need == .Approval && l.calls()[0].script == .Some(script)
+    for i in 0..2u64 {
+        keep(mut l, mut rows, l.approve(now[i])?)?
+        assert reopen(rows, rows.len())?.calls()[0].need == .Check
+        keep(mut l, mut rows, l.finish(now[i], Answer { text: "out $i", is_error: false })?)?
+    }
+    // Opened again, it's where it was.
+    for l2 in [l.clone(), reopen(rows, rows.len())?] {
+        assert ids(l2) == [script, after]
+        let w = l2.work(script, 99)?
+        assert w.at == 5 && w.steps.len() == 2 && w.steps[1] == Step { name: "Hand_shell", input: "{\"command\":\"b\"}", text: "out 1", is_error: false }
+    }
+    keep(mut l, mut rows, l.scripted(script, 5, Outcome { done: .Some(Answer { text: "both", is_error: false }) })?)?
+    keep(mut l, mut rows, l.finish(after, Answer { text: "last", is_error: false })?)?
+    assert l.phase() == .Model
+    let body = l.request()?
+    assert body.contains("\"tool_use_id\":\"t1\",\"content\":\"both\"") && body.contains("\"content\":\"last\"") && !body.contains("out 0")
+    assert reopen(rows, rows.len())?.request()? == body
+}
+
+test "a no ends the script and what it still waits for" {
+    let rows: Vec<Saved> = []
+    let l = scripter(mut rows)?
+    let script = ids(l)[0]
+    keep(mut l, mut rows, l.scripted(script, 5, wants(["a"]))?)?
+    keep(mut l, mut rows, l.approve(ids(l)[0])?)?
+    keep(mut l, mut rows, l.finish(ids(l)[0], Answer { text: "ran", is_error: false })?)?
+    keep(mut l, mut rows, l.scripted(script, 5, wants(["b", "c", "d"]))?)?
+    let now = ids(l)
+    keep(mut l, mut rows, l.approve(now[0])?)?
+    keep(mut l, mut rows, l.refuse(now[1])?)?
+    // The one that's running is waited for, and d never asks.
+    assert ids(l)[0] == now[0] && !ids(l).contains(now[2]) && !ids(l).contains(script)
+    l = reopen(rows, rows.len())?
+    keep(mut l, mut rows, l.finish(now[0], Answer { text: "ran too", is_error: false })?)?
+    assert ids(l)[0] == script
+    keep(mut l, mut rows, l.scripted(script, 5, wants(["e"]))?)?
+    assert !ids(l).contains(script)
+    let said = ""
+    for s in l.shown() { if s is .Tool { call, answer: .Some(a), .. } && call == script { said = a.text.clone() } }
+    assert said.starts_with("The script was ended. The user turned down one of its calls.")
+    assert said.contains("\"a\"}: ran") && said.contains("\"b\"}: ran too") && said.contains("\"c\"}: The user chose not") && said.contains("\"d\"}: This wasn't run")
+}
+
+test "stopping a call ends its script, and a call a script gets wrong is answered" {
+    let rows: Vec<Saved> = []
+    let l = scripter(mut rows)?
+    let script = ids(l)[0]
+    keep(mut l, mut rows, l.scripted(script, 5, Outcome { calls: [Want { name: "Hand_shell", input: "{}" }, Want { name: "script", input: "{\"code\":\"\"}" }] })?)?
+    assert ids(l)[0] == script
+    assert l.work(script, 0)?.steps[0].is_error && l.work(script, 0)?.steps[1].is_error
+    keep(mut l, mut rows, l.scripted(script, 5, wants(["a", "b"]))?)?
+    let a = ids(l)[0]
+    keep(mut l, mut rows, l.approve(a)?)?
+    if l.end_script(a)? is .Some(row) { keep(mut l, mut rows, row)? }
+    assert l.end_script(a)? is .None
+    assert l.end_script(ids(l)[1])? is .None
+    keep(mut l, mut rows, l.finish(a, Answer { text: "killed", is_error: true })?)?
+    keep(mut l, mut rows, l.scripted(script, 5, wants(["c"]))?)?
+    assert ids(l).len() == 1
+}
+
+test "a chat that moves leaves its script behind, and later ones work where it went" {
+    let rows: Vec<Saved> = []
+    let l = scripter(mut rows)?
+    let script = ids(l)[0]
+    keep(mut l, mut rows, l.scripted(script, 5, wants(["a"]))?)?
+    keep(mut l, mut rows, l.approve(ids(l)[0])?)?
+    keep(mut l, mut rows, l.finish(ids(l)[0], Answer { text: "ran", is_error: false })?)?
+    keep(mut l, mut rows, l.scripted(script, 5, wants(["b", "c"]))?)?
+    keep(mut l, mut rows, l.approve(ids(l)[0])?)?
+    keep(mut l, mut rows, l.move_to("a terminal", "", [Place { name: "Hand", now: "box", folder: "/b" }])?)?
+    for l2 in [l.clone(), reopen(rows, rows.len())?] {
+        assert l2.phase() == .Idle && l2.calls().is_empty()
+        let said = ""
+        for s in l2.shown() { if s is .Tool { call, answer: .Some(a), .. } && call == script { said = a.text.clone() } }
+        assert said.starts_with("The chat was moved before this script was done.") && said.contains("\"a\"}: ran")
+    }
+    keep(mut l, mut rows, l.say("go on")?)?
+    assert l.request()?.contains("The chat was moved before this script was done.")
+    keep(mut l, mut rows, l.reply(.Whole { content: "[]", stop: "tool_use", uses: [Use { id: "t3", name: "script", input: "{\"code\":\"y\"}" }], used: 1, wrote: 1 })?)?
+    let next = ids(l)[0]
+    assert l.work(next, 9)?.steps.is_empty()
+    keep(mut l, mut rows, l.scripted(next, 9, wants(["d"]))?)?
+    assert l.calls()[0].need == .Approval && l.calls()[0].ask.place == "box" && l.calls()[0].ask.tool == "shell"
+}

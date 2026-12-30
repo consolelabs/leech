@@ -23,8 +23,11 @@ pub struct Host {
 /// A folder that's worked in, and what can be done there.
 pub struct Room {
     pub folder: str,
+    /// Where its chats are.
     pub records: str,
     pub offers: Vec<leech.hand.Offer>,
+    /// Set if the folder is on another computer.
+    pub far: Option<Far> = .None,
 }
 
 /// What each app calls the way to a new key or sign-in, and what it tells the model about itself.
@@ -58,9 +61,22 @@ pub linear struct Talk {
     old: Vec<u64>,
     /// Someone has said something, or said yes, since the chat was opened. Until then nothing goes ahead by itself.
     awake: bool,
+    /// Someone said Always in this chat since it was opened. See [[Talk.wary]].
+    pub trusted: bool,
+    /// Every row, to save the chat as a file.
+    rows: Vec<clot.Row>,
     pub ticks: u64,
     renewing: Errand,
     pub own: Option<Own>,
+    /// The command in `own` was typed since the chat was opened, so it may still have to be started.
+    fresh_own: bool,
+    /// For a folder on another computer: what's being asked there, the call it has said it knows, the one that has
+    /// to stop, the one whose file is being looked for, and where that is.
+    post: Post,
+    held: str,
+    halt: str,
+    looking: Option<u64>,
+    spot: Option<leech.hand.Spot>,
     /// How hard to think from the next message on, or empty to leave it.
     pub effort: str,
     /// The model that answers from the next message on, or empty to leave it.
@@ -347,17 +363,22 @@ pub fn open(room: Room, id: str, words: Words) -> Talk needs { std.sys.Fs, std.s
     let log = clot.file.Log.open("${room.records}/.chats/$id")?
     errdefer log.close()
     let l = leech.Leech.new()
-    for row in log.take_rows() { l.load(row.seq, row.bytes)? }
+    let rows = log.take_rows()
+    for row in rows { l.load(row.seq, row.bytes)? }
     let old: Vec<u64> = []
-    for o in l.calls() { old.push(o.call) }
+    for o in l.calls() { old.push(o.call); if o.script is .Some(s) { old.push(s) } }
     // Whatever was on its way when leech last closed is asked for again.
     leech.hand.drop_asks(room.asks(id))?
     Talk {
         id: id.clone(), leech: l, log, stream: leech.Stream.new(.Claude), words: words.clone(), ask: .None, from: 0, refusal: [], partial: "", tries: 0, wait: 0,
-        problem: "", note: "", unsure: .None, old, awake: false, ticks: 0, renewing: Errand.new(room.asks(id)), room: room.clone(),
+        problem: "", note: "", unsure: .None, old, awake: false, trusted: false, rows, ticks: 0, renewing: Errand.new(room.asks(id)), room: room.clone(),
         own: if leech.hand.is_link("${room.records}/.chats/$id.own") { .None } else { read_json<Own>("${room.records}/.chats/$id.own") }, effort: "", to: "",
+        fresh_own: false, post: Post.new(room.asks(id)), held: "", halt: "", looking: .None, spot: .None,
     }
 }
+
+/// Lets go of a request on its way to another computer, so it can't arrive there after the chat is gone.
+pub fn Talk.let_go(mut c: Talk) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } { c.post.drop()? }
 
 /// Closes the chat. A command that's running goes on, and is looked for when the chat is opened again.
 pub fn Talk.close(move c: Talk) needs { std.sys.Fs, std.sys.Process } {
@@ -369,6 +390,7 @@ pub fn Talk.close(move c: Talk) needs { std.sys.Fs, std.sys.Process } {
 priv fn Talk.keep(mut c: Talk, row: clot.Row) needs { std.sys.Fs } fails { std.sys.IoError, clot.Error, clot.file.Unusable, leech.Error } {
     c.log.append(row)?
     c.leech.saved(row)?
+    c.rows.push(row.clone())
 }
 
 /// How often this chat has been shortened. A refusal takes such notes back out of what's shown.
@@ -384,7 +406,7 @@ pub fn Talk.open_call(c: Talk) -> Option<leech.Open> {
     .None
 }
 
-pub fn Talk.waits_for_yes(c: Talk) -> bool { if c.open_call() is .Some(o) { o.need == .Approval || c.unsure == .Some(o.call) } else { false } }
+pub fn Talk.waits_for_yes(c: Talk) -> bool { if c.open_call() is .Some(o) { o.need == .Approval && !(c.looking == .Some(o.call) && c.post.busy()) || c.unsure == .Some(o.call) } else { false } }
 
 /// The model the next message goes to, and what's known about it.
 pub fn Talk.answers(c: Talk, choice: Choice) -> str { if !c.leech.is_set_up() { choice.model.clone() } else if c.to.is_empty() { c.leech.model() } else { c.to.clone() } }
@@ -405,9 +427,12 @@ pub fn Talk.switch(mut c: Talk, choice: Choice) -> bool {
     true
 }
 
-pub fn Talk.busy(c: Talk) -> bool { c.own is .Some(_) || c.leech.phase() != .Idle && c.problem.is_empty() && !c.waits_for_yes() }
+/// Takes what's in the folder on another computer now, for as long as nothing has been said.
+pub fn Talk.refresh(mut c: Talk, far: Far) { if !c.leech.is_set_up() { c.room.far = .Some(far.clone()) } }
 
-priv fn Talk.record(c: Talk, call: u64) -> str { "${c.id}-$call" }
+pub fn Talk.busy(c: Talk) -> bool { c.problem.is_empty() && (c.own is .Some(_) || c.leech.phase() != .Idle && !c.waits_for_yes()) }
+
+fn Talk.record(c: Talk, call: u64) -> str { "${c.id}-$call" }
 
 /// Runs a command for the person who typed it. What it prints goes along with their next message.
 pub fn Talk.run(mut c: Talk, mut h: Host, command: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, clot.Error, clot.file.Unusable, leech.Error } {
@@ -416,14 +441,16 @@ pub fn Talk.run(mut c: Talk, mut h: Host, command: str) needs { std.sys.Fs, std.
     let own = Own { id: "${c.id}-own-${c.leech.next_seq()}", command: command.clone() }
     // Noted first: if leech dies right after the start, the next one still knows to look for what it printed.
     std.sys.Fs.write("${c.room.records}/.chats/${c.id}.own", std.bytes.of_str(std.json.encode(own)))?
-    let _ = leech.hand.start(c.room.records, c.room.folder, own.id, command, "")?
+    if c.room.far is .None { let _ = leech.hand.start(c.room.records, c.room.folder, own.id, command, "")? }
     c.own = .Some(own)
+    c.fresh_own = true
     c.room.save_last(c.id)?
 }
 
 /// Only ever looks, so a file that came with a cloned repository can't start anything.
-priv fn Talk.watch(mut c: Talk, own: Own) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, clot.Error, clot.file.Unusable, leech.Error } {
+priv fn Talk.watch(mut c: Talk, h: Host, own: Own) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.os.Errno, clot.Error, clot.file.Unusable, leech.Error } {
     let ours = leech.hand.good_id(own.id) && own.id.starts_with("${c.id}-own-")
+    if ours && c.room.far.clone() is .Some(far) { return c.watch_far(h, far, own)? }
     if ours && c.ticks % 10 != 0 && std.sys.Fs.exists("${c.room.records}/${own.id}")? && !std.sys.Fs.exists("${c.room.records}/${own.id}/exit")? { return }
     let output: Option<str> = if !ours { .None } else {
         match leech.hand.look(c.room.records, own.id)? {
@@ -433,20 +460,45 @@ priv fn Talk.watch(mut c: Talk, own: Own) needs { std.sys.Fs, std.sys.Process } 
             .Unknown => .None,
         }
     }
-    if output is .Some(text) { c.keep(c.leech.aside(leech.Extra { kind: .Ran, name: own.command.clone(), body: text.clone() })?)? }
+    if output is .Some(text) { return c.own_done(own, text)? }
+    c.own = .None
+    std.sys.Fs.remove("${c.room.records}/.chats/${c.id}.own") ?? ()
+}
+
+fn Talk.own_done(mut c: Talk, own: Own, text: str) needs { std.sys.Fs } fails { std.sys.IoError, clot.Error, clot.file.Unusable, leech.Error } {
+    c.keep(c.leech.aside(leech.Extra { kind: .Ran, name: own.command.clone(), body: text.clone() })?)?
     c.own = .None
     std.sys.Fs.remove("${c.room.records}/.chats/${c.id}.own") ?? ()
 }
 
 /// Sends, listens, runs and saves: whatever is next, without waiting for it.
-pub fn Talk.step(mut c: Talk, h: Host) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env } fails { std.sys.IoError, std.os.Errno, clot.Error, clot.file.Unusable, leech.Error } {
+pub fn Talk.step(mut c: Talk, h: Host) needs { leech.script.Quick, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env } fails { std.sys.IoError, std.os.Errno, clot.Error, clot.file.Unusable, leech.Error } {
     c.ticks = c.ticks + 1
-    if c.own.clone() is .Some(own) { return c.watch(own)? }
+    if c.own.clone() is .Some(own) { return c.watch(h, own)? }
     if !c.problem.is_empty() { return }
     if c.leech.phase() == .Model { c.model(h)? }
-    else if c.leech.phase() == .Tools { c.tool()? }
+    else if c.open_call() is .Some(o) && o.need == .Here && o.ask.is_script() { c.script(o.call)? }
+    else if c.leech.phase() == .Tools { if c.room.far.clone() is .Some(far) { c.tool_far(h, far)? } else { c.tool()? } }
     // Right away, so a call that needs no answer never looks as if it waits for one.
-    if c.open_call() is .Some(o) && o.need == .Approval && c.awake && !c.old.contains(o.call) && h.lets(c.room.folder, o.ask.tool, o.ask.input) { c.keep(c.leech.approve(o.call)?)? }
+    if c.open_call() is .Some(o) && o.need == .Approval && c.awake && !c.wary() && !c.is_old(o) && c.goes_ahead(h, o)? { c.keep(c.leech.approve(o.call)?)? }
+}
+
+/// Whether it was there when the chat was opened, or comes from a script that was.
+priv fn Talk.is_old(c: Talk, o: leech.Open) -> bool { c.old.contains(o.call) || if o.script is .Some(s) { c.old.contains(s) } else { false } }
+
+/// Runs a script up to its next calls, which then wait their turn like any others, or to its end.
+priv fn Talk.script(mut c: Talk, call: u64) needs { std.sys.Fs, std.sys.Clock, leech.script.Quick } fails { std.sys.IoError, clot.Error, clot.file.Unusable, leech.Error } {
+    let work = c.leech.work(call, now() * 1000)?
+    let at = work.at
+    c.keep(c.leech.scripted(call, at, leech.script.run(work))?)?
+}
+
+priv fn Talk.goes_ahead(mut c: Talk, h: Host, o: leech.Open) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+    let .Some(far) = c.room.far.clone() else { return h.lets(c.room.folder, o.ask.tool, o.ask.input) }
+    let place = c.room.place()
+    let about_file = o.ask.tool == "read_file" || o.ask.tool == "edit_file"
+    if about_file && h.asks_in(place) != .Each && path_of(o.ask.input) is .Some(path) && !c.found_spot(h, far, o.call, path)? { return false }
+    h.lets_at(place, o.ask.tool, o.ask.input, if about_file { c.spot.clone() } else { .None })
 }
 
 priv fn Talk.model(mut c: Talk, h: Host) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env } fails { std.sys.IoError, std.os.Errno, clot.Error, clot.file.Unusable, leech.Error } {
@@ -464,6 +516,7 @@ priv fn Talk.model(mut c: Talk, h: Host) needs { std.sys.Fs, std.sys.Process, st
         if h.asks_key(p) { return }
         let key = h.key(p) ?? ""
         let .Some(way) = c.leech.way() else { c.problem = "This leech doesn't know ${p.name}."; return }
+        if way.url.starts_with("/") { c.problem = "${c.leech.model()} is one of the website's own models, so this chat can only go on in the browser."; return }
         let id = std.enc.hex_str(std.sys.Random.bytes(8)?)
         let ask = leech.hand.Ask { url: way.url.clone(), headers: way.headers_for(key, c.id), body: c.leech.request()? }
         if !leech.hand.send(asks, id, ask)? { c.problem = "That key has characters no key can have."; return }
@@ -516,7 +569,7 @@ priv fn said(body: [u8]) -> Option<str> {
 
 priv fn Talk.tool(mut c: Talk) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, clot.Error, clot.file.Unusable, leech.Error } {
     let .Some(o) = c.open_call() else { return }
-    if o.need == .Here { return c.finish(o.call, "This tool isn't available here.", true)? }
+    if o.need == .Here { let (text, is_error) = c.own_file(o.ask); return c.finish(o.call, text, is_error)? }
     if o.need == .Approval { return }
     if c.unsure == .Some(o.call) { return }
     let id = c.record(o.call)
@@ -535,19 +588,46 @@ priv fn Talk.tool(mut c: Talk) needs { std.sys.Fs, std.sys.Process } fails { std
     }
 }
 
-priv fn Talk.finish(mut c: Talk, call: u64, text: str, is_error: bool) needs { std.sys.Fs } fails { std.sys.IoError, clot.Error, clot.file.Unusable, leech.Error } {
+/// The page gives each chat files of its own, which are whatever its write_file calls say. They come along when a
+/// chat is moved. The same as in page/tools.js.
+fn Talk.own_file(c: Talk, ask: leech.Ask) -> (str, bool) {
+    let .Some(path) = path_of(ask.input) else { return ("This tool isn't available here.", true) }
+    if ask.tool == "write_file" { return ("Saved $path.", false) }
+    if ask.tool != "read_file" { return ("This tool isn't available here.", true) }
+    let found: Option<str> = .None
+    for s in c.leech.shown() {
+        if s is .Tool { place, tool, input, answer: .Some(a), .. } && place == leech.HERE && tool == "write_file" && !a.is_error && path_of(input) == .Some(path.clone()) {
+            let v = std.json.Value.parse(input) ?? continue
+            if v.get_view("text") is .Some(t) { found = t.as_str() }
+        }
+    }
+    if found is .Some(text) { (text, false) } else { ("This chat has no file called $path.", true) }
+}
+
+fn Talk.finish(mut c: Talk, call: u64, text: str, is_error: bool) needs { std.sys.Fs } fails { std.sys.IoError, clot.Error, clot.file.Unusable, leech.Error } {
     c.keep(c.leech.finish(call, leech.Answer { text: text.clone(), is_error })?)?
 }
 
 /// Ends the reply or the command that's going on.
 pub fn Talk.stop(mut c: Talk) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, clot.Error, clot.file.Unusable, leech.Error } {
     if c.own.clone() is .Some(own) {
+        if c.room.far.clone() is .Some(far) {
+            if c.stop_far(far, own.id)? { c.own_done(own, "(left alone on ${far.host}: it may have run, or still be running)")? }
+            return
+        }
         if leech.hand.good_id(own.id) && own.id.starts_with("${c.id}-own-") { let _ = leech.hand.stop(c.room.records, own.id)? }
         c.ticks = 9
         return
     }
     if c.leech.phase() == .Tools {
         let .Some(o) = c.open_call() else { return }
+        if o.need is .Result | .Check { if c.leech.end_script(o.call)? is .Some(row) { c.keep(row)? } }
+        if c.room.far.clone() is .Some(far) {
+            // Only its file is being looked for, so now someone is asked.
+            if o.need == .Approval { return c.post.drop()? }
+            if c.stop_far(far, c.record(o.call))? { c.finish(o.call, "The user stopped waiting for ${far.host}. This may have run, fully or in part, or still be running there.", true)? }
+            return
+        }
         let _ = leech.hand.stop(c.room.records, c.record(o.call))?
         return
     }
@@ -564,7 +644,7 @@ pub fn Talk.stop(mut c: Talk) needs { std.sys.Fs, std.sys.Process } fails { std.
 pub fn Talk.decide(mut c: Talk, yes: bool) needs { std.sys.Fs } fails { std.sys.IoError, clot.Error, clot.file.Unusable, leech.Error } {
     let .Some(o) = c.open_call() else { return }
     c.unsure = .None
-    if !yes { return c.finish(o.call, "The user chose not to run this.", true)? }
+    if !yes { return c.keep(c.leech.refuse(o.call)?)? }
     c.awake = true
     c.keep(c.leech.approve(o.call)?)?
 }
@@ -590,11 +670,17 @@ priv fn Talk.begin(mut c: Talk, mut h: Host, title: str) needs { std.sys.Fs, std
     if !c.leech.is_set_up() {
         let tools: Vec<leech.Tool> = []
         for o in c.room.offers { tools.push(leech.Tool { name: o.tool.name.clone(), description: o.tool.description.clone(), input_schema: o.tool.input_schema.clone(), place: PLACE.clone() }) }
+        if leech.writes_scripts(h.choice.provider) { tools.push(leech.script_tool()) }
         let mine = h.user_home()
-        let system = leech.system(leech.Scene {
-            app: c.words.app.clone(), reads: c.words.reads.clone(), places: [(PLACE.clone(), c.room.folder.clone())],
-            notes: leech.hand.notes_of(c.room.folder), skills: leech.hand.skills_for(mine, c.room.folder)?,
-        })
+        let scene = leech.Scene { app: c.words.app.clone(), reads: c.room.reads(c.words), places: [(PLACE.clone(), c.room.folder.clone())] }
+        if c.room.far is .Some(f) {
+            scene.notes = f.place.around.notes.clone()
+            scene.skills = f.place.around.skills.clone()
+        } else {
+            scene.notes = leech.hand.notes_of(c.room.folder)
+            scene.skills = leech.hand.skills_for(mine, c.room.folder)?
+        }
+        let system = leech.system(scene)
         c.keep(c.leech.set_up(leech.Setup { provider: h.choice.provider.clone(), model: h.choice.model.clone(), effort: h.choice.effort.clone(), system, tools })?)?
         h.choice.model = c.leech.model()
         h.save("last.json", std.json.encode(h.choice))?
@@ -606,8 +692,12 @@ priv fn Talk.begin(mut c: Talk, mut h: Host, title: str) needs { std.sys.Fs, std
 
 // ---- what a call would do, for the person who's asked
 
-/// The tool's own name, without the computer's.
-pub fn tool_of(name: str) -> str { if name.starts_with("${PLACE}_") { name[PLACE.len() + 1..name.len()].clone() } else { name.clone() } }
+/// The program of a call to `script`.
+pub fn code_of(input: str) -> Option<str> {
+    let parsed = try std.json.Value.parse(input)
+    if parsed is .Ok(v) && v.get_view("code") is .Some(s) { return s.as_str() }
+    .None
+}
 
 pub fn command_of(input: str) -> Option<str> {
     let parsed = try std.json.Value.parse(input)
@@ -631,8 +721,9 @@ pub fn edit_of(input: str) -> Option<Edit> {
 
 /// What to ask about the call that waits, and what saying yes does. The page asks the same.
 pub fn question(c: Talk) -> (str, str) {
-    let .Some(o) = c.open_call() else { return ("Run this?", "Run") }
-    if o.ask.tool == "edit_file" { return ("Change this?", "Change it") }
-    if o.ask.tool == "read_file" { return ("Read this?", "Read it") }
-    ("Run this?", "Run")
+    let at = if c.room.far is .Some(f) { " on ${f.host}" } else { "" }
+    let .Some(o) = c.open_call() else { return ("Run this$at?", "Run") }
+    if o.ask.tool == "edit_file" { return ("Change this$at?", "Change it") }
+    if o.ask.tool == "read_file" { return ("Read this$at?", "Read it") }
+    ("Run this$at?", "Run")
 }

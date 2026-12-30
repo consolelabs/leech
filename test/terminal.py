@@ -6,11 +6,12 @@ from companies import *
 # ---- a terminal that remembers what it shows
 
 class Terminal:
+    last = None
     def __init__(self, *args, env={}, cols=100, rows=36):
         self.raw, self.pending, self.code, self.copied = b'', '', None, ''
         self.main, self.alt, self.full = [''], [], False
         full = {**ENV, 'TERM': 'xterm-256color', **env}
-        self.pid, self.fd = pty.fork()
+        self.pid, self.fd = pty.fork(); Terminal.last = self
         if self.pid == 0:
             os.chdir(WORK); os.execve(HERE + '/../dist/leech', ['leech', *args], full)
         self.resize(cols, rows)
@@ -89,9 +90,12 @@ def files(root):
         for n in names:
             with open(os.path.join(at, n), 'rb') as f: out += f.read().decode('utf8', 'ignore')
     return out
+# Reads on while it waits: on a Mac, leech stops when nobody reads what it draws.
 def until(what, check):
     end = time.time() + 10
-    while not check(): assert time.time() < end, what; time.sleep(0.05)
+    while not check():
+        assert time.time() < end, what
+        Terminal.last.read() if Terminal.last else time.sleep(0.05)
 
 PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==')
 
