@@ -28,7 +28,7 @@ test "a double click picks a word" {
 test "a long result is folded until someone opens it" {
     let lines = ""
     for n in 0..40u64 { lines.push("line $n\n") }
-    let shown: Vec<leech.Shown> = [.Tool { call: 1, name: "shell", input: "{\"command\":\"seq 40\"}", place: "", answer: answered(lines, false) }]
+    let shown: Vec<leech.Shown> = [.Tool { call: 1, name: "shell", tool: "shell", input: "{\"command\":\"seq 40\"}", place: "", answer: answered(lines, false) }]
     let p = laid(shown.clone(), [], 60)
     assert all(p).trim().starts_with("▸ Ran seq 40") && !all(p).contains("line 1") && p.count() == 2
     p.update(shown.view_of(), "", [0], .None, .None, 60)
@@ -41,14 +41,14 @@ test "a long result is folded until someone opens it" {
 }
 
 test "a call that waits for an answer is shown whole" {
-    let shown: Vec<leech.Shown> = [.Tool { call: 1, name: "shell", input: "{\"command\":\"one\\ntwo\"}", place: "", answer: .None }]
+    let shown: Vec<leech.Shown> = [.Tool { call: 1, name: "shell", tool: "shell", input: "{\"command\":\"one\\ntwo\"}", place: "", answer: .None }]
     let p = Page {}
     p.update(shown.view_of(), "", [], .Some(1), .None, 60)
     assert all(p).contains("one") && all(p).contains("two") && all(p).contains("waits for you")
 }
 
 test "a no isn't shown as something that went wrong" {
-    let p = laid([.Tool { call: 1, name: "shell", input: "{\"command\":\"ls\"}", place: "", answer: answered(REFUSED, true) }], [], 60)
+    let p = laid([.Tool { call: 1, name: "shell", tool: "shell", input: "{\"command\":\"ls\"}", place: "", answer: answered(REFUSED, true) }], [], 60)
     assert all(p).contains("not run") && !all(p).contains("didn't work")
 }
 

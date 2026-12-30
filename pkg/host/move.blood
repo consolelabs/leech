@@ -1,0 +1,95 @@
+/// Saving a chat as a file, and going on here with one that was saved, by the page or by another leech.
+namespace leech.host
+
+/// Why a file couldn't be opened as a chat.
+@derive(Eq, Show)
+pub struct NotIn { pub reason: str }
+
+/// A chat that was moved here may have been written by someone else, and what its model was told at the start isn't
+/// shown. So it asks before everything, whatever the folder's rules say, until someone picks Always in it.
+pub fn Talk.wary(c: Talk) -> bool { c.leech.is_moved() && !c.trusted }
+
+/// A name a file can have, from a chat's title.
+fn file_name_of(title: str) -> str {
+    let out = ""
+    let gap = false
+    for ch in std.text.ascii_lower_str(title).chars() {
+        let fine = ch >= 'a' && ch <= 'z' || ch >= '0' && ch <= '9'
+        if !fine { gap = !out.is_empty(); continue }
+        if out.len() >= 40 { break }
+        if gap { out.push("-"); gap = false }
+        out.push_char(ch)
+    }
+    if out.is_empty() { "chat" } else { out }
+}
+
+/// `path` as someone would type it: from this folder, from `~`, or in full.
+priv fn full_path(folder: str, path: str) -> str needs { std.sys.Env } {
+    let p = path.trim()
+    if p.len() > 2 && (p.starts_with("'") && p.ends_with("'") || p.starts_with("\"") && p.ends_with("\"")) { p = p[1..p.len() - 1].clone() }
+    if p.starts_with("~/") { return "${std.sys.Env.var("HOME") ?? "."}${p[1..p.len()]}" }
+    if p.starts_with("/") { p } else { "$folder/$p" }
+}
+
+/// Where a path someone types starts: the folder, or their own home folder if that one is on another computer. The file
+/// itself is always on this one.
+priv fn Room.from_here(r: Room) -> str needs { std.sys.Env } { if r.far is .Some(_) { std.sys.Env.var("HOME") ?? "." } else { r.folder.clone() } }
+
+/// Where browsers put files, or the folder itself if there's no such place.
+priv fn drop_place(folder: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    let at = "${std.sys.Env.var("HOME") ?? "."}/Downloads"
+    if std.sys.Fs.exists(at) ?? false { at } else { folder.clone() }
+}
+
+/// Saves the chat as a file that only this user can read, and says how that went. It never replaces a file.
+pub fn export(c: Talk, path: str) -> (bool, str) needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { std.sys.IoError, leech.Error } {
+    if !c.leech.is_set_up() { return (false, "There's nothing to save yet.") }
+    let bytes = leech.pack(c.rows)?
+    let to = if path.is_empty() { "${drop_place(c.room.from_here())}/${file_name_of(c.leech.title())}" } else { full_path(c.room.from_here(), path) }
+    if to.ends_with(".leech") { to = to[0..to.len() - 6].clone() }
+    for n in 1..100u64 {
+        let at = if n == 1 { "$to.leech" } else { "$to-$n.leech" }
+        if std.sys.Fs.exists(at)? { if path.is_empty() { continue }; return (false, "There's already a file at $at.") }
+        // Made empty first, so nobody else can read it at any point.
+        if leech.hand.sh("umask 077; set -C; : >\"$1\" && echo ok", [at.clone()])? != "ok\n" { return (false, "$at couldn't be written.") }
+        std.sys.Fs.write(at, bytes)?
+        return (true, "Saved as $at. It holds everything in this chat, so mind who you give it to.")
+    }
+    (false, "There are too many files called $to already.")
+}
+
+/// Saved chats lying around, for a list to pick from.
+pub fn chat_files(r: Room) -> Vec<str> needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    let mine = r.from_here()
+    let at = drop_place(mine)
+    let dirs: Vec<str> = if at == mine { [at] } else { [at, mine] }
+    for dir in dirs {
+        // macOS may not let a terminal look into Downloads.
+        let found = try std.sys.Fs.list(dir)
+        let .Ok(list) = found else { continue }
+        for e in list { if e.name.ends_with(".leech") && e.name.len() > 6 { out.push("$dir/${e.name}") } }
+    }
+    out
+}
+
+/// Makes a chat in this folder from a saved one, and returns its id. Its tools work here from now on.
+pub fn import(r: Room, words: Words, path: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env } fails { std.sys.IoError, std.os.Errno, leech.Error, NotIn } {
+    let from = full_path(r.from_here(), path)
+    let read = try std.sys.Fs.read(from)
+    let .Ok(bytes) = read else { fail NotIn { reason: "$from can't be read." } }
+    let (l, rows) = try { leech.unpack(bytes)? } catch {
+        leech.Error.NoChat => fail NotIn { reason: "That file isn't a saved chat, or it's damaged." }
+        _ => fail NotIn { reason: "This version of leech can't open that chat. A newer one may." }
+    }
+    let to: Vec<leech.Place> = []
+    for p in l.places() { to.push(leech.Place { name: p.name.clone(), now: PLACE.clone(), folder: r.folder.clone() }) }
+    rows.push(l.move_to(words.app, r.reads(words), to)?)
+    let id = fresh_id()?
+    let dir = "${r.records}/.chats/$id"
+    std.sys.Fs.make_dir_all(dir)?
+    // In one go. Adding hundreds of rows to a log waits for the disk each time. Without a title it isn't on any list.
+    std.sys.Fs.write_durable("$dir/00000000000000000000.clot", leech.pack(rows)?, .Stable)?
+    std.sys.Fs.write("${r.records}/.chats/$id.title", std.bytes.of_str(l.title()))?
+    id
+}

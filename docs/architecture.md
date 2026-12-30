@@ -105,6 +105,24 @@ change old chats.
 [`wire.blood`](../pkg/core/wire.blood) writes requests, and `stream.blood` and `stream_openai.blood` read replies. A reply goes
 back to its company exactly as it came, thinking included.
 
+## Moving a chat
+
+[`file.blood`](../pkg/core/file.blood) turns a chat's rows into one file and back. It's clot's own stream of rows, with a
+checksum for each. No row is ever rewritten, so what the model is sent stays the same up to the move. The host that opens a file
+saves the rows as a new chat and adds one more, from `move_to`:
+
+- **It answers every open call** with an error that says what's known, and the phase becomes `Idle`. A file can come from anyone,
+  and this way nothing in one can start a command or a request.
+- **It says where the tools work now.** A chat that began in the browser has a `laptop_shell`, one from the terminal a
+  `computer_shell`. The model keeps those names for good; only the hand they're sent to changes. `places()` lists them. The
+  terminal sends all of them to its folder. The page sends them nowhere until someone picks a hand, and a call made before that is
+  answered right away.
+- **It has a note for the model**, saved word for word, which goes along with the next message. The instructions in the first row
+  still name the old app and folder.
+
+The instructions in the first row aren't shown, and they may be someone else's. That's why `Talk.wary` makes the terminal and the
+Mac app ask before everything in such a chat.
+
 ## Shortening a long chat
 
 Every reply says how many tokens the chat takes up. Once that passes `shorten_at`, the next `request()` asks for a
