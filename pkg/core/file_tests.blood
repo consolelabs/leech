@@ -1,0 +1,122 @@
+namespace leech
+
+/// Moves the chat to another app by way of a file, as the hosts do.
+priv fn moved(rows: Vec<Saved>, to: [Place], mut out: Vec<Saved>) -> Leech fails { Error } {
+    let all: Vec<clot.Row> = []
+    for r in rows { all.push(clot.Row { seq: r.seq, snapshot: false, bytes: r.bytes.clone() }) }
+    let (l, back) = unpack(pack(all)?)?
+    assert back == all
+    for r in rows { out.push(Saved { seq: r.seq, bytes: r.bytes.clone() }) }
+    keep(mut l, mut out, l.move_to("a terminal", "Plain text.", to)?)?
+    l
+}
+
+priv fn calling(id: str, name: str, input: str) -> Reply {
+    .Whole { content: "[{\"type\":\"tool_use\",\"id\":\"$id\",\"name\":\"$name\",\"input\":$input}]", stop: "tool_use", uses: [Use { id: id.clone(), name: name.clone(), input: input.clone() }], used: 5, wrote: 1 }
+}
+
+test "a moved chat keeps its words and its tools' names, and sends their calls somewhere else" {
+    let rows: Vec<Saved> = []
+    let l = begun("claude", "", "", mut rows)?
+    keep(mut l, mut rows, l.say("go")?)?
+    keep(mut l, mut rows, l.reply(.Whole { content: "[{\"type\":\"text\",\"text\":\"ok\"}]", stop: "end_turn", uses: [], used: 3, wrote: 1 })?)?
+    let there: Vec<Saved> = []
+    let m = moved(rows, [Place { name: "laptop", now: "computer", folder: "/work" }], mut there)?
+    assert m.is_moved() && !l.is_moved() && m.phase() == .Idle && m.title() == "go"
+    assert m.places() == [Place { name: "laptop", now: "computer", folder: "/work" }, Place { name: "server" }]
+    keep(mut m, mut there, m.say("more")?)?
+    let sent = m.request()?
+    // Everything from before is there word for word, and the note comes with the next message.
+    keep(mut l, mut rows, l.say("more")?)?
+    let same = l.request()?
+    let end = "{\"type\":\"text\",\"text\":\"more\"}]}]}"
+    assert same.ends_with(end) && sent.ends_with(end) && sent.starts_with(same[0..same.len() - end.len()])
+    assert sent.contains("<chat_moved>") && sent.contains("start with laptop_ now work on the computer called computer, in the folder /work") && sent.contains("start with server_ don't work")
+    assert reopen(there, there.len())?.request()? == sent
+    keep(mut m, mut there, m.reply(calling("a", "laptop_shell", "{\"command\":\"ls\"}"))?)?
+    let open = m.calls()[0].clone()
+    assert open.ask.place == "computer" && open.ask.tool == "shell" && open.need == .Approval
+    keep(mut m, mut there, m.approve(open.call)?)?
+    keep(mut m, mut there, m.finish(open.call, Answer { text: "x", is_error: false })?)?
+    // The other hand has nobody to send to, so the model hears that and nothing is asked.
+    keep(mut m, mut there, m.reply(calling("b", "server_shell", "{\"command\":\"ls\"}"))?)?
+    assert m.phase() == .Model && m.request()?.contains("No computer is connected for this")
+    // The note goes along once.
+    let parts = m.request()?.split("<chat_moved>")
+    assert parts.len() == 2
+    // And back again: the chat still has the names it started with.
+    keep(mut m, mut there, m.reply(.Unusable { reason: "", refused: false })?)?
+    let home: Vec<Saved> = []
+    let h = moved(there, [Place { name: "laptop", now: "laptop", folder: "/a" }, Place { name: "server", now: "server", folder: "/b" }], mut home)?
+    keep(mut h, mut home, h.say("again")?)?
+    keep(mut h, mut home, h.reply(calling("c", "server_shell", "{\"command\":\"ls\"}"))?)?
+    assert h.calls()[0].ask.place == "server"
+}
+
+test "a chat that was moved in the middle of something never goes on by itself" {
+    for stage in 0..5u64 {
+        let rows: Vec<Saved> = []
+        let l = begun("claude", "", "", mut rows)?
+        keep(mut l, mut rows, l.say("go")?)?
+        if stage > 0 { keep(mut l, mut rows, l.reply(calling("a", if stage == 4 { "write_file" } else { "laptop_shell" }, if stage == 4 { "{\"path\":\"n\"}" } else { "{\"command\":\"ls\"}" }))?)? }
+        if stage == 2 || stage == 3 { keep(mut l, mut rows, l.approve(l.calls()[0].call)?)? }
+        if stage == 3 { l = reopen(rows, rows.len())? }
+        let there: Vec<Saved> = []
+        let m = moved(rows, [Place { name: "laptop", now: "computer", folder: "/work" }], mut there)?
+        let again = reopen(there, there.len())?
+        for c in [m.clone(), again] {
+            assert c.phase() == .Idle && c.calls().is_empty()
+            if stage > 0 { assert c.shown()[1] is .Tool { answer: .Some(a), .. } && a.is_error && a.text.contains("may have run") == (stage == 2 || stage == 3) }
+        }
+        // No call is left without its result, which a company would refuse.
+        keep(mut m, mut there, m.say("on")?)?
+        assert m.request()?.contains("tool_result") == (stage > 0)
+    }
+}
+
+test "a refusal doesn't lose what the model has to know about a move" {
+    let rows: Vec<Saved> = []
+    let l = begun("claude", "", "", mut rows)?
+    let there: Vec<Saved> = []
+    let m = moved(rows, [], mut there)?
+    // Picked twice before anything is said, only the last one counts.
+    keep(mut m, mut there, m.move_to("a page", "", [Place { name: "laptop", now: "mac", folder: "/m" }])?)?
+    keep(mut m, mut there, m.say("no")?)?
+    keep(mut m, mut there, m.reply(.Unusable { reason: "", refused: true })?)?
+    keep(mut m, mut there, m.say("yes")?)?
+    let sent = m.request()?
+    let parts = sent.split("<chat_moved>")
+    assert parts.len() == 2 && sent.contains("called mac") && !sent.contains("\"no\"") && sent.contains("\"yes\"")
+    let _ = l
+}
+
+test "nor does a refusal right after the chat was shortened" {
+    let rows: Vec<Saved> = []
+    let l = begun("claude", "", "", mut rows)?
+    keep(mut l, mut rows, l.say("go")?)?
+    keep(mut l, mut rows, l.reply(.Whole { content: "[{\"type\":\"text\",\"text\":\"ok\"}]", stop: "end_turn", uses: [], used: 200000, wrote: 1 })?)?
+    let there: Vec<Saved> = []
+    let m = moved(rows, [Place { name: "laptop", now: "mac", folder: "/m" }], mut there)?
+    keep(mut m, mut there, m.say("no")?)?
+    assert m.shortening()
+    keep(mut m, mut there, m.reply(.Summary { block: "{\"type\":\"compaction\",\"content\":\"s\"}" })?)?
+    keep(mut m, mut there, m.reply(.Unusable { reason: "", refused: true })?)?
+    keep(mut m, mut there, m.say("yes")?)?
+    assert m.request()?.contains("called mac") && !m.request()?.contains("\"no\"")
+}
+
+test "only a whole chat is opened" {
+    let rows: Vec<Saved> = []
+    let _ = begun("claude", "", "", mut rows)?
+    let good = pack([clot.Row { seq: 0, snapshot: false, bytes: rows[0].bytes.clone() }])?
+    assert (try unpack(good)) is .Ok(_)
+    assert (try unpack(good[0..good.len() - 1])) is .Err(.NoChat)
+    assert (try unpack(good[0..8])) is .Err(.NoChat)
+    assert (try unpack([])) is .Err(.NoChat)
+    assert (try unpack(b"not a chat at all")) is .Err(.NoChat)
+    let odd = Leech.new()
+    let d = odd.history.draft()
+    d.entry(b"{\"Tomorrow\":{}}")
+    let row = try { odd.history.row(d)? } catch { e => fail Error.History { error: e } }
+    assert (try unpack(pack([row])?)) is .Err(.BadEvent)
+}

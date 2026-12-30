@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/consolelabs/leech/tags"><img src="https://img.shields.io/github/v/tag/consolelabs/leech?style=flat-square&amp;labelColor=0a0a0a&amp;color=dc1f3a&amp;label=version" alt="Latest version"></a>
   <a href="https://blood-lang.org"><img src="https://img.shields.io/badge/Blood-0.0.19-dc1f3a?style=flat-square&amp;labelColor=0a0a0a" alt="Built with Blood 0.0.19"></a>
-  <a href="docs/architecture.md"><img src="https://img.shields.io/badge/wasm-597%20KB-dc1f3a?style=flat-square&amp;labelColor=0a0a0a" alt="The WebAssembly is 597 KB"></a>
+  <a href="docs/architecture.md"><img src="https://img.shields.io/badge/wasm-685%20KB-dc1f3a?style=flat-square&amp;labelColor=0a0a0a" alt="The WebAssembly is 685 KB"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-dc1f3a?style=flat-square&amp;labelColor=0a0a0a" alt="License: MIT"></a>
   <a href="#not-yet"><img src="https://img.shields.io/badge/status-early-6b6b6b?style=flat-square&amp;labelColor=0a0a0a" alt="Status: early"></a>
   <a href="https://github.com/consolelabs/leech/commits/main"><img src="https://img.shields.io/github/last-commit/consolelabs/leech?style=flat-square&amp;labelColor=0a0a0a&amp;color=dc1f3a" alt="Last commit"></a>
@@ -75,7 +75,8 @@ git clone https://github.com/consolelabs/leech && cd leech
 ./dist/leech ~/some/folder
 ```
 
-To go on with the last chat in that folder, add `-c`. The terminal and the Mac app share their chats; the browser keeps its own. If leech ever
+To go on with the last chat in that folder, add `-c`. The terminal and the Mac app share their chats; the browser
+keeps its own, but [you can move them](#move-a-chat). If leech ever
 crashes and your terminal looks wrong, run `reset`.
 
 It runs commands and changes files without asking, with every model, and asks only before it touches a `.env` file. To be asked
@@ -184,6 +185,7 @@ The terminal and the Mac app also read keys from the environment: `ANTHROPIC_API
 - [x] A Mac app, with several chats working at once
 - [x] In the Mac app: a review of what changed, a browser, a terminal and your files, side by side with the chat
 - [x] In the Mac app: automations, which run at a time you pick
+- [x] Moves a chat between the browser and the terminal, as a file
 - [x] A site of your own, with free models for visitors
 - [x] Two looks for the same chat: an app and a command line
 
@@ -191,8 +193,27 @@ The terminal and the Mac app also read keys from the environment: `ANTHROPIC_API
 
 - [ ] Folders on other computers in the terminal and the Mac app. Run `leech` over SSH instead
 - [ ] Signing in to OpenCode without a key. OpenCode has no documented way for apps like leech to offer that yet
-- [ ] Moving a chat between the browser and the terminal
 - [ ] Switching models inside a chat
+
+## Move a chat
+
+To go on in the terminal with a chat from the browser, or the other way around:
+
+1. Type `/export` in the chat. It's saved as a `.leech` file in your Downloads. In the terminal, `/export some/path` puts it
+   somewhere else.
+2. Type `/import` where you want to go on, and pick the file. You can also drop it on the page or the terminal.
+
+The chat stays where it was too, and from then on the two have nothing to do with each other. The Mac app has no command for
+this yet, but it shows the chats you open in the terminal, in the same folder.
+
+- **Everything said in the chat is in the file**, with what commands printed and files said. It isn't encrypted, so mind who you
+  give it to. Your keys and the links of your hands are not in it.
+- **Opening one never runs anything.** What was still going on ends, and the model is told.
+- **In the browser, you pick the hand** that the chat works on from then on. In the terminal, that's the folder leech is open in.
+- **The terminal asks before every command in it**, even where it otherwise goes ahead, since someone else may have written the
+  chat. **Always** ends that until you open the chat again.
+- It keeps its model, so you need that company's key there too. A chat with one of the website's free models can be read in the
+  terminal, but it can only go on in the browser.
 
 ## How to stop it
 
@@ -251,6 +272,7 @@ short chats faster too. These are the native numbers. In Chrome, opening takes a
 - The terminal and the Mac app don't ask before commands and changes unless you tell them to, with `/ask` or in Settings. They
   do ask before a `.env` file, also when a command names one. A command that gets to it in a roundabout way isn't noticed.
 - Opening a saved chat never runs anything by itself, since a chat can come with a repository. What was waiting in it asks.
+- A chat [from a file](#move-a-chat) can hold instructions for the model that you don't see, so it asks before every command.
 - A command can do anything you can. The folder is where it starts, not a sandbox. The file tools can reach
   files outside it too, but only by a path that says so: a link that leads out of the folder is refused.
 - What a tool reads or prints goes to the company whose model you use.
@@ -316,6 +338,7 @@ node test/browser.mjs    # the page in headless Chrome, with a stand-in for Clau
 node test/page.mjs       # what you can type, the sides, models, and sharing a hand
 node test/providers.mjs  # the same, with stand-ins for the other companies
 node test/free.mjs       # the site and its free models, in Cloudflare's local server
+node test/said.mjs       # what people say on the landing page, in Cloudflare's local server
 node test/wasm.mjs       # many chats opened and closed in leech.wasm
 python3 test/terminal.py # the terminal version, in a real terminal
 python3 test/desktop.py  # the Mac app without a screen, with real clicks and keys

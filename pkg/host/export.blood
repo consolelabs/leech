@@ -22,8 +22,7 @@ pub fn as_markdown(title: str, shown: [leech.Shown]) -> str {
             .Ran { command, output } => { out.push(block_of("sh", "\u{24} $command")); if !output.trim().is_empty() { out.push(block_of("", output)) } }
             .Text { text } => out.push("${text.trim()}\n\n"),
             .Thinking { .. } => {}
-            .Tool { name, input, answer, .. } => {
-                let tool = tool_of(name)
+            .Tool { tool, input, answer, .. } => {
                 if tool == "shell" && command_of(input) is .Some(c) { out.push(block_of("sh", "\u{24} $c")) }
                 else if tool == "edit_file" && edit_of(input) is .Some(e) {
                     let lines = ""
