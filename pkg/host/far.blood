@@ -1,0 +1,242 @@
+/// Folders on other computers. `ssh` carries one request at a time to the leech there, which answers and ends. So a
+/// connection that breaks takes nothing with it: what was started goes on there, and is asked about again.
+namespace leech.host
+
+/// A folder on another computer, and what was in it when it was last looked at.
+@derive(Eq, Show)
+pub struct Far {
+    /// What `ssh` is told, such as `you@server`.
+    pub host: str,
+    pub place: leech.hand.Place,
+}
+
+/// Where a folder is, for a person and for the rules: `/some/folder`, or `you@server:/some/folder`.
+pub fn Room.place(r: Room) -> str { if r.far is .Some(f) { "${f.host}:${r.folder}" } else { r.folder.clone() } }
+
+/// What the model is told about who reads its replies, and where it works if that's another computer.
+fn Room.reads(r: Room, words: Words) -> str { if r.far is .Some(f) { "${words.reads} Your folder and tools aren't on that computer, but on ${f.host}, reached with ssh." } else { words.reads.clone() } }
+
+pub fn is_far(place: str) -> bool { !place.starts_with("/") }
+
+/// The computer and the folder in `you@server:some/folder`, as `scp` reads it. None if it's a folder here.
+pub fn far_parts(name: str) -> Option<(str, str)> {
+    let host = name.split(":")[0].clone()
+    if host.len() == name.len() || host.is_empty() || host.contains("/") { return .None }
+    .Some((host.clone(), name[host.len() + 1..name.len()].clone()))
+}
+
+/// Whether this can only be a name. `ssh` would take one that starts with `-` for an option.
+pub fn good_host(host: str) -> bool {
+    if host.is_empty() || host.starts_with("-") || host.starts_with("@") { return false }
+    for i in 0..host.len() {
+        let b = host.byte(i)
+        if !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '.' || b == '_' || b == '-' || b == '@') { return false }
+    }
+    true
+}
+
+priv fn quoted(text: str) -> str { "'${text.replace("'", "'\\''")}'" }
+
+/// The start of a script that defines `reach`. One connection is kept for an hour after its last use, so not every
+/// request has to sign in. One that goes quiet is given up after 15 seconds.
+priv fn reaching(home: str) -> str { "at=${quoted("$home/ssh")}; umask 077; mkdir -p \"\u{24}at\"\n$REACH" }
+priv const REACH: str = r#"reach() { ssh -T -S "$at/%C" -o ControlMaster=auto -o ControlPersist=1h -o ServerAliveInterval=5 -o ServerAliveCountMax=3 -o ConnectTimeout=15 -o ClearAllForwardings=yes -o LogLevel=ERROR "$@"; }
+"#
+
+/// Signs in where `ssh` can still ask for a password, or whether this is the right computer. False if it couldn't.
+pub fn sign_in_far(home: str, host: str) -> bool needs { std.sys.Process } fails { std.sys.IoError } {
+    leech.hand.sh("${reaching(home)}reach -- ${quoted(host)} true </dev/tty >/dev/null 2>/dev/tty && echo ok", [])? == "ok\n"
+}
+
+/// Someone's login shell reads this, whichever it is, so `sh` gets it in one piece.
+priv const THERE: str = r#"sh -c 'PATH="$HOME/.leech/bin:$PATH" exec leech-hand --once'"#
+
+/// A request on its way to another computer.
+pub struct Post { dir: str, id: str = "", since: u64 = 0 }
+
+@derive(Eq, Show)
+pub enum Reply {
+    /// The answer, as JSON.
+    Said { json: str },
+    /// Why there's none. `firm` means that trying again won't help until someone does something.
+    Not { why: str, firm: bool },
+}
+
+/// Longer than ssh needs to notice that nobody's there.
+priv const PATIENCE: u64 = 60_000_000_000
+
+pub fn Post.new(dir: str) -> Post { Post { dir: dir.clone() } }
+pub fn Post.busy(p: Post) -> bool { !p.id.is_empty() }
+
+pub fn Post.send(mut p: Post, home: str, far: Far, want: leech.hand.Want) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.os.Errno } { p.post(home, far.host, far.place.folder, want)? }
+
+priv fn Post.post(mut p: Post, home: str, host: str, folder: str, want: leech.hand.Want) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+    p.drop()?
+    std.sys.Fs.make_dir_all(p.dir)?
+    let id = std.enc.hex_str(std.sys.Random.bytes(8)?)
+    let run = "${reaching(home)}reach -o BatchMode=yes -- ${quoted(host)} ${quoted(THERE)} 2>\"\u{24}{0%/*}/error\""
+    let _ = leech.hand.start(p.dir, "/", id, run, std.json.encode(leech.hand.Errand { folder: folder.clone(), want: want.clone() }))?
+    p.id = id
+    p.since = std.sys.Clock.now()
+}
+
+/// Ends it, if it's still going.
+pub fn Post.drop(mut p: Post) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    if p.busy() { leech.hand.drop_ask(p.dir, p.id)? }
+    p.id = ""
+}
+
+priv fn text_at(path: str) -> str needs { std.sys.Fs } { std.text.from_utf8_lossy(std.sys.Fs.read(path) ?? []) }
+
+/// What came of it, once. None while it's waited for.
+pub fn Post.heard(mut p: Post, host: str) -> Option<Reply> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let at = "${p.dir}/${p.id}"
+    if !std.sys.Fs.exists("$at/exit")? {
+        if std.sys.Clock.now() < p.since + PATIENCE && std.sys.Fs.exists(at)? { return .None }
+        p.drop()?
+        return .Some(.Not { why: "$host didn't answer.", firm: false })
+    }
+    let reply = reply_in(host, text_at("$at/output"), text_at("$at/error"), text_at("$at/exit").trim())
+    p.drop()?
+    .Some(reply)
+}
+
+fn reply_in(host: str, said: str, error: str, exit: str) -> Reply {
+    for line in said.split("\n") {
+        if line.starts_with(leech.hand.SAID) { return .Said { json: line[leech.hand.SAID.len()..line.len()].clone() } }
+        if line.starts_with(leech.hand.WRONG) { return .Not { why: std.json.decode<str>(line[leech.hand.WRONG.len()..line.len()]) ?? "$host couldn't do that.", firm: true } }
+    }
+    if exit == "127" { return .Not { why: "leech isn't on $host yet. Install it there with: $INSTALL", firm: true } }
+    if exit == "2" { return .Not { why: "The leech on $host is too old for this. Update it there with: $INSTALL", firm: true } }
+    let last = ""
+    for line in error.split("\n") { if !line.trim().is_empty() { last = line.trim() } }
+    // Knocking again and again with the wrong key can get someone locked out.
+    if last.contains("Permission denied") || last.contains("Too many authentication failures") { return .Not { why: "$host didn't let leech in. Close leech and open this folder again to sign in.", firm: true } }
+    if last.contains("Host key verification failed") { return .Not { why: "ssh isn't sure that this is $host. Run ssh $host yourself first.", firm: true } }
+    .Not { why: if last.is_empty() { "The connection to $host was lost." } else { "$host can't be reached: $last" }, firm: false }
+}
+priv const INSTALL: str = "curl -fsSL https://leech.console.so/install | sh"
+
+/// Asks and waits, for what someone is waiting for anyway.
+priv fn wait_for(home: str, host: str, folder: str, want: leech.hand.Want) -> Reply needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+    let p = Post.new("$home/.asks")
+    p.post(home, host, folder, want)?
+    let until = std.sys.Clock.now() + 20_000_000_000
+    loop {
+        if p.heard(host)? is .Some(r) { return r }
+        if std.sys.Clock.now() > until { p.drop()?; return .Not { why: "$host didn't answer.", firm: false } }
+        std.sys.Clock.sleep(std.time.millis(20))
+    }
+}
+
+@derive(Eq, Show)
+pub struct NotThere { pub why: str }
+
+/// Gets a folder on another computer ready to be worked in. Its chats are kept here, in leech's own folder.
+pub fn enter_far(home: str, host: str, folder: str) -> Room needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.os.Errno, NotThere } {
+    if !good_host(host) { fail NotThere { why: "$host isn't a computer ssh can be told about. It looks like you@server." } }
+    let json = match wait_for(home, host, folder, .Enter)? { .Said { json } => json.clone(), .Not { why, .. } => fail NotThere { why: why.clone() } }
+    let place = std.json.decode<leech.hand.Place>(json) ?? fail NotThere { why: "$host gave an answer leech doesn't understand. Update leech on both." }
+    let records = "$home/far/${std.enc.hex_str(std.crypto.sha256(std.bytes.of_str("$host:${place.folder}")))[0..24]}"
+    let _ = leech.hand.sh(r#"umask 077; mkdir -p "$1/.chats""#, [records.clone()])?
+    Room { folder: place.folder.clone(), records, offers: leech.hand.built_in(host, place.folder), far: .Some(Far { host: host.clone(), place }) }
+}
+
+/// What someone picked, read on the other computer.
+fn fetch_pick(home: str, far: Far, want: leech.hand.Want) -> leech.hand.Picked needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } {
+    let got: Option<Reply> = try wait_for(home, far.host, far.place.folder, want)
+    match got {
+        .Some(.Said { json }) => std.json.decode<leech.hand.Picked>(json) ?? leech.hand.Picked { extra: .None, why: "${far.host} gave an answer leech doesn't understand." },
+        .Some(.Not { why, .. }) => leech.hand.Picked { extra: .None, why: why.clone() },
+        .None => leech.hand.Picked { extra: .None, why: "${far.host} couldn't be asked." },
+    }
+}
+
+// ---- calls
+
+/// What the other computer says about a call, or None while it's waited for. `start` starts it there, unless it ever
+/// was. Sending that twice is safe, since the other computer remembers the id.
+priv fn Talk.state_far(mut c: Talk, h: Host, far: Far, id: str, start: Option<leech.hand.Want>) -> Option<leech.hand.State> needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+    if !c.post.busy() {
+        if std.sys.Clock.now() < c.wait { return .None }
+        let want: leech.hand.Want = if c.halt == id { .Stop { id: id.clone() } } else if c.held != id && start is .Some(w) { w.clone() } else { .Look { id: id.clone() } }
+        c.post.send(h.home, far, want)?
+        return .None
+    }
+    let .Some(reply) = c.post.heard(far.host)? else { return .None }
+    let now = std.sys.Clock.now()
+    let json = match reply {
+        .Said { json } => json.clone(),
+        .Not { why, firm } => {
+            if firm { c.problem = why.clone(); c.tries = 0; return .None }
+            c.tries = std.num.min(c.tries + 1, 4)
+            c.wait = now + (1u64 << c.tries) * 500_000_000
+            c.note = "Trying again: $why"
+            return .None
+        }
+    }
+    let .Ok(state) = try std.json.decode<leech.hand.State>(json) else { c.problem = "${far.host} gave an answer leech doesn't understand. Update leech on both."; return .None }
+    if c.tries > 0 || state != .Running && c.halt == id { c.tries = 0; c.note = "" }
+    // It was there before, so it can't be started again.
+    if state == .Unknown && c.held == id { return .Some(.Lost) }
+    if state != .Unknown { c.held = id.clone() }
+    c.wait = if state == .Running { now + 300_000_000 } else { 0 }
+    .Some(state)
+}
+
+fn Talk.tool_far(mut c: Talk, h: Host, far: Far) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.os.Errno, clot.Error, clot.file.Unusable, leech.Error } {
+    let .Some(o) = c.open_call() else { return }
+    if o.need == .Here { let (text, is_error) = c.own_file(o.ask); return c.finish(o.call, text, is_error)? }
+    if o.need == .Approval || c.unsure == .Some(o.call) { return }
+    let id = c.record(o.call)
+    let start: Option<leech.hand.Want> = if o.need == .Check { .None } else { .Some(.Call { id: id.clone(), tool: o.ask.tool.clone(), input: o.ask.input.clone() }) }
+    let .Some(state) = c.state_far(h, far, id, start)? else { return }
+    match state {
+        .Running => {}
+        .Done { output, is_error } => c.finish(o.call, output, is_error)?,
+        .Lost => c.finish(o.call, "This was interrupted. It may have run, fully or in part.", true)?,
+        // It was approved, but leech closed before that got there, or the record is gone.
+        .Unknown => { c.unsure = .Some(o.call) }
+    }
+}
+
+fn Talk.watch_far(mut c: Talk, h: Host, far: Far, own: Own) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.os.Errno, clot.Error, clot.file.Unusable, leech.Error } {
+    if !c.problem.is_empty() { return }
+    let start: Option<leech.hand.Want> = if c.fresh_own { .Some(.Call { id: own.id.clone(), tool: "shell", input: std.json.encode(leech.hand.ShellInput { command: own.command.clone() }) }) } else { .None }
+    let .Some(state) = c.state_far(h, far, own.id, start)? else { return }
+    match state {
+        .Running => {}
+        .Done { output, .. } => c.own_done(own, output)?,
+        .Lost => c.own_done(own, "(interrupted: it may have run, fully or in part)")?,
+        .Unknown => c.own_done(own, "(not run: leech closed before it got to ${far.host})")?,
+    }
+}
+
+/// Where a call to a file leads there. False while that's being asked.
+fn Talk.found_spot(mut c: Talk, h: Host, far: Far, call: u64, path: str) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+    if c.looking != .Some(call) {
+        c.spot = .None
+        c.looking = .Some(call)
+        c.post.send(h.home, far, .Where { path: path.clone() })?
+        return false
+    }
+    if !c.post.busy() { return true }
+    let .Some(reply) = c.post.heard(far.host)? else { return false }
+    // Without an answer someone is asked, as for anything that can't be told.
+    if reply is .Said { json } {
+        let spot = try std.json.decode<leech.hand.Spot>(json)
+        if spot is .Ok(s) { c.spot = .Some(s) }
+    }
+    true
+}
+
+/// Stops what runs there. The second time, it's left alone: nobody has to wait for a computer that doesn't answer.
+fn Talk.stop_far(mut c: Talk, far: Far, id: str) -> bool needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    c.problem = ""
+    c.wait = 0
+    c.tries = 0
+    if c.halt != id { c.halt = id.clone(); c.note = "Stopping it on ${far.host}. Again leaves it there."; return false }
+    c.post.drop()?
+    c.note = ""
+    true
+}

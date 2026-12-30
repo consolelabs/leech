@@ -224,7 +224,7 @@ fn Engine.grant(mut e: Engine, mut a: App, w: Wish) needs { std.sys.Fs, std.sys.
             e.fetch_key(e.host.choice.provider.clone())
             let fresh = !e.talks[i].leech.is_set_up()
             let skills = leech.hand.skills_for(e.host.user_home(), a.folder)?
-            let out = leech.host.outgoing(a.folder, skills, a.picks, text)
+            let out = e.host.outgoing(a.folder, .None, skills, a.picks, text)
             let why = out.why.clone()
             let can = if fresh { leech.facts_of(e.host.choice.provider, e.host.choice.model) } else { e.talks[i].leech.facts() }
             for x in out.extras { if x.kind == .Image && !can.images { why = "This model can't look at pictures. Take ${x.name} out, or pick another." } }
@@ -440,7 +440,7 @@ fn Engine.run_plan(mut e: Engine, mut a: App, i: u64) needs { std.sys.Fs, std.sy
         let t = leech.host.open(room, id, told())?
         e.talks.push_linear(move t)
         let at = e.talks.len_linear() - 1
-        let out = leech.host.outgoing(p.folder, leech.hand.skills_for(e.host.user_home(), p.folder)?, leech.host.Picks {}, p.prompt)
+        let out = e.host.outgoing(p.folder, .None, leech.hand.skills_for(e.host.user_home(), p.folder)?, leech.host.Picks {}, p.prompt)
         if !out.why.is_empty() { out.why.clone() } else {
             e.talks[at].say(mut e.host, out.text, out.extras)?
             a.plans[i].chat = id

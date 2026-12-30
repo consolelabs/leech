@@ -126,7 +126,7 @@ priv fn join(parts: [Vec<leech.host.Cell>]) -> Vec<leech.host.Cell> {
 }
 
 /// Whether commands go ahead without a question in this chat.
-fn Chat.free(c: Chat, a: App) -> bool { a.host.free(a.room.folder) && !c.talk.wary() }
+fn Chat.free(c: Chat, a: App) -> bool { a.host.free(a.room.place()) && !c.talk.wary() }
 
 /// How hard it thinks from the next message on.
 fn Chat.effort(c: Chat, a: App) -> str {
@@ -145,7 +145,7 @@ priv fn Chat.prompt(c: Chat, a: App, width: u64, roomy: bool) -> (Vec<Vec<leech.
     let cursor: Option<(u64, u64)> = .None
     if c.talk.waits_for_yes() {
         let (asks, does) = leech.host.question(c.talk)
-        if c.talk.unsure is .Some(_) { for l in block(" ", " ", "This chat says you approved this before, but there's no record of it here. If it ran somewhere else, it would run twice.", RED, inner) { lines.push(l.clone()) } }
+        if c.talk.unsure is .Some(_) { for l in block(" ", " ", "This chat says you approved this before, but there's no record of it ${if a.room.far is .Some(_) { "there" } else { "here" }}. If it ran somewhere else, it would run twice.", RED, inner) { lines.push(l.clone()) } }
         lines.push(paint(leech.host.cells(" △ $asks", YELLOW)))
         if roomy { lines.push("") }
         let line: Vec<leech.host.Cell> = [leech.host.Cell { text: " ", width: 1, look: "" }]

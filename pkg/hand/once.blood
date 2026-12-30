@@ -1,0 +1,99 @@
+/// One request on stdin, one answer on stdout. This is how a leech on another computer uses this one, over SSH: there's
+/// no port, no token and nothing that has to keep running, and SSH has already checked who's asking.
+namespace leech.hand
+
+@derive(Eq, Show, std.Json)
+pub enum Want {
+    /// Where the folder really is, and what's in it.
+    Enter,
+    /// A file someone picked to send along.
+    Pick { name: str },
+    Skill { name: str, command: bool },
+    Where { path: str },
+    /// Starts a call, unless this id was ever started before.
+    Call { id: str, tool: str, input: str },
+    Look { id: str },
+    /// Ends a call. One that hasn't come yet won't start any more.
+    Stop { id: str },
+}
+
+/// `folder` starts at the home folder, unless it starts with `/`.
+@derive(Eq, Show, std.Json)
+pub struct Errand { pub folder: str, pub want: Want }
+
+@derive(Eq, Show, std.Json)
+pub struct Place { pub folder: str, pub home: str, pub branch: str, pub around: Around }
+
+/// Where the path in a call leads. None if it can't be told.
+@derive(Eq, Show, std.Json)
+pub struct Spot {
+    pub real: Option<str>,
+    pub inside: bool,
+    /// In leech's own folder, where keys can be.
+    pub own: bool,
+}
+
+/// What a login script prints comes out as well, so the answer's line starts with one of these.
+pub const SAID: str = "leech-said "
+pub const WRONG: str = "leech-wrong "
+
+pub fn spot(home: str, folder: str, path: str) -> Spot needs { std.sys.Fs } {
+    let .Some(real) = real_path(folder, path) else { return Spot { real: .None, inside: false, own: false } }
+    Spot { inside: inside(folder, real), own: inside("$home/.leech", real), real: .Some(real) }
+}
+
+pub fn branch_of(folder: str) -> str needs { std.sys.Process } fails { std.sys.IoError } { sh(r#"git -C "$1" symbolic-ref --short -q HEAD 2>/dev/null"#, [folder.clone()])?.trim() }
+
+/// The same call can come twice when a connection breaks, the second while the first is still being started. That
+/// one has a folder but no pid yet, and it isn't lost.
+priv fn settled(records: str, id: str) -> State needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    for _ in 0..20u64 {
+        let now = look(records, id)?
+        if now != .Lost || std.sys.Fs.exists("$records/$id/pid")? { return now }
+        std.sys.Clock.sleep(std.time.millis(100))
+    }
+    look(records, id)?
+}
+
+/// Takes the id without running anything.
+priv fn never(records: str, id: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = "$records/$id"
+    std.sys.Fs.create_dir_mode(dir, 0o700)?
+    std.sys.Fs.write("$dir/output", std.bytes.of_str("The user stopped this before it started."))?
+    std.sys.Fs.write("$dir/exit.part", std.bytes.of_str("refused"))?
+    std.sys.Fs.rename("$dir/exit.part", "$dir/exit")?
+}
+
+/// The line that answers `asked`. Records are in the home folder, so nothing is left in the folder that's worked in,
+/// and cleaning it up can't make a call look as if it never ran.
+pub fn once(home: str, asked: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let parsed = try std.json.decode<Errand>(asked)
+    let .Ok(e) = parsed else { return "$WRONG${std.json.encode("The leech there doesn't understand this one. Update both.")}" }
+    let named = if e.folder == "~" { "" } else if e.folder.starts_with("~/") { e.folder[2..e.folder.len()].clone() } else { e.folder.clone() }
+    let folder = std.sys.Fs.resolve(if named.starts_with("/") { named } else { "$home/$named" }) ?? ""
+    let looked = try std.sys.Fs.stat(folder)
+    let there = if looked is .Ok(s) { s.kind == .Dir } else { false }
+    if !there { return "$WRONG${std.json.encode("There's no folder ${e.folder} there.")}" }
+    let records = "$home/.leech/calls"
+    let id = match e.want { .Call { id, .. } => id.clone(), .Look { id } => id.clone(), .Stop { id } => id.clone(), _ => "x" }
+    if !good_id(id) { return "$WRONG${std.json.encode("That isn't an id.")}" }
+    let answer = match e.want {
+        .Enter => std.json.encode(Place { branch: branch_of(folder)?, around: around(home, folder)?, folder: folder.clone(), home: home.clone() }),
+        .Pick { name } => std.json.encode(pick(folder, name)),
+        .Skill { name, command } => std.json.encode(pick_skill(skills_for(home, folder)?, name, command)),
+        .Where { path } => std.json.encode(spot(home, folder, path)),
+        .Call { tool, input, .. } => {
+            std.sys.Fs.make_dir_all(records)?
+            let state = call(built_in("", folder), records, folder, id, tool, input)?
+            // Nothing was started if this can't do it.
+            std.json.encode(if state is .Some(_) { settled(records, id)? } else { State.Done { output: "The tool $tool can't do that.", is_error: true } })
+        }
+        .Look { .. } => std.json.encode(settled(records, id)?),
+        .Stop { .. } => {
+            std.sys.Fs.make_dir_all(records)?
+            if settled(records, id)? == .Unknown { never(records, id)? }
+            std.json.encode(stop(records, id)?)
+        }
+    }
+    "$SAID$answer"
+}

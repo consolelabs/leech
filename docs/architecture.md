@@ -164,6 +164,21 @@ terminal. [`screen.blood`](../pkg/cli/screen.blood) remembers what each place do
 [`compose.blood`](../pkg/host/compose.blood) in `pkg/host`, so the Mac app offers the same. The page has its own copy in
 [`compose.js`](../page/compose.js).
 
+### Folders on other computers
+
+[`far.blood`](../pkg/host/far.blood) in `pkg/host` runs `ssh` with `leech-hand --once` at the other end, once for each thing it
+wants to know or do. [`once.blood`](../pkg/hand/once.blood) reads one request on stdin, answers in one line and ends. There's no
+port, no token, and nothing that keeps running and can be left behind.
+
+- **A call has the same id however often it's sent.** The other computer makes its record before it starts, so when an answer is
+  lost, the call is sent again and only looked up.
+- **Stopping a call that never arrived takes its id,** so it can't start later.
+- **Once the other computer has said it knows a call, it's never sent again.** If its record is gone after that, the call counts as
+  interrupted.
+- **Where a path leads is asked there,** before a file is read or changed without asking. If there's no answer, you're asked.
+- **Records are in the other computer's home folder,** not in the folder, so `git clean` can't make a call look new.
+- **None of it makes the window wait,** except reading what you picked, when you send it.
+
 ## The desktop app
 
 [`app.blood`](../pkg/desktop/app.blood) holds everything on the screen, and changes it when something is pressed or typed.

@@ -82,6 +82,13 @@ crashes and your terminal looks wrong, run `reset`.
 It runs commands and changes files without asking, with every model, and asks only before it touches a `.env` file. To be asked
 each time, type `/ask`.
 
+**In a folder on another computer:** install leech there too, and name the folder as `scp` does. It asks before commands and
+changes there, until you pick Always. [More about this](docs/tools-and-hands.md#a-folder-on-another-computer-in-the-terminal).
+
+```sh
+./dist/leech you@server:some/folder
+```
+
 **As a Mac app:** `./build.sh` also makes `dist/Leech.app`, for macOS 15 or newer. Move it to Applications, or open it from
 there.
 
@@ -177,6 +184,7 @@ The terminal and the Mac app also read keys from the environment: `ANTHROPIC_API
 - [x] Add tools with a JSON file, or in the page with a little JavaScript
 - [x] Several hands in one chat, each in its own folder
 - [x] Hands on other computers, over SSH or Tailscale
+- [x] Folders on other computers in the terminal, over SSH
 - [x] Write a hand in any language: it's four HTTP requests
 - [x] Shortens long chats: the model works from a summary, and you still see everything
 - [x] Claude, OpenAI, DeepSeek, OpenRouter, GLM, OpenCode and Ollama
@@ -191,7 +199,7 @@ The terminal and the Mac app also read keys from the environment: `ANTHROPIC_API
 
 ### Not yet
 
-- [ ] Folders on other computers in the terminal and the Mac app. Run `leech` over SSH instead
+- [ ] Folders on other computers in the Mac app. The terminal and the browser have them
 - [ ] Signing in to OpenCode without a key. OpenCode has no documented way for apps like leech to offer that yet
 - [ ] Switching models inside a chat
 
@@ -209,7 +217,9 @@ this yet, but it shows the chats you open in the terminal, in the same folder.
 - **Everything said in the chat is in the file**, with what commands printed and files said. It isn't encrypted, so mind who you
   give it to. Your keys and the links of your hands are not in it.
 - **Opening one never runs anything.** What was still going on ends, and the model is told.
-- **In the browser, you pick the hand** that the chat works on from then on. In the terminal, that's the folder leech is open in.
+- **In the browser, you pick the hand** that the chat works on from then on. In the terminal, that's the folder leech is open in,
+  also if it's [on another computer](docs/tools-and-hands.md#a-folder-on-another-computer-in-the-terminal). The file itself is
+  always on this one, and a path you type starts at your home folder then.
 - **The terminal asks before every command in it**, even where it otherwise goes ahead, since someone else may have written the
   chat. **Always** ends that until you open the chat again.
 - It keeps its model, so you need that company's key there too. A chat with one of the website's free models can be read in the
@@ -341,6 +351,7 @@ node test/free.mjs       # the site and its free models, in Cloudflare's local s
 node test/said.mjs       # what people say on the landing page, in Cloudflare's local server
 node test/wasm.mjs       # many chats opened and closed in leech.wasm
 python3 test/terminal.py # the terminal version, in a real terminal
+python3 test/far.py      # the same in a folder on another computer. Needs sshd
 python3 test/desktop.py  # the Mac app without a screen, with real clicks and keys
 ```
 

@@ -30,7 +30,7 @@ pub enum Does {
 pub struct Offer { pub tool: Tool, pub does: Does }
 
 @derive(std.Json)
-struct ShellInput { command: str }
+pub struct ShellInput { pub command: str }
 
 priv const SHELL_INPUT: str = r#"{"type":"object","properties":{"command":{"type":"string"}},"required":["command"]}"#
 priv const READ_INPUT: str = r#"{"type":"object","properties":{"path":{"type":"string"},"from_line":{"type":"integer","description":"The first line to read. 1 if left out."},"lines":{"type":"integer","description":"How many lines to read. 2000 if left out."}},"required":["path"]}"#

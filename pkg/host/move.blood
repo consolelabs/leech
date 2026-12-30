@@ -31,6 +31,10 @@ priv fn full_path(folder: str, path: str) -> str needs { std.sys.Env } {
     if p.starts_with("/") { p } else { "$folder/$p" }
 }
 
+/// Where a path someone types starts: the folder, or their own home folder if that one is on another computer. The file
+/// itself is always on this one.
+priv fn Room.from_here(r: Room) -> str needs { std.sys.Env } { if r.far is .Some(_) { std.sys.Env.var("HOME") ?? "." } else { r.folder.clone() } }
+
 /// Where browsers put files, or the folder itself if there's no such place.
 priv fn drop_place(folder: str) -> str needs { std.sys.Fs, std.sys.Env } {
     let at = "${std.sys.Env.var("HOME") ?? "."}/Downloads"
@@ -41,7 +45,7 @@ priv fn drop_place(folder: str) -> str needs { std.sys.Fs, std.sys.Env } {
 pub fn export(c: Talk, path: str) -> (bool, str) needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { std.sys.IoError, leech.Error } {
     if !c.leech.is_set_up() { return (false, "There's nothing to save yet.") }
     let bytes = leech.pack(c.rows)?
-    let to = if path.is_empty() { "${drop_place(c.room.folder)}/${file_name_of(c.leech.title())}" } else { full_path(c.room.folder, path) }
+    let to = if path.is_empty() { "${drop_place(c.room.from_here())}/${file_name_of(c.leech.title())}" } else { full_path(c.room.from_here(), path) }
     if to.ends_with(".leech") { to = to[0..to.len() - 6].clone() }
     for n in 1..100u64 {
         let at = if n == 1 { "$to.leech" } else { "$to-$n.leech" }
@@ -57,8 +61,9 @@ pub fn export(c: Talk, path: str) -> (bool, str) needs { std.sys.Fs, std.sys.Pro
 /// Saved chats lying around, for a list to pick from.
 pub fn chat_files(r: Room) -> Vec<str> needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
     let out: Vec<str> = []
-    let at = drop_place(r.folder)
-    let dirs: Vec<str> = if at == r.folder { [at] } else { [at, r.folder.clone()] }
+    let mine = r.from_here()
+    let at = drop_place(mine)
+    let dirs: Vec<str> = if at == mine { [at] } else { [at, mine] }
     for dir in dirs {
         // macOS may not let a terminal look into Downloads.
         let found = try std.sys.Fs.list(dir)
@@ -70,7 +75,7 @@ pub fn chat_files(r: Room) -> Vec<str> needs { std.sys.Fs, std.sys.Env } fails {
 
 /// Makes a chat in this folder from a saved one, and returns its id. Its tools work here from now on.
 pub fn import(r: Room, words: Words, path: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env } fails { std.sys.IoError, std.os.Errno, leech.Error, NotIn } {
-    let from = full_path(r.folder, path)
+    let from = full_path(r.from_here(), path)
     let read = try std.sys.Fs.read(from)
     let .Ok(bytes) = read else { fail NotIn { reason: "$from can't be read." } }
     let (l, rows) = try { leech.unpack(bytes)? } catch {
@@ -79,7 +84,7 @@ pub fn import(r: Room, words: Words, path: str) -> str needs { std.sys.Fs, std.s
     }
     let to: Vec<leech.Place> = []
     for p in l.places() { to.push(leech.Place { name: p.name.clone(), now: PLACE.clone(), folder: r.folder.clone() }) }
-    rows.push(l.move_to(words.app, words.reads, to)?)
+    rows.push(l.move_to(words.app, r.reads(words), to)?)
     let id = fresh_id()?
     let dir = "${r.records}/.chats/$id"
     std.sys.Fs.make_dir_all(dir)?
