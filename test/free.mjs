@@ -36,7 +36,7 @@ writeFileSync(join(dir, 'site.js'), `import site, { Meter } from ${JSON.stringif
 export { Meter }
 const AI = { gateway: id => ({ run: what => fetch('${modelsAt}/gateway', { method: 'POST', body: JSON.stringify({ id, ...what }) }) }) }
 export default { fetch: (request, env, ctx) => site.fetch(request, { ...env, AI }, ctx) }`)
-writeFileSync(join(dir, 'wrangler.json'), JSON.stringify({ ...config, main: join(dir, 'site.js'), assets: { directory: join(deploy, config.assets.directory) } }))
+writeFileSync(join(dir, 'wrangler.json'), JSON.stringify({ ...config, main: join(dir, 'site.js'), assets: { ...config.assets, directory: join(deploy, config.assets.directory) } }))
 
 const words = text => ({ input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text }] }] })
 const says = (content, more = {}) => ({ model: 'glm-4.7-flash', messages: [{ role: 'user', content }], ...more })
@@ -51,7 +51,7 @@ async function serve(vars) {
   worker?.kill('SIGINT')
   if (worker) await new Promise(r => worker.on('exit', r))
   const wrangler = process.env.WRANGLER ? [process.env.WRANGLER] : ['npx', '--yes', 'wrangler@4']
-  worker = spawn(wrangler[0], [...wrangler.slice(1), 'dev', '--config', join(dir, 'wrangler.json'), '--port', sitePort, '--ip', '127.0.0.1', '--persist-to', join(dir, 'state'), ...Object.entries({ OPENAI_URL: modelsAt, ...vars }).flatMap(([k, v]) => ['--var', k + ':' + v])],
+  worker = spawn(wrangler[0], [...wrangler.slice(1), 'dev', '--config', join(dir, 'wrangler.json'), '--port', sitePort, '--ip', '127.0.0.1', '--persist-to', join(dir, 'state'), ...Object.entries({ OPENAI_URL: modelsAt, SAID_URL: '', ...vars }).flatMap(([k, v]) => ['--var', k + ':' + v])],
     { cwd: deploy, env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' }, stdio: ['ignore', 'pipe', 'pipe'] })
   for (const s of [worker.stdout, worker.stderr]) s.on('data', d => { log += d })
   await until('the site is up\n' + log, () => fetch(site + '/free').then(r => r.ok, () => false), 60000)
