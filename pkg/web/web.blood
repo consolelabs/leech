@@ -8,6 +8,8 @@ struct Chat {
     stream: leech.Stream,
     row: Option<clot.Row>,
     out: Vec<u8>,
+    /// From a file that was opened.
+    rows: Vec<clot.Row>,
 }
 
 /// Same numbers as `OP` in page/chat.js.
@@ -30,6 +32,13 @@ priv const ASIDE: u32 = 15
 priv const FILLED: u32 = 16
 priv const FRONT: u32 = 17
 priv const STOP: u32 = 18
+priv const PACK: u32 = 19
+priv const UNPACK: u32 = 20
+priv const ROW: u32 = 21
+priv const MOVE: u32 = 22
+
+priv const APP: str = "a page in the user's browser"
+priv const READS: str = "Your replies are shown as formatted Markdown. The files you make with write_file stay in the page, next to the chat."
 
 @derive(std.Json)
 struct Choice { provider: str, model: str, tools: Vec<leech.Tool>, effort: str = "", places: Vec<Place> = [], notes: str = "", skills: Vec<leech.Skill> = [] }
@@ -53,11 +62,11 @@ struct Front { body: str, name: str, about: str }
 struct Sender { key: str, chat: str }
 
 @derive(std.Json)
-struct State { phase: leech.Phase, set_up: bool, provider: str, model: str, effort: str, facts: leech.Facts, usage: leech.Usage, shortening: bool, next_seq: u64, tools: Vec<leech.Tool>, calls: Vec<leech.Open>, shown: Vec<leech.Shown> }
+struct State { phase: leech.Phase, set_up: bool, provider: str, model: str, effort: str, facts: leech.Facts, usage: leech.Usage, shortening: bool, next_seq: u64, tools: Vec<leech.Tool>, calls: Vec<leech.Open>, shown: Vec<leech.Shown>, moved: bool, places: Vec<leech.Place>, title: str }
 
 @export("chat_open")
 pub fn chat_open() -> u64 {
-    std.hot.box_new<Chat>(Chat { leech: leech.Leech.new(), stream: leech.Stream.new(.Claude), row: .None, out: [] })
+    std.hot.box_new<Chat>(Chat { leech: leech.Leech.new(), stream: leech.Stream.new(.Claude), row: .None, out: [], rows: [] })
 }
 
 /// Frees the chat. Closing it again does nothing.
@@ -95,14 +104,14 @@ fn Chat.run(mut c: Chat, op: u32, arg: u64, input: [u8]) fails { leech.Error } {
     else if op == STATE {
         let l = c.leech.clone()
         c.out = std.bytes.of_str(std.json.encode(State {
-            phase: l.phase(), set_up: l.is_set_up(), provider: l.provider(), model: l.model(), effort: l.effort(), facts: l.facts(), usage: l.usage(), shortening: l.shortening(), next_seq: l.next_seq(), tools: l.tools().to_vec(), calls: l.calls(), shown: l.shown().to_vec(),
+            phase: l.phase(), set_up: l.is_set_up(), provider: l.provider(), model: l.model(), effort: l.effort(), facts: l.facts(), usage: l.usage(), shortening: l.shortening(), next_seq: l.next_seq(), tools: l.tools().to_vec(), calls: l.calls(), shown: l.shown().to_vec(), moved: l.is_moved(), places: l.places(), title: l.title(),
         }))
     }
     else if op == SET_UP {
         let choice = std.json.decode_bytes<Choice>(input) ?? fail .BadTool { name: "(unreadable list)" }
         let places: Vec<(str, str)> = []
         for p in choice.places { places.push((p.name.clone(), p.folder.clone())) }
-        let system = leech.system(leech.Scene { app: "a page in the user's browser", reads: "Your replies are shown as formatted Markdown. The files you make with write_file stay in the page, next to the chat.", places, notes: choice.notes.clone(), skills: choice.skills.clone() })
+        let system = leech.system(leech.Scene { app: APP.clone(), reads: READS.clone(), places, notes: choice.notes.clone(), skills: choice.skills.clone() })
         c.keep(c.leech.set_up(leech.Setup { provider: choice.provider.clone(), model: choice.model.clone(), tools: choice.tools.clone(), effort: choice.effort.clone(), system })?)
     }
     else if op == SAY {
@@ -135,6 +144,19 @@ fn Chat.run(mut c: Chat, op: u32, arg: u64, input: [u8]) fails { leech.Error } {
         c.keep(c.leech.finish(arg, answer)?)
     }
     else if op == PROVIDERS { c.out = std.bytes.of_str(std.json.encode(leech.providers())) }
+    // One row at a time: the first comes with the start of the file.
+    else if op == PACK {
+        let all = leech.pack([clot.Row { seq: arg, snapshot: false, bytes: input.to_vec() }])?
+        c.out = if arg == 0 { all } else { all[clot.STREAM_HEADER_LEN..].to_vec() }
+    }
+    else if op == UNPACK {
+        let (l, rows) = leech.unpack(input)?
+        c.leech = l
+        c.rows = rows
+        c.out = std.bytes.of_str("${c.rows.len()}")
+    }
+    else if op == ROW { if arg < c.rows.len() { c.out = c.rows[arg].bytes.clone() } }
+    else if op == MOVE { c.keep(c.leech.move_to(APP, READS, std.json.decode_bytes<Vec<leech.Place>>(input) ?? fail .BadEvent)?) }
     else if op == WAY {
         let .Some(way) = c.leech.way() else { fail .UnknownProvider }
         let from = std.json.decode_bytes<Sender>(input) ?? Sender { key: "", chat: "" }

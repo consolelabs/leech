@@ -3,7 +3,7 @@
 
 import tabTools from './tools.js'
 import * as chatgpt from './chatgpt.js'
-import { Leech, OP, read, reopen, store, write } from './chat.js'
+import { Leech, OP, pack, read, reopen, store, unpack, write } from './chat.js'
 import { Hints, attach, best, hasWord, trigger } from './compose.js'
 import { $, company, el, firstPick, forget, hasKey, keyFor, look, onPlan, openConnect, openModels, openSettings, page, pick, picked, ready, relayHelp, saveUsed, short, usable } from './settings.js'
 
@@ -332,13 +332,13 @@ function drawEdit(args) {
   return box
 }
 
-function drawTool({ call, name, input, place, answer }) {
+function drawTool({ call, name, tool, input, place, answer }) {
   const open = state.calls.find(c => c.call === call), here = place === 'Here'
   const asks = !answer && open && !here && (open.need === 'Approval' || unsure.has(call))
   const box = el('div', asks ? 'tool wait' : 'tool'), title = el('header'), what = el('span')
   let args = {}
   try { args = JSON.parse(input) } catch {}
-  const entries = Object.entries(args), short = here ? name : name.startsWith(place + '_') ? name.slice(place.length + 1) : name
+  const entries = Object.entries(args), short = here ? name : tool
   what.append(el('b', '', short), here ? ' in this tab' : ' on ' + place)
   title.append(what, el('em', '', asks ? 'waiting for you' : answer ? answer.is_error ? "didn't work" : 'done' : ''))
   // One text field reads best as it is. Anything else is shown whole, so nothing is approved unseen.
@@ -369,11 +369,23 @@ function drawTool({ call, name, input, place, answer }) {
 }
 
 function drawHands() {
-  const inChat = new Set(state.tools.map(t => t.place))
-  const rows = [...hands.values()].map(h => { const row = el('div', 'hand'); row.append(el('b', '', h.name), ' ' + h.folder + (state.set_up && !inChat.has(h.name) ? ' (new chats only)' : '')); return row })
+  const inChat = new Set(state.places.map(p => p.now))
+  const rows = [...hands.values()].map(h => { const row = el('div', 'hand'); row.append(el('b', '', h.name), ' ' + h.folder + (state.set_up && !state.moved && !inChat.has(h.name) ? ' (new chats only)' : '')); return row })
   if (!rows.length && !unreachable.length) rows.push(el('div', 'none', 'No hand connected'))
   $('hands').replaceChildren(...rows, ...unreachable.map(w => el('div', 'error', w)))
   $('menu').textContent = unreachable.length ? 'Menu (!)' : 'Menu'
+}
+
+// A chat that was moved here has tools from another computer, or from a hand that's called something else now.
+// Which hand gets them is for the person to say: a hand with the same name may be another computer.
+const homeless = () => state.moved && state.phase === 'Idle' ? state.places.filter(p => !hands.has(p.now)) : []
+function drawPlace({ name }) {
+  const box = el('div', 'tool'), acts = el('div', 'acts')
+  box.append(el('header', '', 'Where should this chat work now?'), acts)
+  acts.append(el('div', 'soft', hands.size ? 'It used a hand called ' + name + '. The hand you pick asks before every step, as always.' : 'It used a hand called ' + name + '. Connect one to go on working with files, or just keep talking.'))
+  for (const h of hands.values()) acts.append(button('On ' + h.name + ', in ' + h.folder, () => state.phase === 'Idle' && !sending && commit(OP.move, JSON.stringify(state.places.map(p => p.name === name ? { name, now: h.name, folder: h.folder } : p))), 'btn'))
+  if (!hands.size) acts.append(button('Add hand', () => guide(), 'btn'))
+  return box
 }
 
 // A command the person ran, as it's running or done.
@@ -421,7 +433,22 @@ let nextEffort = ''
 
 const SHEETS = ['chat', 'changes', 'files']
 let sheet = SHEETS.includes(localStorage.sheet) ? localStorage.sheet : 'chat', sheetFrom = ''
-const calls = name => state.shown.flatMap(s => s.Tool && s.Tool.answer && !s.Tool.answer.is_error && (name === 'edit_file' ? s.Tool.place !== 'Here' && s.Tool.name === s.Tool.place + '_edit_file' : s.Tool.place === 'Here' && s.Tool.name === name) ? [{ place: s.Tool.place, args: JSON.parse(s.Tool.input) }] : [])
+const calls = name => state.shown.flatMap(s => s.Tool && s.Tool.answer && !s.Tool.answer.is_error && (name === 'edit_file' ? s.Tool.place !== 'Here' && s.Tool.tool === 'edit_file' : s.Tool.place === 'Here' && s.Tool.name === name) ? [{ place: s.Tool.place, args: JSON.parse(s.Tool.input) }] : [])
+
+function download(blob, name) {
+  const a = el('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = name
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+}
+async function save() {
+  try {
+    if (state.set_up) download(await pack(leech, chat), (state.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40).replace(/^-|-$/g, '') || 'chat') + '.leech')
+    note = state.set_up ? 'Saved to your downloads. The file holds everything in this chat, so mind who you give it to.' : "There's nothing to save yet."
+  } catch (e) { problem = e.message }
+  render()
+}
 
 function drawPanel() {
   const changes = new Map(), files = new Map(calls('write_file').map(c => [c.args.path, c.args.text]))
@@ -456,6 +483,7 @@ function drawPanel() {
     line('Sent in all', short(sent) + ' tokens'); line('Written in all', short(wrote) + ' tokens')
     out.push(el('h2', '', 'This chat'), list)
     if (notes.length) out.push(el('h2', '', 'Instructions'), el('p', 'soft', 'New chats read AGENTS.md or CLAUDE.md on ' + notes.join(', ') + '.'))
+    if (state.set_up) { const b = el('button', 'plain', 'Save to a file'); b.onclick = save; out.push(el('h2', '', 'Move it'), el('p', 'soft', 'To go on in the terminal or another browser, save this chat and open the file there with /import.'), b) }
     const mine = skills().filter(s => !s.command)
     if (mine.length) out.push(el('h2', '', 'Skills'), ...mine.map(s => { const b = el('button', 'row'); b.append(el('b', '', '$' + s.name), el('span', '', s.about)); b.onclick = () => insert('$' + s.name + ' '); return b }))
   }
@@ -466,9 +494,9 @@ function drawPanel() {
   if (sheet === 'files') {
     if (!files.size) out.push(el('p', 'soft', 'Notes and drafts that leech writes in this chat show up here. They stay in this browser.'))
     for (const [path, text] of files) {
-      const d = el('details'), save = el('button', 'plain', 'Download')
-      save.onclick = () => { const a = el('a'); a.href = URL.createObjectURL(new Blob([text])); a.download = path.split('/').at(-1); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000) }
-      d.append(el('summary', '', path), el('pre', '', text), save)
+      const d = el('details'), b = el('button', 'plain', 'Download')
+      b.onclick = () => download(new Blob([text]), path.split('/').at(-1))
+      d.append(el('summary', '', path), el('pre', '', text), b)
       out.push(d)
     }
   }
@@ -499,6 +527,7 @@ function render() {
     boxes.push(box)
   }
   if (problem) { boxes.push(el('div', 'error', problem)); if (state.phase !== 'Idle') { const again = el('div', 'again'), p = provider(); again.append(!hasKey(p) && p.keys ? button('Connect ' + p.name, () => openConnect(p.id), 'btn') : button('Try again', () => { problem = '' }, 'btn')); boxes.push(again) } }
+  boxes.push(...homeless().map(drawPlace))
   if (note) boxes.push(el('div', 'stopped', note))
   boxes.forEach((b, i) => { if ($('log').children[i] !== b) $('log').insertBefore(b, $('log').children[i] ?? null) })
   while ($('log').children.length > boxes.length) $('log').lastElementChild.remove()
@@ -616,6 +645,7 @@ async function take(files) {
   problem = ''
   for (const f of files) {
     try {
+      if (f.name.endsWith('.leech')) return go(await unpack(new Uint8Array(await f.arrayBuffer())).catch(e => { console.warn(e); throw new Error(f.name + " isn't a saved chat, or this version of leech can't open it.") }))
       const a = await attach(f)
       if (a.kind === 'Image' && !facts().images) throw new Error(model() + " can't look at pictures. Pick a model that says pictures.")
       for (let n = 2, name = a.name; attached.some(x => x.name === a.name); n++) a.name = name.replace(/(\.[^.]*)?$/, end => ' ' + n + end)
@@ -669,6 +699,8 @@ const commands = {
   '/connect': ['Connect a company, or take its key out', () => openSettings('companies')],
   '/offer': ['Turn models on or off', () => openSettings('offer')],
   '/hands': ['Add a hand', () => guide()],
+  '/export': ['Save this chat to a file, to go on elsewhere', () => save()],
+  '/import': ['Open a chat from a file', () => $('file').click()],
   '/attach': ['Send a file or picture along', () => $('file').click()],
   '/usage': ['See how much this chat takes up', () => $('room').onclick(new Event('click'))],
   '/copy': ['Copy the last reply', () => { const last = state.shown.findLast(s => s.Text)?.Text.text; note = last ? 'Copied the last reply.' : 'There is no reply yet.'; if (last) navigator.clipboard?.writeText(last).catch(() => { note = "The browser didn't allow copying."; render() }) }],

@@ -93,6 +93,7 @@ While working, run `blood check` and `blood test -k "part of a test's name"`. Be
 | `page/chat.js` | `node test/wasm.mjs` |
 | `pkg/cli`, `pkg/host` or `pkg/hand` | `python3 test/terminal.py` |
 | `pkg/host/far.blood` or `pkg/hand` | `python3 test/far.py` (needs `sshd`) |
+| `pkg/core/file.blood` or `pkg/host/move.blood` | `python3 test/move.py` |
 | `pkg/desktop`, `pkg/host` or `pkg/hand` | `python3 test/desktop.py` (macOS) |
 | Only docs | Nothing, but try the commands you wrote |
 

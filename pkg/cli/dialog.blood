@@ -2,7 +2,7 @@
 namespace leech.cli
 
 @derive(Copy, Eq, Show)
-enum Kind { Commands, Models, Offer, Chats, Effort, Connect, Method, Key, Keep, Skills, Help }
+enum Kind { Commands, Models, Offer, Chats, Effort, Connect, Method, Key, Keep, Skills, Import, Help }
 
 @derive(Eq, Show)
 struct Entry { label: str, side: str = "", value: str, group: str = "" }
@@ -20,10 +20,10 @@ struct Dialog {
 }
 
 /// What leech does itself, by the name typed after `/`.
-const ACTIONS: [(str, str); 15] = [
+const ACTIONS: [(str, str); 17] = [
     ("new", "Start a new chat"), ("chats", "Open an older chat"), ("models", "Pick a model"), ("effort", "Set how hard it thinks"),
     ("connect", "Connect a company, or change its key"), ("offer", "Turn models on or off"), ("skills", "See the skills found here"),
-    ("usage", "See how much this chat takes up"), ("copy", "Copy the last reply"), ("ask", "Ask before every command again"),
+    ("usage", "See how much this chat takes up"), ("copy", "Copy the last reply"), ("export", "Save this chat to a file, to go on elsewhere"), ("import", "Open a chat from a file"), ("ask", "Ask before every command again"),
     ("login", "Use your ChatGPT plan"), ("logout", "Stop using your ChatGPT plan"), ("init", "Write an AGENTS.md for this folder"), ("help", "See the keys"), ("quit", "Close leech"),
 ]
 
@@ -137,6 +137,13 @@ fn App.chats_box(a: App, now: str) -> Dialog needs { std.sys.Fs, std.sys.Clock }
     let rows: Vec<Entry> = []
     for k in a.room.chats()? { rows.push(Entry { label: "${if k.id == now { "● " } else { "" }}${k.title}", side: leech.host.ago(leech.host.now(), k.at), value: k.id.clone() }) }
     Dialog { kind: .Chats, title: "Chats in this folder", entries: rows }
+}
+
+fn App.import_box(a: App) -> Dialog needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let rows: Vec<Entry> = []
+    for path in leech.host.chat_files(a.room)? { rows.push(Entry { label: std.path.file_name(path) ?? path.clone(), side: std.path.parent(path) ?? "", value: path.clone() }) }
+    if rows.is_empty() { rows.push(Entry { label: "No .leech files in Downloads or ${if a.room.far is .Some(_) { "your home folder here" } else { "this folder" }}.", value: "" }); return Dialog { kind: .Help, title: "Open a chat from a file", entries: rows, foot: "/import and a path opens one from elsewhere" } }
+    Dialog { kind: .Import, title: "Open a chat from a file", entries: rows, foot: "enter open" }
 }
 
 fn effort_box(levels: [str], now: str, fresh: bool) -> Dialog {

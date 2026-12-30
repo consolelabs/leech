@@ -13,6 +13,9 @@ pub struct Far {
 /// Where a folder is, for a person and for the rules: `/some/folder`, or `you@server:/some/folder`.
 pub fn Room.place(r: Room) -> str { if r.far is .Some(f) { "${f.host}:${r.folder}" } else { r.folder.clone() } }
 
+/// What the model is told about who reads its replies, and where it works if that's another computer.
+fn Room.reads(r: Room, words: Words) -> str { if r.far is .Some(f) { "${words.reads} Your folder and tools aren't on that computer, but on ${f.host}, reached with ssh." } else { words.reads.clone() } }
+
 pub fn is_far(place: str) -> bool { !place.starts_with("/") }
 
 /// The computer and the folder in `you@server:some/folder`, as `scp` reads it. None if it's a folder here.
@@ -183,7 +186,7 @@ priv fn Talk.state_far(mut c: Talk, h: Host, far: Far, id: str, start: Option<le
 
 fn Talk.tool_far(mut c: Talk, h: Host, far: Far) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.os.Errno, clot.Error, clot.file.Unusable, leech.Error } {
     let .Some(o) = c.open_call() else { return }
-    if o.need == .Here { return c.finish(o.call, "This tool isn't available here.", true)? }
+    if o.need == .Here { let (text, is_error) = c.own_file(o.ask); return c.finish(o.call, text, is_error)? }
     if o.need == .Approval || c.unsure == .Some(o.call) { return }
     let id = c.record(o.call)
     let start: Option<leech.hand.Want> = if o.need == .Check { .None } else { .Some(.Call { id: id.clone(), tool: o.ask.tool.clone(), input: o.ask.input.clone() }) }

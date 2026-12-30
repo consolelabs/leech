@@ -93,6 +93,7 @@ priv fn effort_in(format: Format, params: str) -> str {
 priv fn told(e: Extra) -> str {
     match e.kind {
         .Ran => "<ran_by_user command=${std.json.encode(e.name)}>\n${e.body}\n</ran_by_user>",
+        .Moved => "<chat_moved>\n${e.body}\n</chat_moved>",
         .Skill => "<skill name=${std.json.encode(e.name)}>\n${e.body}\n</skill>",
         _ => "<file name=${std.json.encode(e.name)}>\n${e.body}\n</file>",
     }
