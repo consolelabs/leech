@@ -12,7 +12,7 @@ priv const TIPS: [str; 6] = [
     "Type @ to send a file or a picture along", "Type ! to run a command yourself. The model sees what it prints", "Press ctrl+p to see every command",
     "Press ctrl+t to have it think harder", "Close leech while it works. leech -c picks it up again", "Type \u{24} to use a skill from this folder",
 ]
-const VERSION: str = "0.3.0"
+const VERSION: str = "0.4.0"
 
 /// One side of an edit, marked line by line. Tabs are drawn, since an edit may only change those.
 priv fn side(mark: str, text: str, look: str, width: u64) -> Vec<str> { block("    $mark", "    $mark", text.replace("\t", "⇥ "), look, width) }
