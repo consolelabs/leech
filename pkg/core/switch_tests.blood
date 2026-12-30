@@ -286,3 +286,97 @@ test "a picture goes along to another company, if its model takes them" {
         assert r.contains("left out") == (!facts_of(b, n).images && b != "deepseek")
     } }
 }
+
+/// A chat whose model ran a script that made a call. Its format's own content isn't there, since only the calls count here.
+fn with_script(who: str, model: str, mut rows: Vec<Saved>) -> Leech fails { Error } {
+    let l = Leech.new()
+    let tools = kit()
+    tools.push(script_tool())
+    keep(mut l, mut rows, l.set_up(Setup { provider: who.clone(), model: model.clone(), tools })?)?
+    keep(mut l, mut rows, l.say("count my files")?)?
+    let r = thoughtful(l.format())
+    let .Whole { content, used, wrote, .. } = r else { return l }
+    keep(mut l, mut rows, l.reply(.Whole { content: content.replace("laptop_shell", "script"), stop: "tool_use", uses: [Use { id: "t1", name: "script", input: "{\"code\":\"count them\"}" }], used, wrote })?)?
+    let script = l.calls()[0].call
+    keep(mut l, mut rows, l.scripted(script, 5, Outcome { calls: [Want { name: "laptop_shell", input: "{\"command\":\"ls inside\"}" }] })?)?
+    let inner = l.calls()[0].call
+    keep(mut l, mut rows, l.approve(inner)?)?
+    // Nobody takes over while a script is at work.
+    assert (try l.say_to(to("glm", "glm-5.3"), "hurry", [], "")) is .Err(.Busy)
+    keep(mut l, mut rows, l.finish(inner, Answer { text: "only the script saw this", is_error: false })?)?
+    keep(mut l, mut rows, l.scripted(script, 5, Outcome { done: .Some(Answer { text: "seven", is_error: false }) })?)?
+    keep(mut l, mut rows, l.reply(plain_reply(l.format(), "Seven files."))?)?
+    l
+}
+
+test "a script goes along as one call, and small models aren't offered it" {
+    for (a, m) in SIDES { for (b, n) in SIDES {
+        if a == b { continue }
+        let rows: Vec<Saved> = []
+        let l = with_script(a, m, mut rows)?
+        let before = messages_of(l)
+        keep(mut l, mut rows, l.say_to(to(b, n), "and now?", [], "")?)?
+        let r = sound(l, rows, ["count my files", "count them", "seven", "Seven files."])?
+        assert !r.contains("only the script saw this") && !r.contains("ls inside")
+        assert r.contains("At most 200 calls.")
+        // The next model can run one too.
+        keep(mut l, mut rows, l.reply(.Whole { content: thoughtful_script(l.format()), stop: "tool_use", uses: [Use { id: "t1", name: "script", input: "{\"code\":\"again\"}" }], used: 1, wrote: 1 })?)?
+        assert l.calls()[0].ask.is_script()
+        keep(mut l, mut rows, l.scripted(l.calls()[0].call, 9, Outcome { done: .Some(Answer { text: "eight", is_error: false }) })?)?
+        keep(mut l, mut rows, l.reply(plain_reply(l.format(), "Eight."))?)?
+        keep(mut l, mut rows, l.say_to(to(a, m), "sure?", [], "")?)?
+        let _ = sound(l, rows, ["seven", "eight", "Eight."])?
+        assert a == "deepseek" || messages_of(l).starts_with(before)
+    } }
+    let rows: Vec<Saved> = []
+    let l = with_script("claude", "claude-opus-5-6", mut rows)?
+    keep(mut l, mut rows, l.say_to(to("free", "glm-4.7-flash"), "and now?", [], "")?)?
+    let small = sound(l, rows, ["seven", "laptop_shell"])?
+    assert !small.contains("At most 200 calls.")
+    keep(mut l, mut rows, l.reply(plain_reply(.Chat, "Seven."))?)?
+    keep(mut l, mut rows, l.say_to(to("claude", "claude-opus-5-6"), "back", [], "")?)?
+    let _ = sound(l, rows, ["At most 200 calls."])?
+}
+
+fn thoughtful_script(format: Format) -> str { if thoughtful(format) is .Whole { content, .. } { content.replace("laptop_shell", "script") } else { "" } }
+
+test "a chat that was moved can switch, before or after it goes on" {
+    let place = Place { name: "laptop", now: "desk", folder: "/there" }
+    for (a, m) in SIDES { for (b, n) in SIDES {
+        if a == b { continue }
+        let rows: Vec<Saved> = []
+        let l = begun(a, m, "", mut rows)?
+        worked(mut l, mut rows, "list my files")?
+        // The word that it moved is for the next message, whoever reads that.
+        keep(mut l, mut rows, l.move_to("a terminal", "", [place.clone()])?)?
+        keep(mut l, mut rows, l.say_to(to(b, n), "go on", [], "")?)?
+        let r = sound(l, rows, ["list my files", "<chat_moved>", "/there", "go on"])?
+        assert r.split("<chat_moved>").len() == 2
+        keep(mut l, mut rows, l.reply(thoughtful(l.format()))?)?
+        // The tools keep their names, and go where they were moved to.
+        assert l.calls()[0].ask.place == "desk" && l.calls()[0].ask.name == "laptop_shell"
+        keep(mut l, mut rows, l.finish(l.calls()[0].call, Answer { text: "b.txt", is_error: false })?)?
+        keep(mut l, mut rows, l.reply(plain_reply(l.format(), "There."))?)?
+        keep(mut l, mut rows, l.say_to(to(a, m), "and back", [], "")?)?
+        let back = sound(l, rows, ["<chat_moved>", "b.txt", "There.", "and back"])?
+        assert back.split("<chat_moved>").len() == 2
+        keep(mut l, mut rows, l.reply(.Unusable { reason: "No.", refused: true })?)?
+        assert !messages_of(l).contains("and back") && messages_of(l).contains("There.")
+    } }
+}
+
+test "a chat moved before its summary was there doesn't wait for one" {
+    for (who, model) in SIDES {
+        let rows: Vec<Saved> = []
+        let l = long_chat(who, model, mut rows)?
+        keep(mut l, mut rows, l.say_to(to("free", "glm-4.7-flash"), "next, please", [], "")?)?
+        assert l.shortening() && l.model() == model
+        keep(mut l, mut rows, l.move_to("a terminal", "", [])?)?
+        assert l.phase() == .Idle && l.model() == "glm-4.7-flash" && l.provider() == "free"
+        keep(mut l, mut rows, l.say_to(to("glm", "glm-5.4"), "go on", [], "")?)?
+        let r = sound(l, rows, ["list my files", "next, please", "<chat_moved>", "go on"])?
+        assert !r.contains("Summarize this chat")
+        // A later summary is by whoever wrote it, and isn't taken for the one that never came.
+        let _ = l.reply(plain_reply(.Chat, "Done."))?
+    }
+}

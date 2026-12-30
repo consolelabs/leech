@@ -74,7 +74,11 @@ pub fn Shelf.hints(s: Shelf, t: Trigger, actions: [Hint], most: u64) -> Vec<Hint
 }
 
 /// The files that were picked from the list. Something that only looks like one stays plain text.
-pub struct Picks { pub files: Vec<str> = [] }
+pub struct Picks {
+    pub files: Vec<str> = [],
+    /// Those of them that are on this computer while the folder is on another one.
+    pub here: Vec<str> = [],
+}
 
 pub fn Picks.add(mut p: Picks, file: str) { if !p.files.contains(file) { p.files.push(file.clone()) } }
 
@@ -95,8 +99,12 @@ priv fn has_word(text: str, mark: str) -> bool {
 /// What a message turns into when it's sent.
 pub struct Outgoing { pub text: str, pub extras: Vec<leech.Extra> = [], pub why: str = "" }
 
+priv fn Host.fetch_skill(h: Host, far: Option<Far>, skills: [leech.Skill], name: str, command: bool) -> leech.hand.Picked needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } {
+    if far is .Some(f) { fetch_pick(h.home, f, .Skill { name: name.clone(), command }) } else { leech.hand.pick_skill(skills, name, command) }
+}
+
 /// Fills in a command, and reads what the text points at. With `why` nothing should be sent.
-pub fn outgoing(folder: str, skills: [leech.Skill], picks: Picks, text: str) -> Outgoing needs { std.sys.Fs, std.sys.Process } {
+pub fn Host.outgoing(h: Host, folder: str, far: Option<Far>, skills: [leech.Skill], picks: Picks, text: str) -> Outgoing needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } {
     let out = Outgoing { text: text.clone() }
     if text.starts_with("/") {
         let end: u64 = 1
@@ -104,20 +112,20 @@ pub fn outgoing(folder: str, skills: [leech.Skill], picks: Picks, text: str) -> 
         let name = text[1..end].clone()
         for k in skills {
             if !k.command || k.name != name { continue }
-            let got = leech.hand.pick_skill(skills, name, true)
+            let got = h.fetch_skill(far, skills, name, true)
             let .Some(x) = got.extra else { out.why = got.why; return out }
             out.text = leech.filled(x.body, text[name.len() + 1..text.len()].trim())
         }
     }
     for f in picks.files {
         if !has_word(text, "@$f") { continue }
-        let got = leech.hand.pick(folder, f)
+        let got = if picks.here.contains(f) { leech.hand.pick("/", f) } else if far is .Some(there) { fetch_pick(h.home, there, .Pick { name: f.clone() }) } else { leech.hand.pick(folder, f) }
         let .Some(x) = got.extra else { out.why = got.why; return out }
         out.extras.push(x.clone())
     }
     for k in skills {
         if k.command || !has_word(text, "\u{24}${k.name}") { continue }
-        let got = leech.hand.pick_skill(skills, k.name, false)
+        let got = h.fetch_skill(far, skills, k.name, false)
         let .Some(x) = got.extra else { out.why = got.why; return out }
         out.extras.push(x.clone())
     }

@@ -126,3 +126,25 @@ test "stopping a command stops all of it" {
         assert sh(r#"sleep 1.5; ls "$1""#, [folder.clone()])? == "began\n"
     }
 }
+
+priv fn asking(want: str) -> str { "{\"folder\":\"work\",\"want\":$want}" }
+
+test "one request at a time: a call runs once, and one that was stopped first never does" {
+    provide { std.sys.Host } {
+        let home = sh("cd \"$(mktemp -d)\" && pwd -P", [])?.trim()
+        defer { let _ = try std.sys.Fs.remove_tree(home) }
+        std.sys.Fs.make_dir_all("$home/work")?
+        let run = r#"{"Call":{"id":"a-1","tool":"shell","input":"{\"command\":\"echo ran >> ran.txt\"}"}}"#
+        for _ in 0..3u64 { assert once(home, asking(run))?.starts_with(SAID) }
+        for _ in 0..50u64 { if std.sys.Fs.exists("$home/.leech/calls/a-1/exit")? { break }; std.sys.Clock.sleep(std.time.millis(50)) }
+        assert once(home, asking(r#"{"Look":{"id":"a-1"}}"#))? == "$SAID{\"Done\":{\"output\":\"(no output)\",\"is_error\":false}}"
+        assert std.text.from_utf8_lossy(std.sys.Fs.read("$home/work/ran.txt")?) == "ran\n"
+        assert once(home, asking(r#"{"Look":{"id":"a-2"}}"#))? == "$SAID\"Unknown\""
+        assert once(home, asking(r#"{"Stop":{"id":"a-2"}}"#))?.contains("before it started")
+        assert once(home, asking(run.replace("a-1", "a-2")))?.contains("before it started")
+        assert std.text.from_utf8_lossy(std.sys.Fs.read("$home/work/ran.txt")?) == "ran\n"
+        for bad in ["", "{}", asking(r#"{"Look":{"id":"../x"}}"#), asking("\"Enter\"").replace("work", "nowhere")] { assert once(home, bad)?.starts_with(WRONG) }
+        // Nothing of leech's is left in the folder.
+        assert !std.sys.Fs.exists("$home/work/.leech")?
+    }
+}

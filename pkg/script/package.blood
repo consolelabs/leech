@@ -1,0 +1,18 @@
+/// `leech.script`: runs a script the model wrote, which can only call leech's tools. QuickJS is in `quickjs`, as it was
+/// released: https://github.com/quickjs-ng/quickjs/releases/tag/v0.19.0, quickjs-amalgam.zip.
+Package {
+    name: "leech.script"
+    version: "0.1.0"
+    entry: "leech.script.script_run"
+    caps: []
+    deps: [Dep { name: "leech" }]
+    ffi: Ffi {
+        symbols: ["leech_script_run", "script_run"]
+        common: Link {
+            c_sources: ["script.c", "engine.c"]
+            include_dirs: ["libc"]
+            c_flags: ["-std=gnu11", "-w", "-Os"]
+        }
+        linux: Link { libs: ["m", "pthread"] }
+    }
+}

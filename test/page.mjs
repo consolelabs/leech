@@ -98,7 +98,7 @@ try {
   await type('/')
   await hint('Start a new chat'); await hint('Explains something')
   await shot('p6-commands')
-  await type('/exp'); await hint('explain'); await key('Tab')
+  await type('/expl'); await hint('explain'); await key('Tab')
   assert.equal(await value(), '/explain ')
   await type('look at @app'); await hint('src/apple.ts')
   await shot('p7-files')

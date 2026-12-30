@@ -63,7 +63,7 @@ test "the cursor lands where the text is" {
 test "nothing a model or a command prints can move the cursor or hide" {
     let shown = paint(leech.host.cells("a\u{1b}[2Jb\r\u{9b}2Jc\u{202e}d\u{200b}e", ""))
     assert shown == "a[2Jb2Jc<U+202E>d<U+200B>e"
-    for l in call_lines("computer_shell", r#"{"command":"ls \u001b[8m; rm x"}"#, 40) { assert !l.contains("\u{1b}") }
+    for l in call_lines("shell", r#"{"command":"ls \u001b[8m; rm x"}"#, 40) { assert !l.contains("\u{1b}") }
 }
 
 test "lines wrap at spaces and never pass the edge" {
@@ -86,7 +86,7 @@ test "Markdown that models write" {
 
 fn plain(input: str) -> str {
     let out = ""
-    for l in call_lines("computer_edit_file", input, 80) { for c in leech.host.cells(l, "") { out.push(c.text) }; out.push("\n") }
+    for l in call_lines("edit_file", input, 80) { for c in leech.host.cells(l, "") { out.push(c.text) }; out.push("\n") }
     out
 }
 

@@ -1,0 +1,33 @@
+/// A chat as one file, to go on with it somewhere else. It's clot's own stream of rows, exactly as they were saved.
+/// Everything said in the chat is in there. Keys and hands' links never are, since no row holds them.
+namespace leech
+
+pub fn pack(rows: [clot.Row]) -> Vec<u8> fails { Error } {
+    let out = clot.stream_header()
+    for row in rows { try { clot.push_frame(mut out, row)? } catch { e => fail .History { error: e } } }
+    out
+}
+
+/// The rows in such a file, and the chat they make. The file can come from anyone, so [[Leech.move_to]] has to be
+/// saved after them before the chat is used.
+pub fn unpack(bytes: [u8]) -> (Leech, Vec<clot.Row>) fails { Error } {
+    let scan = try { clot.scan(bytes)? } catch {
+        clot.Error.Version { got } => fail .History { error: .Version { got } }
+        _ => fail .NoChat
+    }
+    // A copy that was cut short would look whole otherwise.
+    if scan.torn > 0 || scan.rows.is_empty() { fail .NoChat }
+    let l = Leech.new()
+    for row in scan.rows { l.load(row.seq, row.bytes)? }
+    if !l.is_set_up() { fail .NoChat }
+    (l, scan.rows)
+}
+
+/// What to call a chat, from what was said first.
+pub fn Leech.title(l: Leech) -> str {
+    for s in l.shown {
+        let line = match s { .User { text, .. } => text.trim().split("\n")[0].clone(), .Ran { command, .. } => "! ${command.split("\n")[0]}", _ => "" }
+        if !line.is_empty() { return line }
+    }
+    "Moved chat"
+}

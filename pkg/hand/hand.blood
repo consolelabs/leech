@@ -50,7 +50,7 @@ priv const PICK: u32 = 21
 priv const FILES: u32 = 100
 
 /// What the app is made of, and what kind each is.
-priv const PAGE: [(str, str, str); 14] = [
+priv const PAGE: [(str, str, str); 16] = [
     ("/", "app.html", "text/html; charset=utf-8"),
     ("/style.css", "style.css", "text/css; charset=utf-8"),
     ("/look.js", "look.js", "text/javascript; charset=utf-8"),
@@ -60,7 +60,9 @@ priv const PAGE: [(str, str, str); 14] = [
     ("/chat.js", "chat.js", "text/javascript; charset=utf-8"),
     ("/chatgpt.js", "chatgpt.js", "text/javascript; charset=utf-8"),
     ("/tools.js", "tools.js", "text/javascript; charset=utf-8"),
+    ("/script.js", "script.js", "text/javascript; charset=utf-8"),
     ("/leech.wasm", "leech.wasm", "application/wasm"),
+    ("/script.wasm", "script.wasm", "application/wasm"),
     ("/leech.svg", "leech.svg", "image/svg+xml"),
     ("/fonts/anton.woff2", "fonts/anton.woff2", "font/woff2"),
     ("/fonts/plex-mono-400.woff2", "fonts/plex-mono-400.woff2", "font/woff2"),
@@ -208,6 +210,8 @@ struct Args {
     share: str,
     @cli.Command(help: "Addresses of hands elsewhere that this page may use, with commas between them", default: "")
     hands: str,
+    @cli.Command(help: "Answer one request on stdin and stop. This is how leech on another computer uses this one, over SSH")
+    once: bool,
     @cli.Command(positional: true, help: "FOLDER [PAGE]")
     paths: Vec<str>,
 }
@@ -216,6 +220,13 @@ pub fn main() -> u8 needs { std.sys.Env } fails { std.sys.IoError, std.os.Errno,
     provide { std.sys.Host } {
         let parsed = try cli.parse<Args>(std.os.args())
         let a = match move parsed { .Ok(a) => a, .Err(u) => { return cli.report(u) } }
+        if a.once {
+            let home = std.sys.Env.var("HOME") ?? ""
+            let bytes = std.bytes.Bytes.new()
+            while std.sys.Stdio.read_in(mut bytes)? > 0 {}
+            std.sys.Stdio.write_out(std.bytes.of_str("\n${once(home, std.text.from_utf8_lossy(bytes.view_of()))?}\n"))?
+            return 0
+        }
         if a.paths.is_empty() || a.paths.len() > 2 || !good_id(a.name) || a.name.len() > 32 {
             std.sys.Stdio.eprintln("usage: leech-hand [--name NAME] [--port PORT] [--tools DIR] [--origin URL] [--relay] [--share tailscale|cloudflared] [--hands URL,URL] FOLDER [PAGE]")
             return 2

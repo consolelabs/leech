@@ -221,7 +221,7 @@ try {
   await shows('now on clock')
   await shot('4-two-hands')
   const offered = JSON.parse(seen[9].body).tools
-  assert.deepEqual(offered.map(t => t.name), ['read_file', 'write_file', 'laptop_shell', 'laptop_read_file', 'laptop_edit_file', 'laptop_count', 'clock_now'])
+  assert.deepEqual(offered.map(t => t.name), ['read_file', 'write_file', 'laptop_shell', 'laptop_read_file', 'laptop_edit_file', 'laptop_count', 'clock_now', 'script'])
   await page('[...document.querySelectorAll("button")].filter(b => b.textContent === "Run").forEach(b => b.click())')
   await shows('Counted.')
   const [time, count, file, bad] = JSON.parse(seen[10].body).messages.at(-1).content

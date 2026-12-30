@@ -1,5 +1,5 @@
 # Builds everything and runs the tests on each pull request to main. The models are stand-ins, so it needs no keys.
-# test/desktop.py isn't here: it needs macOS.
+# test/desktop.py and test/desktop_far.py aren't here: they need the Mac app.
 name: check
 on:
   pull_request:
@@ -23,7 +23,7 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq clang-19 lld-19
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq clang-19 lld-19 openssh-server
       # The same version as in release.yml.
       - run: |
           curl -fsSL -o "$RUNNER_TEMP/blood.sh" https://github.com/anomalyco/blood/raw/v0.0.19/tools/install/install.sh
@@ -32,9 +32,13 @@ jobs:
       - run: ./build.sh
       - run: blood test
       - run: python3 test/terminal.py
+      - run: python3 test/far.py
+      - run: python3 test/script.py
+      - run: python3 test/move.py
       - run: node test/wasm.mjs
       - run: node test/browser.mjs
       - run: node test/page.mjs
+      - run: node test/script.mjs
       - run: node test/providers.mjs
       # Started by npx, wrangler doesn't stop when the test tells it to.
       - run: |

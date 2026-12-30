@@ -7,6 +7,12 @@ const SERVICE: str = "leech"
 @derive(Eq, Show, std.Json)
 struct Settings { folders: Vec<str> = [], welcomed: bool = false, keys: Vec<str> = [], side: bool = true, details: bool = true, wide: u64 = 540, active: bool = false, unfolded: bool = false, notify: bool = true, calm: bool = false, size: u64 = 1000 }
 
+/// A folder on another computer that's being asked what's in it. `fresh` ones were just typed in.
+struct Knock { name: str, host: str, post: leech.host.Post, fresh: bool }
+
+/// A file on another computer that's on its way to a tab.
+struct Peek { tab: u64, path: str, host: str, post: leech.host.Post }
+
 struct Listing { company: str, errand: leech.host.Errand }
 
 linear struct Engine {
@@ -21,6 +27,12 @@ linear struct Engine {
     /// What the right side was last read for.
     looked: str,
     shells: Vec<Running>,
+    /// Folders on other computers as they were last seen, by name, and what's on its way from there.
+    fars: Vec<(str, leech.host.Far)>,
+    knocks: Vec<Knock>,
+    peeks: Vec<Peek>,
+    /// Requests nobody waits for, and the computers they went to.
+    leaves: Vec<(str, leech.host.Post)>,
 }
 
 priv fn told() -> leech.host.Words {
@@ -39,7 +51,7 @@ fn Engine.new(home: str) -> Engine needs { std.sys.Fs, std.sys.Env } {
     if leech.host.read_json<leech.host.Choice>("$home/last.json") is .None && !settings.keys.is_empty() && !has_key(host) {
         if leech.host.company_named(settings.keys[0]) is .Some(p) { host.choice = leech.host.Choice { provider: p.id.clone(), model: p.models[0].clone() } }
     }
-    Engine { host, settings, talks: Vec.new_linear<leech.host.Talk>(), seen: "", lists: [], login: .None, looked: "", shells: Vec.new_linear<Running>() }
+    Engine { host, settings, talks: Vec.new_linear<leech.host.Talk>(), seen: "", lists: [], login: .None, looked: "", shells: Vec.new_linear<Running>(), fars: [], knocks: [], peeks: [], leaves: [] }
 }
 
 priv fn has_key(h: leech.host.Host) -> bool needs { std.sys.Fs, std.sys.Env } { if leech.host.company_named(h.choice.provider) is .Some(p) { h.key(p) is .Some(_) } else { false } }
@@ -88,8 +100,8 @@ priv fn off_of(p: leech.host.Prefs, id: str, models: Vec<str>) -> Vec<str> { let
 
 // ---- folders and chats
 
-fn Engine.read_folder(_e: Engine, mut a: App, path: str) needs { std.sys.Fs } {
-    let room = leech.host.Room { folder: path.clone(), records: "$path/.leech", offers: [] }
+fn Engine.read_folder(e: Engine, mut a: App, path: str) needs { std.sys.Fs } {
+    let room = leech.host.room_at(e.host.home, path)
     let kept = room.chats() ?? []
     let chats: Vec<Chat> = []
     for first in [true, false] { for k in kept {
@@ -104,14 +116,18 @@ fn Engine.read_folder(_e: Engine, mut a: App, path: str) needs { std.sys.Fs } {
 
 fn Engine.at(e: Engine, folder: str, id: str) -> Option<u64> {
     let all = e.talks.view_linear()
-    for i in 0..all.len() { if all[i].id == id && all[i].room.folder == folder { return .Some(i) } }
+    for i in 0..all.len() { if all[i].id == id && all[i].room.place() == folder { return .Some(i) } }
     .None
 }
 
 /// Opens a folder that's on the list, or puts it there.
 fn Engine.look(mut e: Engine, mut a: App, path: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env, ui.desktop.CredentialHost } fails { std.sys.IoError, std.os.Errno, clot.Error, clot.file.Unusable, leech.Error, leech.host.Linked } {
-    let folder = std.sys.Fs.resolve(path)?
-    let room = leech.host.enter(folder, [])?
+    if leech.host.is_far(path) {
+        e.knock(mut a, path, !e.settings.folders.contains(path))?
+        if !e.settings.folders.contains(path) { return }
+    }
+    let folder = if leech.host.is_far(path) { path.clone() } else { std.sys.Fs.resolve(path)? }
+    let room = leech.host.enter_at(e.host.home, folder)?
     if !e.settings.folders.contains(folder) { e.settings.folders.push(folder.clone()); e.save()? }
     e.read_folder(mut a, folder)
     let chats = room.chats()?
@@ -124,7 +140,8 @@ fn Engine.look(mut e: Engine, mut a: App, path: str) needs { std.sys.Fs, std.sys
 
 fn Engine.open(mut e: Engine, mut a: App, folder: str, id: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env, ui.desktop.CredentialHost } fails { std.sys.IoError, std.os.Errno, clot.Error, clot.file.Unusable, leech.Error, leech.host.Linked } {
     if e.at(folder, id) is .None {
-        let room = leech.host.enter(folder, [])?
+        let room = leech.host.enter_at(e.host.home, folder)?
+        if e.far_of(folder) is .Some(f) { room.far = .Some(f) }
         let t = leech.host.open(room, id, told())?
         e.talks.push_linear(move t)
     }
@@ -147,7 +164,73 @@ fn Engine.open(mut e: Engine, mut a: App, folder: str, id: str) needs { std.sys.
     e.settle(folder, id)
 }
 
-fn done_with(t: leech.host.Talk, folder: str, id: str) -> bool { !(t.id == id && t.room.folder == folder) && !t.busy() && !t.waits_for_yes() && t.problem.is_empty() }
+fn Engine.far_of(e: Engine, name: str) -> Option<leech.host.Far> { for (n, f) in e.fars { if n == name { return .Some(f.clone()) } }; .None }
+
+/// Asks another computer what's in a folder there.
+fn Engine.knock(mut e: Engine, mut a: App, name: str, fresh: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+    for k in e.knocks { if k.name == name { return } }
+    let (host, folder) = leech.host.far_parts(name) ?? (name.clone(), "")
+    let post = leech.host.Post.new("${e.host.home}/.asks")
+    let why = try { post.knock(e.host.home, host, folder)?; "" } catch { leech.host.NotThere { why } => why.clone(), _ => ? }
+    if !why.is_empty() { a.far_said(why); return }
+    e.knocks.push(Knock { name: name.clone(), host, post, fresh })
+}
+
+/// Takes in what other computers have answered. True if something came.
+fn Engine.hear_far(mut e: Engine, mut a: App) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env, ui.desktop.CredentialHost } {
+    let heard = false
+    let i: u64 = 0
+    while i < e.knocks.len() {
+        let host = e.knocks[i].host.clone()
+        let got: Option<Option<leech.host.Reply>> = try e.knocks[i].post.heard(host)
+        if got is .Some(.None) { i = i + 1; continue }
+        let k = e.knocks.try_remove(i) ?? break
+        heard = true
+        let .Some(.Some(reply)) = got else { continue }
+        let place = try leech.host.place_in(host, reply)
+        match place {
+            .Err(leech.host.NotThere { why }) => { if k.fresh { a.far_said(why) } else if k.name == a.folder { a.say_so(why) } }
+            .Ok(there) => e.arrived(mut a, "$host:${there.folder}", leech.host.Far { host, place: there }, k.fresh),
+        }
+    }
+    i = 0
+    while i < e.peeks.len() {
+        let host = e.peeks[i].host.clone()
+        let got: Option<Option<leech.host.Reply>> = try e.peeks[i].post.heard(host)
+        if got is .Some(.None) { i = i + 1; continue }
+        let p = e.peeks.try_remove(i) ?? break
+        heard = true
+        let picked = if got is .Some(.Some(reply)) { leech.host.picked_in(host, reply) } else { leech.hand.Picked { extra: .None, why: "$host couldn't be asked." } }
+        let sheet = if picked.extra is .Some(x) { if x.kind == .File { file_sheet(p.path, x.body) } else { told_sheet("This isn't text.") } } else { told_sheet(picked.why) }
+        a.show_sheet(p.tab, p.path, sheet)
+    }
+    i = 0
+    while i < e.leaves.len() {
+        let host = e.leaves[i].0.clone()
+        let got: Option<Option<leech.host.Reply>> = try e.leaves[i].1.heard(host)
+        if got is .Some(.None) { i = i + 1 } else { let _ = e.leaves.try_remove(i) }
+    }
+    heard
+}
+
+/// A folder on another computer is there. `name` says where it really is.
+fn Engine.arrived(mut e: Engine, mut a: App, name: str, far: leech.host.Far, fresh: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env, ui.desktop.CredentialHost } {
+    let others: Vec<(str, leech.host.Far)> = []
+    for (n, f) in e.fars { if n != name { others.push((n.clone(), f.clone())) } }
+    others.push((name.clone(), far.clone()))
+    e.fars = others
+    for i in 0..e.talks.len_linear() { if e.talks[i].room.place() == name { e.talks[i].refresh(far) } }
+    if fresh {
+        if a.asked == .Some(.Far) { a.asked = .None }
+        if !e.settings.folders.contains(name) { e.settings.folders.push(name.clone()) }
+        let kept: Option<()> = try e.save()
+        let opened: Option<()> = try e.look(mut a, name)
+        if kept is .None || opened is .None { a.say_so("That didn't work. Is there room on the disk?") }
+    }
+    if a.folder == name { a.take_shelf(far) }
+}
+
+fn done_with(t: leech.host.Talk, folder: str, id: str) -> bool { !(t.id == id && t.room.place() == folder) && !t.busy() && !t.waits_for_yes() && t.problem.is_empty() }
 
 /// Closes chats that aren't shown and aren't in the middle of anything.
 fn Engine.settle(mut e: Engine, folder: str, id: str) needs { std.sys.Fs, std.sys.Process } {
@@ -215,16 +298,23 @@ fn Engine.grant(mut e: Engine, mut a: App, w: Wish) needs { std.sys.Fs, std.sys.
             if a.folder == folder && !a.folders.is_empty() { let next = a.folders[0].path.clone(); e.look(mut a, next)? }
         }
         .PickFolder => {
-            let start: Option<str> = if a.folder.is_empty() { std.sys.Env.var("HOME") } else { .Some(a.folder.clone()) }
+            let start: Option<str> = if a.folder.is_empty() || leech.host.is_far(a.folder) { std.sys.Env.var("HOME") } else { .Some(a.folder.clone()) }
             let got = try ui.desktop.Host.open_files(ui.desktop.OpenFileOptions { title: .Some("Open a folder"), prompt: .Some("Open"), directory: start, can_choose_files: false, can_choose_directories: true })
             if got is .Ok(picked) && picked is .Some(paths) && !paths.is_empty() { e.look(mut a, paths[0])? }
         }
         .Say { text } => {
             let .Some(i) = e.shown(a) else { return }
             e.fetch_key(e.host.choice.provider.clone())
+            if e.talks[i].own is .Some(_) { a.draft.set(text); a.say_so("Your command isn't done yet"); return }
             let fresh = !e.talks[i].leech.is_set_up()
-            let skills = leech.hand.skills_for(e.host.user_home(), a.folder)?
-            let out = leech.host.outgoing(a.folder, skills, a.picks, text)
+            let far = e.far_of(a.folder)
+            if leech.host.is_far(a.folder) && far is .None {
+                // What the model is told about the folder is settled now, so it has to be known.
+                if fresh { let name = a.folder.clone(); e.knock(mut a, name, false)?; a.draft.set(text); a.say_so("Still reaching ${short(name)}. Send it again in a moment"); return }
+                far = e.talks[i].room.far.clone()
+            }
+            let skills = if far is .Some(_) { a.shelf.skills.clone() } else { leech.hand.skills_for(e.host.user_home(), a.folder)? }
+            let out = e.host.outgoing(a.folder, far, skills, a.picks, text)
             let why = out.why.clone()
             let can = e.talks[i].facts(e.host.choice)
             for x in out.extras { if x.kind == .Image && !can.images { why = "This model can't look at pictures. Take ${x.name} out, or pick another." } }
@@ -237,13 +327,15 @@ fn Engine.grant(mut e: Engine, mut a: App, w: Wish) needs { std.sys.Fs, std.sys.
         }
         .Run { command } => {
             let .Some(i) = e.shown(a) else { return }
+            if e.talks[i].own is .Some(_) { a.draft.set("!$command"); a.say_so("Your last command isn't done yet"); return }
             let fresh = !e.talks[i].leech.is_set_up()
+            if fresh && leech.host.is_far(a.folder) && e.far_of(a.folder) is .None { let name = a.folder.clone(); e.knock(mut a, name, false)?; a.draft.set("!$command"); a.say_so("Still reaching ${short(name)}. Send it again in a moment"); return }
             e.talks[i].run(mut e.host, command)?
             if fresh { let folder = a.folder.clone(); e.read_folder(mut a, folder) }
             a.stale = true
         }
         .Attach => {
-            let got = try ui.desktop.Host.open_files(ui.desktop.OpenFileOptions { title: .Some("Send along"), prompt: .Some("Add"), directory: .Some(a.folder.clone()), allows_multiple: true })
+            let got = try ui.desktop.Host.open_files(ui.desktop.OpenFileOptions { title: .Some("Send along"), prompt: .Some("Add"), directory: if leech.host.is_far(a.folder) { std.sys.Env.var("HOME") } else { .Some(a.folder.clone()) }, allows_multiple: true })
             if got is .Ok(picked) && picked is .Some(paths) { for p in paths { a.attach(p) } }
         }
         .Effort { effort } => {
@@ -254,16 +346,18 @@ fn Engine.grant(mut e: Engine, mut a: App, w: Wish) needs { std.sys.Fs, std.sys.
         .Switch { company, model, on } => { e.host.switch(company, model, on)?; a.stale = true }
         .Stop => { if e.shown(a) is .Some(i) { e.talks[i].stop()?; a.stale = true } }
         .Again => { if e.shown(a) is .Some(i) { let id = e.host.company(e.talks[i]).id; e.fetch_key(id); e.talks[i].problem = ""; a.stale = true } }
-        .Decide { yes, always } => { if e.shown(a) is .Some(i) { if always { e.host.set_free(a.folder, true)? }; e.talks[i].decide(yes)?; a.stale = true } }
+        .Decide { yes, always } => { if e.shown(a) is .Some(i) { if always { e.host.set_free(a.folder, true)?; e.talks[i].trusted = true }; e.talks[i].decide(yes)?; a.stale = true } }
         .CalmDown => { e.host.set_free(a.folder, false)?; a.say_so("It asks before commands and changes"); a.stale = true }
         .Delete { folder, id } => {
             if e.at(folder, id) is .Some(i) {
                 if e.talks[i].busy() { e.talks[i].stop()? }
+                e.talks[i].let_go()?
                 let t = e.talks.remove(i) ?? return
                 t.close()
             }
-            let room = leech.host.enter(folder, [])?
+            let room = leech.host.enter_at(e.host.home, folder)?
             room.remove(id)?
+            if room.far is .Some(far) { let post = leech.host.Post.new("${e.host.home}/.asks"); post.send(e.host.home, far, .Forget { id: id.clone() })?; e.leaves.push((far.host.clone(), post)) }
             e.read_folder(mut a, folder)
             if a.chat == id { let next = leech.host.fresh_id()?; e.open(mut a, folder, next)? }
         }
@@ -311,11 +405,14 @@ fn Engine.grant(mut e: Engine, mut a: App, w: Wish) needs { std.sys.Fs, std.sys.
         .StopSignIn => { e.stop_login(); a.signing = false }
         .SignOut => { e.host.sign_out(); a.stale = true }
         .Url { url } => { let _ = try ui.desktop.Host.open_url(url) }
-        .Reveal { path } => { let _ = try ui.desktop.Host.reveal_file(path) }
+        .Reveal { path } => {
+            if leech.host.is_far(path) { a.say_so("${short(path)} isn't on this Mac"); return }
+            let _ = try ui.desktop.Host.reveal_file(path)
+        }
         .Welcomed => { e.settings.welcomed = true; e.save()?; a.opening = .None }
         .Files => e.read_shelf(mut a),
         .Mark { folder, id, what, on } => {
-            leech.host.enter(folder, [])?.mark(id, what, on)?
+            leech.host.enter_at(e.host.home, folder)?.mark(id, what, on)?
             e.read_folder(mut a, folder)
             if what == .Away {
                 a.say_so(if on { "Archived. It's under Settings" } else { "It's back" })
@@ -323,7 +420,7 @@ fn Engine.grant(mut e: Engine, mut a: App, w: Wish) needs { std.sys.Fs, std.sys.
             }
             a.stale = true
         }
-        .Rename { folder, id, title } => { leech.host.enter(folder, [])?.rename(id, title)?; e.read_folder(mut a, folder); a.stale = true }
+        .Rename { folder, id, title } => { leech.host.enter_at(e.host.home, folder)?.rename(id, title)?; e.read_folder(mut a, folder); a.stale = true }
         .CopyChat { folder, id } => { let (_, text) = e.written(folder, id)?; a.wish(.Copy { text }) }
         .Export { folder, id } => {
             let (title, text) = e.written(folder, id)?
@@ -333,12 +430,15 @@ fn Engine.grant(mut e: Engine, mut a: App, w: Wish) needs { std.sys.Fs, std.sys.
         }
         .Archived => {
             let out: Vec<Gone> = []
-            for f in a.folders { for k in (leech.host.Room { folder: f.path.clone(), records: "${f.path}/.leech", offers: [] }).every_chat() ?? [] { if k.away { out.push(Gone { folder: f.path.clone(), id: k.id.clone(), title: k.title.clone() }) } } }
+            for f in a.folders { for k in leech.host.room_at(e.host.home, f.path).every_chat() ?? [] { if k.away { out.push(Gone { folder: f.path.clone(), id: k.id.clone(), title: k.title.clone() }) } } }
             a.archive = out
         }
-        .ReadFile { tab } => e.read_file(mut a, tab),
+        .ReadFile { tab } => e.read_file(mut a, tab)?,
         .Review => e.read_changes(mut a)?,
-        .OpenOut { path } => { let _ = leech.hand.sh(r#"open -t "$1" >/dev/null 2>&1"#, [path.clone()])? }
+        .OpenOut { path } => {
+            if leech.host.is_far(path) { a.say_so("That file isn't on this Mac"); return }
+            let _ = leech.hand.sh(r#"open -t "$1" >/dev/null 2>&1"#, [path.clone()])?
+        }
         .Asks { asks } => { e.host.set_rules(asks)?; a.stale = true }
         .Unfree { folder } => { e.host.set_free(folder, false)?; a.stale = true }
         .ListAll => { for c in a.companies.view_of() { if c.ready != .No { e.ask_list(c.id)? } } }
@@ -349,8 +449,15 @@ fn Engine.grant(mut e: Engine, mut a: App, w: Wish) needs { std.sys.Fs, std.sys.
 }
 
 /// What's in the open folder to point at. Commands make new files, so it's read again for every new word.
-fn Engine.read_shelf(e: Engine, mut a: App) needs { std.sys.Fs, std.sys.Process } {
+fn Engine.read_shelf(mut e: Engine, mut a: App) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } {
     if a.folder.is_empty() { return }
+    if leech.host.is_far(a.folder) {
+        // What was there last, until the answer comes.
+        if e.far_of(a.folder) is .Some(f) { a.take_shelf(f) }
+        let name = a.folder.clone()
+        let _: Option<()> = try e.knock(mut a, name, false)
+        return
+    }
     a.shelf = leech.host.Shelf { files: leech.hand.files_in(a.folder) ?? [], skills: leech.hand.skills_for(e.host.user_home(), a.folder) ?? [], read: true }
     a.replant()
 }
@@ -365,7 +472,8 @@ d() { git -c core.fsmonitor=false -c core.quotepath=false diff --no-ext-diff --n
 
 fn Engine.read_changes(_e: Engine, mut a: App) needs { std.sys.Process } fails { std.sys.IoError } {
     if a.folder.is_empty() { return }
-    let said = leech.hand.sh(CHANGED, [a.folder.clone()])?
+    // On another computer it's what leech changed in this chat.
+    let said = if leech.host.is_far(a.folder) { "" } else { leech.hand.sh(CHANGED, [a.folder.clone()])? }
     a.diffs = if said.starts_with("git") { diffs_of(said) } else { diffs_from(a.changes) }
     for i in 0..a.tabs.len() {
         if a.tabs[i].kind != .Review { continue }
@@ -376,10 +484,20 @@ fn Engine.read_changes(_e: Engine, mut a: App) needs { std.sys.Process } fails {
     }
 }
 
-fn Engine.read_file(_e: Engine, mut a: App, tab: u64) needs { std.sys.Fs } {
+fn Engine.read_file(mut e: Engine, mut a: App, tab: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
     for i in 0..a.tabs.len() {
         if a.tabs[i].id != tab || a.tabs[i].path.is_empty() { continue }
         let path = a.tabs[i].path.clone()
+        if leech.host.is_far(a.folder) {
+            let .Some(far) = e.far_of(a.folder) else { a.show_sheet(tab, path, told_sheet("Still reaching ${short(a.folder)}.")); continue }
+            let left: Vec<Peek> = []
+            while !e.peeks.is_empty() { let p = e.peeks.try_remove(0) ?? break; if p.tab == tab { p.post.drop()? } else { left.push(p) } }
+            e.peeks = left
+            let post = leech.host.Post.new("${e.host.home}/.asks")
+            post.send(e.host.home, far, .Pick { name: path.clone() })?
+            e.peeks.push(Peek { tab, path, host: far.host.clone(), post })
+            continue
+        }
         let real = leech.hand.real_path(a.folder, path) ?? ""
         let looked = try std.sys.Fs.stat(real)
         let sheet = if looked is .Ok(s) && s.kind == .File {
@@ -387,8 +505,16 @@ fn Engine.read_file(_e: Engine, mut a: App, tab: u64) needs { std.sys.Fs } {
             else if s.len > 2_000_000 { told_sheet("This is too big to show here.\nOpen it in your text editor instead.") }
             else { let got = try std.text.from_utf8(std.sys.Fs.read(real) ?? []); if got is .Ok(t) && !t.contains("\0") { file_sheet(path, t) } else { told_sheet("This isn't text.") } }
         } else { told_sheet("This file isn't there any more.") }
+        a.show_sheet(tab, path, sheet)
+    }
+}
+
+/// Puts what was read in its tab, unless that has moved on. It stays where it was scrolled to.
+fn App.show_sheet(mut a: App, tab: u64, path: str, sheet: Sheet) {
+    for i in 0..a.tabs.len() {
+        if a.tabs[i].id != tab || a.tabs[i].path != path { continue }
         let (down, across) = (a.tabs[i].sheet.down, a.tabs[i].sheet.across)
-        a.tabs[i].sheet = sheet
+        a.tabs[i].sheet = sheet.clone()
         let (wide, high) = (a.sheet_w(), a.sheet_h())
         a.tabs[i].sheet.wheel(across, down, wide, high)
     }
@@ -396,7 +522,7 @@ fn Engine.read_file(_e: Engine, mut a: App, tab: u64) needs { std.sys.Fs } {
 
 /// A chat as Markdown, with its name.
 fn Engine.written(mut e: Engine, folder: str, id: str) -> (str, str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, clot.Error, clot.file.Unusable, leech.Error, leech.host.Linked } {
-    let room = leech.host.enter(folder, [])?
+    let room = leech.host.enter_at(e.host.home, folder)?
     let title = "Chat"
     for k in room.every_chat()? { if k.id == id { title = k.title.clone() } }
     if e.at(folder, id) is .Some(i) { return (title.clone(), leech.host.as_markdown(title, e.talks.view_linear()[i].leech.shown())) }
@@ -438,7 +564,7 @@ fn Engine.run_plan(mut e: Engine, mut a: App, i: u64) needs { std.sys.Fs, std.sy
         let t = leech.host.open(room, id, told())?
         e.talks.push_linear(move t)
         let at = e.talks.len_linear() - 1
-        let out = leech.host.outgoing(p.folder, leech.hand.skills_for(e.host.user_home(), p.folder)?, leech.host.Picks {}, p.prompt)
+        let out = e.host.outgoing(p.folder, .None, leech.hand.skills_for(e.host.user_home(), p.folder)?, leech.host.Picks {}, p.prompt)
         if !out.why.is_empty() { out.why.clone() } else {
             e.talks[at].say(mut e.host, out.text, out.extras)?
             a.plans[i].chat = id
@@ -452,9 +578,9 @@ fn Engine.run_plan(mut e: Engine, mut a: App, i: u64) needs { std.sys.Fs, std.sy
 }
 
 /// Takes the picture on the clipboard along.
-fn Engine.paste_picture(_e: Engine, mut a: App) needs { std.sys.Process, std.sys.Clock } {
+fn Engine.paste_picture(e: Engine, mut a: App) needs { std.sys.Process, std.sys.Clock } {
     if a.folder.is_empty() || a.chat.is_empty() { return }
-    let path = "${a.folder}/.leech/${a.chat}-picture-${std.sys.Clock.now() / 1_000_000 % 100_000_000}.png"
+    let path = "${leech.host.room_at(e.host.home, a.folder).records}/${a.chat}-picture-${std.sys.Clock.now() / 1_000_000 % 100_000_000}.png"
     if leech.host.clipboard_picture(path) ?? false { a.attach(path) }
 }
 
@@ -484,13 +610,14 @@ fn Engine.ask_list(mut e: Engine, id: str) needs { std.sys.Fs, std.sys.Process, 
 // ---- what goes on by itself
 
 /// One look at everything that's on its way. True if something has to be drawn again.
-fn Engine.step(mut e: Engine, mut a: App) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Net, ui.desktop.CredentialHost, ui.desktop.Host } {
+fn Engine.step(mut e: Engine, mut a: App) -> bool needs { leech.script.Quick, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Net, ui.desktop.CredentialHost, ui.desktop.Host } {
     let drawn = a.stale
     for i in 0..e.talks.len_linear() {
         if e.talks[i].leech.phase() == .Idle && e.talks[i].own is .None { continue }
         let wrong = try { e.talks[i].step(e.host)?; "" } catch { _ => "leech couldn't go on with this. Is there room on the disk?" }
         if !wrong.is_empty() { e.talks[i].problem = wrong }
     }
+    if e.hear_far(mut a) { drawn = true }
     if e.login is .Some(_) { if e.step_login(mut a) { drawn = true } }
     let i: u64 = 0
     while i < e.lists.len() {
@@ -528,7 +655,7 @@ fn mood(t: leech.host.Talk) -> Mood { if !t.problem.is_empty() { .Trouble } else
 /// Whether something is going on that has to be looked in on.
 fn Engine.works(e: Engine) -> bool {
     for t in e.talks.view_linear() { if t.busy() { return true } }
-    e.login is .Some(_) || !e.lists.is_empty()
+    e.login is .Some(_) || !e.lists.is_empty() || !e.knocks.is_empty() || !e.peeks.is_empty() || !e.leaves.is_empty()
 }
 
 /// Everything a window shows of the chats, in short, to tell whether any of it changed.
@@ -546,12 +673,12 @@ fn Engine.reflect(mut e: Engine, mut a: App) needs { std.sys.Fs, std.sys.Env, st
     e.settle(a.folder, a.chat)
     if a.stale { e.show_companies(mut a) }
     a.stale = false
-    a.always = e.host.free(a.folder)
+    a.always = e.host.free(a.folder) && (if e.shown(a) is .Some(i) { !e.talks.view_linear()[i].wary() } else { true })
     a.asks = e.host.rules.asks
     a.free = e.host.rules.free.clone()
     for f in mut a.folders { for c in mut f.chats {
         let now: Mood = .Idle
-        for t in e.talks.view_linear() { if t.id == c.id && t.room.folder == f.path { now = mood(t) } }
+        for t in e.talks.view_linear() { if t.id == c.id && t.room.place() == f.path { now = mood(t) } }
         if a.notify && !a.focused && now != c.mood && c.mood == .Busy {
             let said = match now { .Waits => "It wants to run something. Yes or no?", .Trouble => "It ran into trouble.", _ => "It's done." }
             let _ = try ui.desktop.Host.notify(ui.desktop.Notification { title: clip(c.title, 60), body: said })
@@ -577,8 +704,8 @@ fn Engine.reflect(mut e: Engine, mut a: App) needs { std.sys.Fs, std.sys.Env, st
 fn tell(t: leech.host.Talk, choice: leech.host.Choice, mut a: App) {
     a.mood = mood(t)
     a.problem = t.problem.clone()
-    a.note = if a.mood == .Busy && t.note.starts_with("Trying again") && t.partial.is_empty() { t.note.clone() } else if t.leech.shortening() { "Making the chat shorter" } else { "" }
-    if t.own is .Some(o) { a.note = "Running ${o.command}" }
+    a.note = if a.mood == .Busy && (t.note.starts_with("Trying again") || t.note.starts_with("Stopping it")) && t.partial.is_empty() { t.note.clone() } else if t.leech.shortening() { "Making the chat shorter" } else { "" }
+    if t.own is .Some(o) && a.note.is_empty() { a.note = "Running ${o.command}" }
     a.question = .None
     let waits: Option<u64> = .None
     let running: Option<u64> = .None
@@ -595,7 +722,7 @@ fn tell(t: leech.host.Talk, choice: leech.host.Choice, mut a: App) {
     a.usage = t.leech.usage()
     let changes: Vec<Change> = []
     for s in t.leech.shown() {
-        if s is .Tool { name, input, answer: .Some(x), .. } && !x.is_error && leech.host.tool_of(name) == "edit_file" && leech.host.edit_of(input) is .Some(d) { changes.push(Change { path: d.path.clone(), old: d.old.clone(), new: d.new.clone() }) }
+        if s is .Tool { tool, input, answer: .Some(x), .. } && !x.is_error && tool == "edit_file" && leech.host.edit_of(input) is .Some(d) { changes.push(Change { path: d.path.clone(), old: d.old.clone(), new: d.new.clone() }) }
     }
     a.changes = changes
     let said: Vec<str> = []

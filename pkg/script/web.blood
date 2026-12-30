@@ -1,0 +1,10 @@
+/// The one export of script.wasm, which the page loads once a script first runs.
+namespace leech.script
+
+/// The output's length. It's cut short if `out` is too small.
+@export("script_run")
+pub fn script_run(input: [u8], mut out: [u8]) -> i64 {
+    let said = provide { Quick } { run_json(input) }
+    for i in 0..std.num.min(out.len(), said.len()) { out[i] = said[i] }
+    said.len().to_i64()
+}

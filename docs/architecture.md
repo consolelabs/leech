@@ -17,6 +17,7 @@ flowchart LR
 | --- | --- |
 | [`pkg/core`](../pkg/core) | The agent. It does no I/O: it says what to do next and the host does it. |
 | [`pkg/web`](../pkg/web) | `core` as WebAssembly. |
+| [`pkg/script`](../pkg/script) | Runs a script the model wrote, in [QuickJS](https://github.com/quickjs-ng/quickjs). Built into the terminal version and the Mac app, and WebAssembly of its own for the page. |
 | [`page`](../page) | The website. `app.html` and `app.js` are the app: they move bytes between `core`, IndexedDB, the model and the hands. `index.html` and `docs.html` are the landing page and the docs. |
 | [`pkg/hand`](../pkg/hand) | Runs commands, reads and edits files, serves the page, and sends requests for companies that turn browsers away. |
 | [`pkg/host`](../pkg/host) | What the terminal version and the desktop app share: `core` with rows in files, requests sent by `curl`, and the hand's code to run commands. |
@@ -84,10 +85,29 @@ In `Tools`, each open call says what it needs:
 
 | Need | Meaning |
 | --- | --- |
-| `Here` | Run it in the host. It's safe to repeat. |
+| `Here` | Run it in the host. It's safe to repeat. If it's a script, see below. |
 | `Approval` | Ask the person first. |
 | `Result` | It's running on a hand. Wait for it. |
 | `Check` | It was running when the page closed. Ask the hand what became of it. |
+
+## Scripts
+
+A model can write a short program that calls several tools, and only gets back what that returns.
+[`script.blood`](../pkg/core/script.blood) in the core keeps track of it:
+
+1. `calls()` has the script as `Here`. The host takes `work(call)` and has `pkg/script` run it from the top.
+2. The script stops at its first calls without an answer. `scripted` saves them, marked as the script's, in one row.
+3. `calls()` now has those calls in the script's place. They're approved, sent and finished like any others.
+4. Once all have an answer, `calls()` has the script again. It runs from the top once more, with the answers so far, and gets
+   further. When it returns, `scripted` saves that as its result.
+
+So nothing about a running script is ever kept but its calls and their answers, and a refresh is no different from any other step.
+For that, a script has to take the same path each time: chance and the clock are fixed when it starts, and answers arrive in the
+order the calls were made. If a call still differs from the saved one, the script ends with an error, and no answer is used for
+something else.
+
+A no, or stopping one of its calls, ends the whole script. The model is told which calls had been made by then. The model only sees
+the script and its result, so a script counts as one call in what's sent to a company.
 
 ## Models from different companies
 
@@ -112,6 +132,10 @@ If the new model is from another company, `retell` also writes the messages agai
 If the chat is over the new model's `shorten_at`, the switch waits, and the old model writes a summary first. If it can't be
 asked, for lack of a key, the new model is.
 
+A script goes along as one call with its result, since only that came back to the model. The free models and Ollama aren't offered
+scripts, also after a switch. A switch leaves a [moved](#moving-a-chat) chat's tools where they are. If a chat is moved while it
+waits for that summary, the new model takes over without one.
+
 | Format | Used by |
 | --- | --- |
 | `Claude` | Claude, with its own summaries and fallbacks |
@@ -121,6 +145,24 @@ asked, for lack of a key, the new model is.
 
 [`wire.blood`](../pkg/core/wire.blood) writes requests, and `stream.blood` and `stream_openai.blood` read replies. A reply goes
 back to its company exactly as it came, thinking included.
+
+## Moving a chat
+
+[`file.blood`](../pkg/core/file.blood) turns a chat's rows into one file and back. It's clot's own stream of rows, with a
+checksum for each. No row is ever rewritten, so what the model is sent stays the same up to the move. The host that opens a file
+saves the rows as a new chat and adds one more, from `move_to`:
+
+- **It answers every open call**, and a script that isn't done, with an error that says what's known, and the phase becomes `Idle`. A file can come from anyone,
+  and this way nothing in one can start a command or a request.
+- **It says where the tools work now.** A chat that began in the browser has a `laptop_shell`, one from the terminal a
+  `computer_shell`. The model keeps those names for good; only the hand they're sent to changes. `places()` lists them. The
+  terminal sends all of them to its folder. The page sends them nowhere until someone picks a hand, and a call made before that is
+  answered right away.
+- **It has a note for the model**, saved word for word, which goes along with the next message. The instructions in the first row
+  still name the old app and folder.
+
+The instructions in the first row aren't shown, and they may be someone else's. That's why `Talk.wary` makes the terminal and the
+Mac app ask before everything in such a chat.
 
 ## Shortening a long chat
 
@@ -162,6 +204,23 @@ terminal. [`screen.blood`](../pkg/cli/screen.blood) remembers what each place do
 [`dialog.blood`](../pkg/cli/dialog.blood) has the lists that open on top. What `/`, `$` and `@` offer comes from
 [`compose.blood`](../pkg/host/compose.blood) in `pkg/host`, so the Mac app offers the same. The page has its own copy in
 [`compose.js`](../page/compose.js).
+
+### Folders on other computers
+
+[`far.blood`](../pkg/host/far.blood) in `pkg/host` runs `ssh` with `leech-hand --once` at the other end, once for each thing it
+wants to know or do. [`once.blood`](../pkg/hand/once.blood) reads one request on stdin, answers in one line and ends. There's no
+port, no token, and nothing that keeps running and can be left behind.
+
+- **A call has the same id however often it's sent.** The other computer makes its record before it starts, so when an answer is
+  lost, the call is sent again and only looked up.
+- **Stopping a call that never arrived takes its id,** so it can't start later.
+- **Once the other computer has said it knows a call, it's never sent again.** If its record is gone after that, the call counts as
+  interrupted.
+- **Where a path leads is asked there,** before a file is read or changed without asking. If there's no answer, you're asked.
+- **Records are in the other computer's home folder,** not in the folder, so `git clean` can't make a call look new.
+- **None of it makes the window wait,** except reading what you picked, when you send it.
+- **Deleting a chat in the Mac app asks the other computer to stop and forget its calls,** once. If it can't be reached, a
+  running command goes on and the records stay.
 
 ## The desktop app
 

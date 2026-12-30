@@ -131,6 +131,18 @@ def around():
     assert 'missed' in b['note'] and not b['chat'] and b['next'] > now and c['next'] == now + 7200 and not c['chat'], (b, c)
     drive(['watch 1500'], env); assert len(seen) == count + 1, 'an automation runs once'
 
+def scripts():
+    # A script's calls each wait for a yes, and only what it returns goes back. Closed halfway, it goes on from there.
+    code = "const a = await tools.computer_shell({ command: 'echo 1 >> made; echo first' })\nconst b = await tools.computer_shell({ command: 'echo 2 >> made; echo second' })\nreturn a.length + b.length"
+    use = {'events': [delta({'tool_calls': [{'index': 0, 'id': 'c0', 'type': 'function', 'function': {'name': 'script', 'arguments': json.dumps({'code': code})}}]}, 'tool_calls')]}
+    script[:] = [use, says('Thirteen in all.')]
+    env = {'ZAI_API_KEY': KEY}; ask_first(HOME)
+    drive(['use glm glm-5.4', 'new', 'type count', 'send', 'wait waits', shot('script'), 'yes', 'wait echo second', 'wait waits'], env)
+    assert open(WORK + '/made').read() == '1\n'
+    out = drive(['open count', 'wait waits', 'yes', 'wait Thirteen', 'wait idle', 'say', shot('script-done')], env)
+    assert open(WORK + '/made').read() == '1\n2\n' and seen[-1]['json']['messages'][-1]['content'] == '13', out
+    os.remove(WORK + '/made')
+
 def rest():
     # Two chats at once: one goes on while the other is answered.
     env = {'ZAI_API_KEY': KEY}
@@ -203,6 +215,7 @@ def main():
     out = drive(['new', 'type Count', 'send', 'wait waits', 'always', 'wait idle', shot('always'), 'say', 'unfold 3', 'say', 'state'], env)
     assert open(WORK + '/ran.txt').read() == 'one\ntwo\n' and out.count('▸ Ran seq 1 40') == 1 and out.count('\n39\n') == 1 and 'Show less' in out and 'always=true' in out, out
     ask_first(HOME)
+    scripts()
     rest()
     more()
     around()
